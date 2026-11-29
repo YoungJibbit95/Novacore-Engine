@@ -85,6 +85,9 @@ struct GltfPrimitiveData final {
     std::vector<std::array<float, 4>> weights;
     std::vector<std::uint32_t> indices;
     std::vector<math::Vec2> texcoords1;
+    // Optional medium and far triangle streams using the same bind vertices.
+    using IndexLods = std::array<std::vector<std::uint32_t>, 2>;
+    std::shared_ptr<const IndexLods> indexLods;
 };
 
 struct GltfNodeMarker final {
@@ -123,9 +126,12 @@ struct GltfMaterialData final {
     std::string alphaMode = "OPAQUE";
     float alphaCutoff = 0.5F;
     float emissiveStrength = 1.0F;
-    // Base color, metallic/roughness, normal, emissive. Retained even when the
+    int occlusionTextureIndex = -1;
+    std::uint32_t occlusionTexCoord = 0;
+    float occlusionStrength = 1.0F;
+    // Base color, metallic/roughness, normal, emissive, occlusion. Retained even when the
     // current renderer explicitly falls back for KHR_texture_transform.
-    std::array<GltfTextureTransformData, 4> textureTransforms{};
+    std::array<GltfTextureTransformData, 5> textureTransforms{};
 };
 
 struct GltfImageData final {

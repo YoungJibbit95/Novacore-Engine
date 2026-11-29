@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RenderMath.hpp"
+
 #include "novacore/render/Renderer.hpp"
 
 #include <algorithm>
@@ -9,33 +11,6 @@
 #include <cstdint>
 
 namespace novacore::render::detail {
-
-struct Mat4 final {
-    std::array<float, 16> value{};
-
-    [[nodiscard]] float& at(std::size_t row, std::size_t column) { return value[column * 4U + row]; }
-    [[nodiscard]] float at(std::size_t row, std::size_t column) const { return value[column * 4U + row]; }
-};
-
-[[nodiscard]] inline Mat4 identity() {
-    Mat4 result{};
-    for (std::size_t i = 0; i < 4; ++i) {
-        result.at(i, i) = 1.0F;
-    }
-    return result;
-}
-
-[[nodiscard]] inline Mat4 multiply(const Mat4& lhs, const Mat4& rhs) {
-    Mat4 result{};
-    for (std::size_t row = 0; row < 4; ++row) {
-        for (std::size_t column = 0; column < 4; ++column) {
-            for (std::size_t k = 0; k < 4; ++k) {
-                result.at(row, column) += lhs.at(row, k) * rhs.at(k, column);
-            }
-        }
-    }
-    return result;
-}
 
 struct CameraFrame final {
     math::Vec3 right{};
@@ -67,6 +42,13 @@ struct CameraProjection final {
     float nearPlane = 0.03F;
     float farPlane = 1000.0F;
 };
+
+[[nodiscard]] inline RenderCamera3D viewModelCamera(RenderCamera3D camera) {
+    camera.verticalFovDegrees = std::clamp(camera.verticalFovDegrees - 6.0F, 52.0F, 82.0F);
+    camera.nearPlane = 0.004F;
+    camera.farPlane = 8.0F;
+    return camera;
+}
 
 [[nodiscard]] inline CameraProjection cameraProjection(const RenderCamera3D& camera, std::uint32_t width,
                                                        std::uint32_t height) {

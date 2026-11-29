@@ -12,6 +12,12 @@ namespace {
 constexpr float kQuaternionEpsilon = 1.0e-12F;
 constexpr float kScaleEpsilon = 1.0e-8F;
 
+[[nodiscard]] std::string keyPropertyPath(std::string_view track, std::size_t index, std::string_view property) {
+    auto path = std::string(track) + ".keys[" + std::to_string(index) + "].";
+    path.append(property);
+    return path;
+}
+
 template <typename Key>
 void validateKeyTimes(std::span<const Key> keys, float duration, std::size_t maxKeys, std::string_view path,
                       ValidationResult& result) {
@@ -21,16 +27,16 @@ void validateKeyTimes(std::span<const Key> keys, float duration, std::size_t max
     float previousTime = -1.0F;
     for (std::size_t keyIndex = 0; keyIndex < keys.size(); ++keyIndex) {
         const float time = keys[keyIndex].time;
-        const auto keyPath = std::string(path) + ".keys[" + std::to_string(keyIndex) + "]";
         if (!std::isfinite(time)) {
-            result.addError(keyPath + ".time", "key time must be finite");
+            result.addError(keyPropertyPath(path, keyIndex, "time"), "key time must be finite");
             continue;
         }
-        if (time < 0.0F || time > duration) {
-            result.addError(keyPath + ".time", "key time must be inside the clip duration");
-        }
-        if (keyIndex > 0U && time <= previousTime) {
-            result.addError(keyPath + ".time", "key times must be strictly increasing");
+        const bool outside = time < 0.0F || time > duration;
+        const bool unordered = keyIndex > 0U && time <= previousTime;
+        if (outside || unordered) {
+            const auto keyPath = keyPropertyPath(path, keyIndex, "time");
+            if (outside) result.addError(keyPath, "key time must be inside the clip duration");
+            if (unordered) result.addError(keyPath, "key times must be strictly increasing");
         }
         previousTime = time;
     }
@@ -41,12 +47,11 @@ void validateVec3Track(const Vec3Track& track, float duration, std::size_t maxKe
     validateKeyTimes<Vec3Key>(track.keys, duration, maxKeys, path, result);
     for (std::size_t keyIndex = 0; keyIndex < track.keys.size(); ++keyIndex) {
         const auto& value = track.keys[keyIndex].value;
-        const auto keyPath = std::string(path) + ".keys[" + std::to_string(keyIndex) + "].value";
         if (!isFinite(value)) {
-            result.addError(keyPath, "key value must be finite");
+            result.addError(keyPropertyPath(path, keyIndex, "value"), "key value must be finite");
         } else if (scaleTrack && (std::abs(value.x) <= kScaleEpsilon || std::abs(value.y) <= kScaleEpsilon ||
                                   std::abs(value.z) <= kScaleEpsilon)) {
-            result.addError(keyPath, "scale key components must be non-zero");
+            result.addError(keyPropertyPath(path, keyIndex, "value"), "scale key components must be non-zero");
         }
     }
 }
@@ -56,16 +61,15 @@ void validateQuatTrack(const QuatTrack& track, float duration, std::size_t maxKe
     validateKeyTimes<QuatKey>(track.keys, duration, maxKeys, path, result);
     for (std::size_t keyIndex = 0; keyIndex < track.keys.size(); ++keyIndex) {
         const auto& value = track.keys[keyIndex].value;
-        const auto keyPath = std::string(path) + ".keys[" + std::to_string(keyIndex) + "].value";
         if (!isFinite(value)) {
-            result.addError(keyPath, "quaternion key must be finite");
+            result.addError(keyPropertyPath(path, keyIndex, "value"), "quaternion key must be finite");
             continue;
         }
         const float lengthSquared = quaternionLengthSquared(value);
         if (lengthSquared <= kQuaternionEpsilon) {
-            result.addError(keyPath, "quaternion key has zero length");
+            result.addError(keyPropertyPath(path, keyIndex, "value"), "quaternion key has zero length");
         } else if (std::abs(lengthSquared - 1.0F) > 1.0e-3F) {
-            result.addWarning(keyPath, "quaternion key will be normalized while sampling");
+            result.addWarning(keyPropertyPath(path, keyIndex, "value"), "quaternion key will be normalized while sampling");
         }
     }
 }

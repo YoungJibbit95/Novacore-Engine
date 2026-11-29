@@ -3,6 +3,7 @@
 #include "novacore/assets/GltfAnimationBridge.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -17,6 +18,13 @@
 namespace {
 namespace fs = std::filesystem;
 namespace assets = novacore::assets;
+namespace material_filter {
+using std::abs;
+using std::clamp;
+using std::max;
+using std::min;
+#include "../shaders/vulkan/material_filter.glsl"
+} // namespace material_filter
 int failures = 0;
 void expect(bool condition, const char* message) {
     if (!condition) {
@@ -74,6 +82,28 @@ void testDecode(const std::vector<std::uint8_t>& png, const std::vector<std::uin
 
 void testMaterialUniformsAndBudget(const std::vector<std::uint8_t>& png) {
     namespace detail = novacore::render::detail;
+    assets::GltfSamplerData sampler{};
+    expect(detail::materialSamplerAnisotropy(sampler, 8, 16.0F) == 4.0F &&
+               detail::materialSamplerAnisotropy(sampler, 8, 2.0F) == 2.0F,
+           "trilinear material samplers use the device limit up to the 4x budget");
+    expect(detail::materialSamplerAnisotropy(sampler, 1, 16.0F) == 1.0F &&
+               detail::materialSamplerAnisotropy(sampler, 8, 1.0F) == 1.0F &&
+               detail::materialSamplerAnisotropy(sampler, 8, std::numeric_limits<float>::infinity()) == 1.0F,
+           "single-level images or missing anisotropy support retain ordinary filtering");
+    sampler.magFilter = 9728;
+    expect(detail::materialSamplerAnisotropy(sampler, 8, 16.0F) == 1.0F,
+           "intentional nearest magnification keeps nearest texels");
+    sampler.magFilter = 9729;
+    for (const int minFilter : {9728, 9729, 9984, 9985, 9986}) {
+        sampler.minFilter = minFilter;
+        expect(detail::materialSamplerAnisotropy(sampler, 8, 16.0F) == 1.0F,
+               "authored nearest or mipless minification is preserved");
+    }
+
+    std::vector<std::uint8_t> materialPixels{9, 12, 244, 67, 99, 0, 255, 2, 33, 128, 64, 181};
+    novacore::render::detail::packMetallicRoughness(materialPixels);
+    expect(materialPixels == std::vector<std::uint8_t>{12, 244, 0, 255, 128, 64},
+           "RG storage preserves every roughness and metallic byte in texel order");
     expect(!novacore::render::RenderFrameInfo{}.materialTexturesEnabled, "material texture upload remains opt-in");
     assets::GltfMaterialData source{};
     source.baseColorTextureIndex = 0;
@@ -133,6 +163,135 @@ void testMaterialUniformsAndBudget(const std::vector<std::uint8_t>& png) {
                detail::imageContentHash(*first) == detail::imageContentHash(*second) &&
                !detail::sameImageContent(first, third),
            "distinct body/arm payload objects deduplicate by actual content, with byte equality after the hash");
+}
+
+void testMaterialFiltering() {
+    using namespace material_filter;
+    constexpr float roughness = 0.20F;
+    const float authoredLobe = materialGgxAlphaSquared(roughness, 0.0F);
+    expect(std::abs(authoredLobe - .0016F) < 0.000001F,
+           "GGX receives the fourth power of authored perceptual roughness");
+    expect(materialNormalMapVariance(1.0F, 1.0F) == 0.0F &&
+               materialNormalMapVariance(.975F, 1.0F) == 0.0F &&
+               materialNormalMapVariance(.55F, 0.0F) == 0.0F,
+           "unit, quantized flat and disabled normal maps leave authored roughness intact");
+    const float subtle = materialNormalMapVariance(.80F, 1.0F);
+    const float mixed = materialNormalMapVariance(.55F, 1.0F);
+    expect(subtle > 0.0F && mixed > subtle && materialGgxAlphaSquared(roughness, mixed) > authoredLobe,
+           "greater subpixel normal variation broadens the GGX specular distribution");
+    expect(materialNormalMapVariance(.55F, 2.0F) >= mixed &&
+               materialNormalMapVariance(.55F, -1.0F) == mixed &&
+               materialNormalMapVariance(.0F, 1000.0F) <= .125F &&
+               materialGgxAlphaSquared(1.0F, mixed) == 1.0F,
+           "normal strength and roughness filtering remain bounded");
+
+    const float partialDetail = materialFallbackDetailWeight(.24F);
+    expect(materialFallbackDetailWeight(.08F) == 1.0F && partialDetail > 0.0F && partialDetail < 1.0F &&
+               materialFallbackDetailWeight(.40F) == 0.0F,
+           "fallback detail preserves the near pattern and vanishes smoothly at small screen sizes");
+    for (const float cosine : {0.0F, .001F, .25F, .75F, 1.0F}) {
+        expect(std::abs(materialSchlickWeight(cosine) - std::pow(1.0F - cosine, 5.0F)) < .000001F,
+               "fixed Schlick multiplications match the BRDF reference exponent");
+    }
+}
+
+void testOcclusionTexturePlanning() {
+    using namespace novacore::render::detail;
+    assets::GltfMeshData mesh{};
+    mesh.images.resize(2);
+    mesh.samplers.resize(3);
+    mesh.samplers[0].minFilter = 9729; // Non-mipmapped metallic/roughness sampler.
+    mesh.samplers[1] = mesh.samplers[0]; // Equivalent settings in another glTF object.
+    mesh.samplers[2].minFilter = 9987;
+    mesh.textures.resize(4);
+    mesh.textures[0] = {0, 0};
+    mesh.textures[1] = {0, 1};
+    mesh.textures[2] = {0, 2};
+    mesh.textures[3] = {1, 2};
+    mesh.materials.resize(2);
+    mesh.materials[0].metallicRoughnessTextureIndex = 0;
+    auto& material = mesh.materials[1];
+    material = mesh.materials[0];
+    expect(!materialImageRequirements(mesh, {true, true})[0].preserveRed,
+           "MR-only images keep the two-channel storage path");
+
+    material.occlusionTextureIndex = 1;
+    const auto shared = materialOcclusionPlan(mesh, material);
+    expect(shared && shared->mode == MaterialOcclusionMode::SharedSample && shared->texture.imageIndex == 0 &&
+               materialImageRequirements(mesh, {true, true})[0].preserveRed,
+           "equal image/UV/sampler use one RGB-preserving texture sample even when texture indices differ");
+    expect(!materialImageRequirements(mesh, {true, false})[0].preserveRed,
+           "an unused material's AO does not promote live MR images");
+
+    material.occlusionTexCoord = 1;
+    const auto separateUv = materialOcclusionPlan(mesh, material);
+    expect(separateUv && separateUv->mode == MaterialOcclusionMode::SeparateSample &&
+               separateUv->texture.imageIndex == 0,
+           "different AO UVs sample the same image separately");
+    material.occlusionTexCoord = 0;
+    material.occlusionTextureIndex = 2;
+    const auto separateSampler = materialOcclusionPlan(mesh, material);
+    const auto sharedImageMips = materialImageRequirements(mesh, {true, true});
+    expect(separateSampler && separateSampler->mode == MaterialOcclusionMode::SeparateSample &&
+               sharedImageMips[0].preserveRed && sharedImageMips[0].needsMipChain,
+           "different AO samplers share the full mip chain instead of duplicating the linear image");
+
+    material.occlusionTextureIndex = 3;
+    const auto separateImage = materialOcclusionPlan(mesh, material);
+    const auto splitUse = materialImageRequirements(mesh, {true, true});
+    expect(separateImage && separateImage->mode == MaterialOcclusionMode::SeparateSample &&
+               separateImage->texture.imageIndex == 1 && !splitUse[0].preserveRed && splitUse[1].preserveRed,
+           "a separate AO image leaves unrelated MR images compact");
+    material.occlusionStrength = 0;
+    const auto neutral = materialOcclusionPlan(mesh, material);
+    expect(neutral && neutral->mode == MaterialOcclusionMode::Disabled,
+           "zero AO strength uses neutral indirect lighting without an AO texture fetch");
+    material.occlusionStrength = 1;
+    material.textureTransforms[materialOcclusionSlot].enabled = true;
+    expect(!materialOcclusionPlan(mesh, material) && materialTextureUniforms(material).has_value(),
+           "unsupported AO transforms disable AO independently of the other textures");
+}
+
+void testMaterialAllocationLifetime() {
+    using novacore::render::detail::MaterialImageAllocation;
+    using novacore::render::detail::MaterialImageBudget;
+    auto budget = std::make_shared<MaterialImageBudget>(MaterialImageBudget{100});
+    {
+        MaterialImageAllocation fallback;
+        MaterialImageAllocation environment;
+        expect(fallback.reserve(budget, 8) && environment.reserve(budget, 12) && budget->cachedImages == 0,
+               "fallback and IBL allocation consume bytes without becoming cached glTF images");
+        {
+            MaterialImageAllocation pending;
+            expect(pending.reserve(budget, 60) && budget->used == 80 && budget->cachedImages == 0,
+                   "incomplete uploads retain their byte reservation only");
+        }
+        expect(budget->used == 20 && budget->cachedImages == 0,
+               "aborted uploads recover capacity without adding a cached image");
+        auto imported = std::make_shared<MaterialImageAllocation>();
+        if (!imported->reserve(budget, 75)) {
+            expect(false, "material upload fits in the restored capacity");
+            return;
+        }
+        imported->markCached();
+        auto duplicate = imported;
+        auto retiredMeshImage = imported;
+        imported.reset();
+        expect(budget->cachedImages == 1 && budget->used == 95,
+               "multiple descriptors sharing one image reserve and count it only once");
+        {
+            MaterialImageAllocation rejected;
+            expect(!rejected.reserve(budget, 6) && budget->rejected == 1,
+                   "budget rejection leaves image count and byte usage intact");
+        }
+        duplicate.reset();
+        expect(budget->cachedImages == 1 && budget->used == 95,
+               "the deferred mesh continues to own its shared cached image");
+        retiredMeshImage.reset();
+        expect(budget->cachedImages == 0 && budget->used == 20,
+               "retiring the last shared owner releases just its cached image");
+    }
+    expect(budget->cachedImages == 0 && budget->used == 0, "destroying the last owners releases counts and bytes");
 }
 
 std::string fixture(std::string_view image, std::size_t binarySize, std::size_t pngSize, bool externalBuffer = true) {
@@ -198,6 +357,8 @@ void testImport(const fs::path& directory, const std::vector<std::uint8_t>& png)
                    material.normalTexCoord == 1 && material.emissiveTexCoord == 1 &&
                    std::abs(material.normalScale - .6F) < .00001F && material.emissiveStrength == 2,
                "independent texture UV selection, normal scale and emissive strength survive import");
+        expect(material.occlusionTextureIndex == -1 && material.occlusionStrength == 1.0F,
+               "absent AO is untextured and keeps the glTF strength default");
         const auto& primitive = mesh.primitives[0];
         expect(primitive.texcoords[1].x == .75F && primitive.texcoords1[1].x == 1 && primitive.texcoords1[1].y == 0,
                "UV1 is distinct from UV0 and normalized integer values decode correctly");
@@ -245,6 +406,21 @@ void testImport(const fs::path& directory, const std::vector<std::uint8_t>& png)
     changed = json;
     replace(changed, "\"source\":0", "\"source\":9");
     importFails(changed, "a dangling texture image cannot pass the CPU asset boundary");
+    auto withOcclusion = json;
+    replace(withOcclusion, "\"normalTexture\":", R"("occlusionTexture":{"index":0,"texCoord":1,"strength":0.65},"normalTexture":)");
+    writeJson(path, withOcclusion);
+    expect(assets::loadGltfMeshData(path, mesh).ok() && mesh.materials[0].occlusionTextureIndex == 0 &&
+               mesh.materials[0].occlusionTexCoord == 1 && std::abs(mesh.materials[0].occlusionStrength - .65F) < .00001F,
+           "occlusion texture index, independent UV and non-default strength survive import");
+    changed = withOcclusion;
+    replace(changed, "\"strength\":0.65", "\"strength\":1.01");
+    importFails(changed, "occlusion strength greater than one is rejected");
+    changed = withOcclusion;
+    replace(changed, "\"strength\":0.65", "\"strength\":-0.1");
+    importFails(changed, "negative occlusion strength is rejected");
+    changed = withOcclusion;
+    replace(changed, "\"occlusionTexture\":{\"index\":0", "\"occlusionTexture\":{\"index\":9");
+    importFails(changed, "a dangling occlusion texture is rejected");
     changed = json;
     replace(changed, "\"componentType\":5123,\"normalized\":true,\"count\":3,\"type\":\"VEC2\"",
             "\"componentType\":5123,\"normalized\":true,\"count\":2,\"type\":\"VEC2\"");
@@ -285,25 +461,59 @@ void testImport(const fs::path& directory, const std::vector<std::uint8_t>& png)
            "data URI images retain their exact PNG payload and inferred MIME");
 
     auto glbJson = fixture(R"({"bufferView":4,"mimeType":"image/png"})", binary.size(), png.size(), false);
+    replace(glbJson, "\"meshes\":", R"("nodes":[{"mesh":0,"translation":[2,0,0]},{"mesh":0,"translation":[-3,0,0]},
+      {"children":[0,1],"translation":[5,0,0]}],"scenes":[{"nodes":[2]}],"scene":0,"meshes":)");
     while (glbJson.size() % 4) {
         glbJson += ' ';
     }
     while (binary.size() % 4) {
         binary.push_back(0);
     }
-    std::vector<std::uint8_t> glb;
-    for (const std::uint32_t value : {0x46546c67U, 2U, static_cast<std::uint32_t>(28 + glbJson.size() + binary.size()),
-                                      static_cast<std::uint32_t>(glbJson.size()), 0x4e4f534aU}) {
-        append(glb, value);
-    }
-    glb.insert(glb.end(), glbJson.begin(), glbJson.end());
-    append(glb, static_cast<std::uint32_t>(binary.size()));
-    append(glb, 0x004e4942U);
-    glb.insert(glb.end(), binary.begin(), binary.end());
-    write(directory / "fixture.glb", glb);
-    expect(assets::loadGltfMeshData(directory / "fixture.glb", mesh).ok() && mesh.images[0].bufferViewIndex == 4 &&
-               *mesh.images[0].encodedBytes == png,
+    const auto makeGlb = [&](std::size_t firstBinSize) {
+        const bool split = firstBinSize != binary.size();
+        std::vector<std::uint8_t> glb;
+        const auto size = static_cast<std::uint32_t>(28 + glbJson.size() + binary.size() + (split ? 8 : 0));
+        for (const std::uint32_t value : {0x46546c67U, 2U, size, static_cast<std::uint32_t>(glbJson.size()), 0x4e4f534aU}) {
+            append(glb, value);
+        }
+        glb.insert(glb.end(), glbJson.begin(), glbJson.end());
+        const auto appendBin = [&](std::span<const std::uint8_t> chunk) {
+            append(glb, static_cast<std::uint32_t>(chunk.size()));
+            append(glb, 0x004e4942U);
+            glb.insert(glb.end(), chunk.begin(), chunk.end());
+        };
+        appendBin(std::span(binary).first(firstBinSize));
+        if (split) appendBin(std::span(binary).subspan(firstBinSize));
+        return glb;
+    };
+    const auto glbPath = directory / "fixture.glb";
+    write(glbPath, makeGlb(binary.size()));
+    expect(assets::loadGltfMeshData(glbPath, mesh).ok() && mesh.images.size() == 1 &&
+               mesh.images[0].bufferViewIndex == 4 && mesh.images[0].encodedBytes &&
+               *mesh.images[0].encodedBytes == png && mesh.sceneInfo.binaryBytes == binary.size(),
            "GLB bufferView images resolve with their original MIME/source and exact encoded bytes");
+    expect(mesh.nodes.size() == 3 && mesh.nodes[0].parentNodeIndex == 2 && mesh.nodes[1].parentNodeIndex == 2 &&
+               mesh.primitives.size() == 2 && mesh.primitives[0].nodeIndex == 0 && mesh.primitives[1].nodeIndex == 1 &&
+               mesh.primitives[0].positions[0].x == 7 && mesh.primitives[1].positions[0].x == 2 &&
+               mesh.primitives[1].texcoords1[1].x == 1 && mesh.primitives[1].indices == mesh.primitives[0].indices,
+           "the final instance retains the same source arrays and its independent node transform");
+
+    auto split = makeGlb(64);
+    write(glbPath, split);
+    const auto splitResult = assets::loadGltfMeshData(glbPath, mesh);
+    const bool hasSplitData = splitResult.ok() && mesh.images.size() == 1 && mesh.images[0].encodedBytes &&
+        mesh.primitives.size() == 2 && mesh.primitives[1].texcoords1.size() == 3;
+    expect(hasSplitData && mesh.sceneInfo.binaryBytes == binary.size() &&
+               *mesh.images[0].encodedBytes == png && mesh.primitives[1].texcoords1[1].x == 1,
+           "legacy multiple BIN chunks still concatenate correctly across a bufferView boundary");
+    if (!hasSplitData) return;
+    const auto encodedAfterImport = mesh.images[0].encodedBytes;
+    split.pop_back();
+    write(glbPath, split);
+    const auto truncated = assets::loadGltfMeshData(glbPath, mesh);
+    expect(!truncated.ok() && truncated.errors[0].starts_with("GLB declared length exceeds file size") &&
+               mesh.images[0].encodedBytes == encodedAfterImport && *encodedAfterImport == png,
+           "truncation preserves the diagnostic, and previous output owns its encoded bytes after the GLB changes");
 }
 } // namespace
 
@@ -317,6 +527,9 @@ int main() {
     }
     testDecode(png, jpeg);
     testMaterialUniformsAndBudget(png);
+    testMaterialFiltering();
+    testOcclusionTexturePlanning();
+    testMaterialAllocationLifetime();
     const auto directory =
         fs::temp_directory_path() /
         ("novacore-materials-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

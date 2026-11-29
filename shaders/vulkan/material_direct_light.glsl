@@ -15,7 +15,7 @@ vec3 materialSafeDirection(vec3 direction) {
 
 // Includes the incident cosine; caller supplies linear incoming radiance.
 vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
-                         float metallic, float perceptual_roughness) {
+                         float metallic, float alpha_squared) {
     float nv = clamp(dot(normal, view), 0.0, 1.0);
     float nl = clamp(dot(normal, light), 0.0, 1.0);
     if (!(nv > 0.0) || !(nl > 0.0)) {
@@ -27,9 +27,6 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
     }
     float nh = clamp(dot(normal, half_direction), 0.0, 1.0);
     float vh = clamp(dot(view, half_direction), 0.0, 1.0);
-    float roughness = clamp(perceptual_roughness, 0.04, 1.0);
-    float alpha = roughness * roughness;
-    float alpha_squared = alpha * alpha;
     float nh_squared = nh * nh;
     // This equivalent form avoids subtracting nearly equal values at nh=1.
     float distribution_denominator = (1.0 - nh_squared) + nh_squared * alpha_squared;
@@ -45,7 +42,7 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
     // Fold nl into visibility before multiplication, avoiding a grazing-angle
     // intermediate overflow from V=0.5/smith_sum followed by nl*V.
     float visibility_cosine = (0.5 * nl) / smith_sum;
-    float fresnel_weight = pow(1.0 - vh, 5.0);
+    float fresnel_weight = materialSchlickWeight(vh);
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
     vec3 fresnel = f0 + (vec3(1.0) - f0) * fresnel_weight;
     float dielectric_fresnel = 0.04 + 0.96 * fresnel_weight;

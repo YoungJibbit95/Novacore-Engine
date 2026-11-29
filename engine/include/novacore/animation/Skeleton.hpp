@@ -42,6 +42,26 @@ struct SkeletonValidationLimits final {
 [[nodiscard]] ValidationResult validatePose(const Skeleton& skeleton, const LocalPose& pose);
 [[nodiscard]] bool evaluateGlobalPose(const Skeleton& skeleton, const LocalPose& localPose, GlobalPose& outGlobalPose,
                                       ValidationResult* validation = nullptr);
+
+// Prepared hierarchy for repeated evaluation. The topology itself is owned;
+// evaluate() validates each input pose and never changes output on failure.
+class GlobalPoseEvaluator final {
+public:
+    [[nodiscard]] ValidationResult prepare(const Skeleton& skeleton);
+    // Callers taking the fast path on other skeleton data must keep that object immutable.
+    [[nodiscard]] bool matches(const Skeleton& skeleton) const;
+    [[nodiscard]] bool evaluate(const LocalPose& pose, GlobalPose& out,
+                                ValidationResult* validation = nullptr) const;
+
+private:
+    struct JointStep final {
+        JointIndex joint;
+        std::int32_t parent;
+    };
+    const Skeleton* source_ = nullptr;
+    std::vector<JointStep> steps_;
+};
+
 [[nodiscard]] bool evaluateSocket(const Skeleton& skeleton, const GlobalPose& globalPose, std::size_t socketIndex,
                                   Mat4& outTransform);
 [[nodiscard]] bool evaluateSocket(const Skeleton& skeleton, const GlobalPose& globalPose, std::string_view socketName,

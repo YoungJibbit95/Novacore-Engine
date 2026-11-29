@@ -1,6 +1,9 @@
 #pragma once
 
 #include "CameraMath.hpp"
+#include "MeshBounds.hpp"
+
+#include <algorithm>
 
 #include <array>
 #include <cmath>
@@ -10,18 +13,8 @@
 
 namespace novacore::render::detail {
 
-[[nodiscard]] inline float shadowDot(math::Vec3 a, math::Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-
-[[nodiscard]] inline math::Vec3 shadowCross(math::Vec3 a, math::Vec3 b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-
-[[nodiscard]] inline bool finiteShadowPoint(math::Vec3 value) {
-    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-}
-
 [[nodiscard]] inline bool validShadowReceiverCamera(const RenderCamera3D& camera) {
-    return finiteShadowPoint(camera.position) && std::isfinite(camera.yawDegrees) &&
+    return finiteVec3(camera.position) && std::isfinite(camera.yawDegrees) &&
            std::isfinite(camera.pitchDegrees) && std::isfinite(camera.rollDegrees) &&
            std::isfinite(camera.verticalFovDegrees) && std::isfinite(camera.nearPlane) &&
            std::isfinite(camera.farPlane);
@@ -52,7 +45,7 @@ struct DirectionalShadowCamera final {
 // frustum: XY +/-distance and depth 0..4*distance. No cascade/world-size claim.
 [[nodiscard]] inline std::optional<DirectionalShadowCamera>
 directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float distance, std::uint32_t resolution) {
-    if (!finiteShadowPoint(cameraPosition) || !finiteShadowPoint(towardSun) ||
+    if (!finiteVec3(cameraPosition) || !finiteVec3(towardSun) ||
         !validDirectionalShadowSettings(resolution, distance, 0, 0)) {
         return std::nullopt;
     }
@@ -64,18 +57,18 @@ directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float d
     towardSun = towardSun * (1.0F / std::sqrt(towardSun.lengthSquared()));
     const auto forward = towardSun * -1.0F;
     const math::Vec3 referenceUp = std::abs(forward.y) > 0.98F ? math::Vec3{0, 0, 1} : math::Vec3{0, 1, 0};
-    auto right = shadowCross(referenceUp, forward);
+    auto right = crossVec3(referenceUp, forward);
     right = right * (1.0F / std::sqrt(right.lengthSquared()));
-    const auto up = shadowCross(forward, right);
+    const auto up = crossVec3(forward, right);
     // One texel of border contains the whole receiver sphere even when its
     // light-space centre moves by half a texel during snapping.
     const float texel = 2.0F * distance / static_cast<float>(resolution - 2U);
     const float extent = distance + texel;
-    const float centerX = std::round(shadowDot(cameraPosition, right) / texel) * texel;
-    const float centerY = std::round(shadowDot(cameraPosition, up) / texel) * texel;
-    const float centerZ = shadowDot(cameraPosition, forward);
+    const float centerX = std::round(dotVec3(cameraPosition, right) / texel) * texel;
+    const float centerY = std::round(dotVec3(cameraPosition, up) / texel) * texel;
+    const float centerZ = dotVec3(cameraPosition, forward);
     const auto center = right * centerX + up * centerY + forward * centerZ;
-    if (!finiteShadowPoint(center)) {
+    if (!finiteVec3(center)) {
         return std::nullopt;
     }
     const auto eye = center - forward * (2.0F * extent);
@@ -85,7 +78,7 @@ directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float d
         view.at(row, 0) = axes[row].x;
         view.at(row, 1) = axes[row].y;
         view.at(row, 2) = axes[row].z;
-        view.at(row, 3) = -shadowDot(axes[row], eye);
+        view.at(row, 3) = -dotVec3(axes[row], eye);
     }
     Mat4 projection = identity();
     projection.at(0, 0) = 1.0F / extent;
@@ -95,69 +88,41 @@ directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float d
         multiply(projection, view), towardSun, right, up, forward, center, extent, texel, distance};
 }
 
-[[nodiscard]] inline math::Vec3 shadowProjectPoint(const Mat4& matrix, math::Vec3 point) {
-    return {
-        matrix.at(0, 0) * point.x + matrix.at(0, 1) * point.y + matrix.at(0, 2) * point.z + matrix.at(0, 3),
-        matrix.at(1, 0) * point.x + matrix.at(1, 1) * point.y + matrix.at(1, 2) * point.z + matrix.at(1, 3),
-        matrix.at(2, 0) * point.x + matrix.at(2, 1) * point.y + matrix.at(2, 2) * point.z + matrix.at(2, 3),
-    };
-}
-
-[[nodiscard]] inline bool shadowCasterSphereVisible(const DirectionalShadowCamera& light, math::Vec3 center,
-                                                    float radius) {
-    if (!finiteShadowPoint(center) || !std::isfinite(radius) || radius < 0) {
+// An affine projection of a local box has an exact interval on each shadow
+// clip axis. Reject only disjoint intervals, retaining offscreen casters that
+// can enter the directional light volume even if the eye cannot see them.
+[[nodiscard]] inline bool shadowCasterBoxVisible(const Mat4& lightFromLocal, math::Vec3 center,
+                                                 math::Vec3 halfExtents) {
+    if (!finiteVec3(center) || !finiteVec3(halfExtents)) {
         return false;
     }
-    const auto p = shadowProjectPoint(light.viewProjection, center);
-    const float extent = radius / light.radius;
-    return p.x + extent >= -1 && p.x - extent <= 1 && p.y + extent >= -1 && p.y - extent <= 1 &&
-           p.z + extent * 0.25F >= 0 && p.z - extent * 0.25F <= 1;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const float x = lightFromLocal.at(axis, 0);
+        const float y = lightFromLocal.at(axis, 1);
+        const float z = lightFromLocal.at(axis, 2);
+        const float translation = lightFromLocal.at(axis, 3);
+        const float projectedCenter = x * center.x + y * center.y + z * center.z + translation;
+        const float projectedHalfExtent = std::abs(x * halfExtents.x) + std::abs(y * halfExtents.y) +
+            std::abs(z * halfExtents.z);
+        if (!std::isfinite(projectedCenter) || !std::isfinite(projectedHalfExtent)) {
+            return false;
+        }
+        // The same matrix is used by the caster shader, which may compose dot
+        // products differently. Grow the interval by a small rounding margin.
+        const float roundingMargin = 8.0F * std::numeric_limits<float>::epsilon() *
+            (1.0F + projectedHalfExtent + std::abs(translation) +
+             std::abs(x * center.x) + std::abs(y * center.y) + std::abs(z * center.z));
+        const float minimum = axis == 2 ? 0.0F : -1.0F;
+        if (projectedCenter + projectedHalfExtent + roundingMargin < minimum ||
+            projectedCenter - projectedHalfExtent - roundingMargin > 1.0F) {
+            return false;
+        }
+    }
+    return true;
 }
 
-struct ShadowMeshBounds final {
-    math::Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
-                       std::numeric_limits<float>::max()};
-    math::Vec3 maximum{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(),
-                       -std::numeric_limits<float>::max()};
-    bool valid = false;
-
-    void include(math::Vec3 point) {
-        if (!finiteShadowPoint(point)) {
-            return;
-        }
-        minimum = {std::min(minimum.x, point.x), std::min(minimum.y, point.y), std::min(minimum.z, point.z)};
-        maximum = {std::max(maximum.x, point.x), std::max(maximum.y, point.y), std::max(maximum.z, point.z)};
-        valid = true;
-    }
-};
-
-struct ShadowSphere final {
-    math::Vec3 center{};
-    float radius = 0;
-};
-
-// Transform the cooked/current skinned AABB once by the render instance. Eight
-// corners retain a conservative bound for rotation and signed/nonuniform scale.
-[[nodiscard]] inline std::optional<ShadowSphere> transformedShadowBounds(const ShadowMeshBounds& bounds,
-                                                                         const Mat4& model) {
-    if (!bounds.valid) {
-        return std::nullopt;
-    }
-    const auto localCenter = bounds.minimum * 0.5F + bounds.maximum * 0.5F;
-    const auto center = shadowProjectPoint(model, localCenter);
-    float radius = 0;
-    for (unsigned mask = 0; mask < 8; ++mask) {
-        const math::Vec3 corner{(mask & 1U) ? bounds.maximum.x : bounds.minimum.x,
-                                (mask & 2U) ? bounds.maximum.y : bounds.minimum.y,
-                                (mask & 4U) ? bounds.maximum.z : bounds.minimum.z};
-        const auto delta = shadowProjectPoint(model, corner) - center;
-        const auto length = std::hypot(delta.x, delta.y, delta.z);
-        if (!finiteShadowPoint(delta) || !std::isfinite(length)) {
-            return std::nullopt;
-        }
-        radius = std::max(radius, length);
-    }
-    return ShadowSphere{center, radius};
+[[nodiscard]] inline bool shadowCasterBoundsVisible(const Mat4& lightFromLocal, const MeshBounds& bounds) {
+    return bounds.valid && shadowCasterBoxVisible(lightFromLocal, bounds.center(), bounds.halfExtents());
 }
 
 // std140 layout, shared with shadow_data.glsl. Camera rays reconstruct world

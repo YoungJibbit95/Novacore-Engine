@@ -68,6 +68,13 @@ int main() {
     expect(!gate.observe(source, now + std::chrono::milliseconds(2001)), "unchanged source is not regenerated each frame");
     auto changed = source;
     changed.exposure = 1;
+    detail::SkyEnvironmentGenerationGate busy;
+    expect(!busy.observe(source, now) && busy.observe(source, now), "start one sky worker");
+    expect(!busy.observe(changed, now + std::chrono::seconds(3), false) &&
+               !busy.observe(changed, now + std::chrono::seconds(4), false) && busy.attempted == source,
+           "a stable replacement sky cannot dispatch another worker, consume a retry or change the in-flight key");
+    expect(busy.observe(changed, now + std::chrono::seconds(4)) && busy.attempted == changed &&
+               busy.attemptCount == 1, "a stale job releases its slot for the new sky's first real attempt");
     expect(!gate.observe(changed, now + std::chrono::milliseconds(2010)) &&
                !gate.observe(changed, now + std::chrono::milliseconds(2020)),
            "rapid source changes cannot generate every other frame");
@@ -134,8 +141,21 @@ int main() {
     const auto roughContrast = std::abs(varied.cube[last + 8] - varied.cube[last + 12]);
     expect(roughContrast < mirrorContrast * .8F, "roughness broadens the reflected sky lobe across direction changes");
     const auto frame = detail::materialFrameUniforms({}, 1280, 720, false);
-    expect(sizeof(frame) == 80 && frame.parameters[1] == 0 && frame.parameters[2] == 0,
+    expect(offsetof(detail::MaterialFrameUniforms, keyRadiance) == 80 && frame.parameters[1] == 0 && frame.parameters[2] == 0,
            "existing material frame prefix/offsets and disabled environment controls remain intact");
+    auto localFrame = frame;
+    RenderWorldLighting lighting;
+    lighting.pointLightCount = 99;
+    lighting.pointLights[0] = {{1,2,3}, 6.F, {1.F,.5F,.25F}, 32.F};
+    lighting.pointLights[1].radius = -1;
+    lighting.heightFog = {{.2F,.3F,.4F}, .015F, 1.F, .08F, 7.F, .4F};
+    detail::setMaterialFrameLights(localFrame, lighting);
+    expect(localFrame.fogColorDensity[3] == .015F && localFrame.fogHeightStartPhase[2] == 7.F &&
+           frame.fogColorDensity[3] == 0.F && frame.panorama[3] == 0.F,
+           "height fog uses the requested world parameters while default frames have no fog or panorama motion");
+    expect(localFrame.parameters[3] == 1 && localFrame.positionRadius[0][3] == 6.F &&
+           localFrame.pointRadiance[0][1] == 16.F && frame.parameters[3] == 0,
+           "local lights pack only finite active entries and default frames have no local cost");
     std::cout << (failures ? "FAIL" : "PASS")
               << " sky environment CPU generation/contracts; GPU shading not executed\n";
     return failures ? 1 : 0;

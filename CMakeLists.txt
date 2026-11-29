@@ -74,6 +74,7 @@ add_library(novacore_engine
     engine/src/io/FileSystem.cpp
     engine/src/net/BitStream.cpp
     engine/src/net/Client.cpp
+    engine/src/net/LocalDatagram.cpp
     engine/src/net/Loopback.cpp
     engine/src/net/Protocol.cpp
     engine/src/net/Server.cpp
@@ -81,6 +82,7 @@ add_library(novacore_engine
     engine/src/physics/CharacterController.cpp
     engine/src/physics/MovementSimulation.cpp
     engine/src/physics/PhysicsSystem.cpp
+    engine/src/platform/AudioOutput.cpp
     engine/src/platform/InputAction.cpp
     engine/src/platform/Input.cpp
     engine/src/platform/Window.cpp
@@ -88,6 +90,7 @@ add_library(novacore_engine
     engine/src/render/UiDrawData.cpp
     engine/src/render/VulkanUiRenderer.cpp
     engine/src/render/VulkanDirectionalShadowMap.cpp
+    engine/src/render/VulkanBloom.cpp
     engine/src/render/VulkanMaterialTextures.cpp
     engine/src/render/SkyEnvironment.cpp
     engine/src/render/Renderer.cpp
@@ -105,6 +108,9 @@ target_include_directories(novacore_engine
 target_compile_features(novacore_engine PUBLIC cxx_std_23)
 target_include_directories(novacore_engine SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb")
 add_library(Novacore::Engine ALIAS novacore_engine)
+if(WIN32)
+    target_link_libraries(novacore_engine PRIVATE ws2_32)
+endif()
 set_target_properties(novacore_engine PROPERTIES EXPORT_NAME Engine)
 
 if(MSVC)
@@ -169,6 +175,7 @@ if(NOVACORE_ENABLE_VULKAN)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/debug_triangle.frag"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/sky.vert"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/sky.frag"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/bloom.frag"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/contact_shadow.vert"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/contact_shadow.frag"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box.vert"
@@ -176,6 +183,7 @@ if(NOVACORE_ENABLE_VULKAN)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_line.vert"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_line.frag"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh.vert"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/skin_mesh.comp"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh.frag"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_mesh.vert"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_box.vert"
@@ -209,6 +217,8 @@ if(NOVACORE_ENABLE_VULKAN)
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_data.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_sampling.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_frame.glsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_filter.glsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/height_fog.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_textures.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_direct_light.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_environment.glsl"
@@ -249,6 +259,12 @@ if(NOVACORE_BUILD_SANDBOX)
     novacore_copy_mingw_runtime(novacore_engine_sandbox)
 endif()
 
+if(PROJECT_IS_TOP_LEVEL)
+    add_executable(novacore_asset_inspect EXCLUDE_FROM_ALL tools/asset_inspect.cpp)
+    target_link_libraries(novacore_asset_inspect PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_asset_inspect)
+endif()
+
 enable_testing()
 
 include(cmake/Physics.cmake)
@@ -282,6 +298,14 @@ if(NOVACORE_BUILD_TESTS)
     target_link_libraries(novacore_smoke_tests PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_smoke_tests)
     add_test(NAME novacore_smoke_tests COMMAND novacore_smoke_tests)
+
+    if(TARGET novacore_shaders)
+        # Explicitly run this diagnostic on a free GPU. The regular CTest suite can remain headless and GPU-free.
+        add_executable(novacore_vulkan_skinning_parity_tests EXCLUDE_FROM_ALL tests/vulkan_skinning_parity_tests.cpp)
+        target_link_libraries(novacore_vulkan_skinning_parity_tests PRIVATE novacore_engine Vulkan::Vulkan)
+        add_dependencies(novacore_vulkan_skinning_parity_tests novacore_shaders)
+        novacore_copy_mingw_runtime(novacore_vulkan_skinning_parity_tests)
+    endif()
 
     add_executable(novacore_animation_runtime_tests tests/animation_runtime_tests.cpp)
     target_link_libraries(novacore_animation_runtime_tests PRIVATE novacore_engine)

@@ -11,5 +11,5 @@ const vec2 k_positions[3] = vec2[](
 void main() {
     vec2 position = k_positions[gl_VertexIndex];
     v_uv = position * 0.5 + vec2(0.5);
-    gl_Position = vec4(position, 0.0, 1.0);
+    gl_Position = vec4(position, 1.0, 1.0);
 }
