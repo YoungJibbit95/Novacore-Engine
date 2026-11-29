@@ -18,18 +18,44 @@ constexpr float kQuaternionEpsilon = 1.0e-12F;
     return std::ranges::all_of(matrix.values, [](float value) { return std::isfinite(value); });
 }
 
-void validateTransform(const Transform& transform, std::string path, ValidationResult& result) {
-    if (!isFinite(transform)) {
+struct TransformErrors final {
+    bool nonFinite, rotation, scale;
+    [[nodiscard]] bool any() const { return nonFinite || rotation || scale; }
+};
+
+[[nodiscard]] TransformErrors transformErrors(const Transform& transform) {
+    if (!isFinite(transform)) return {true, false, false};
+    return {false, quaternionLengthSquared(transform.rotation) <= kQuaternionEpsilon,
+            std::abs(transform.scale.x) <= kScaleEpsilon || std::abs(transform.scale.y) <= kScaleEpsilon ||
+            std::abs(transform.scale.z) <= kScaleEpsilon};
+}
+
+void reportTransformErrors(TransformErrors errors, std::string path, ValidationResult& result) {
+    if (errors.nonFinite) {
         result.addError(std::move(path), "transform contains a non-finite component");
         return;
     }
-    if (quaternionLengthSquared(transform.rotation) <= kQuaternionEpsilon) {
+    if (errors.rotation) {
         result.addError(path + ".rotation", "quaternion has zero length");
     }
-    if (std::abs(transform.scale.x) <= kScaleEpsilon || std::abs(transform.scale.y) <= kScaleEpsilon ||
-        std::abs(transform.scale.z) <= kScaleEpsilon) {
+    if (errors.scale) {
         result.addError(path + ".scale", "scale components must be non-zero");
     }
+}
+
+[[nodiscard]] ValidationResult validatePoseCount(std::size_t jointCount, const LocalPose& pose) {
+    ValidationResult result;
+    if (pose.joints.size() != jointCount) {
+        result.addError("joints", "pose joint count does not match the skeleton");
+        return result;
+    }
+    for (std::size_t index = 0; index < jointCount; ++index) {
+        const auto errors = transformErrors(pose.joints[index]);
+        if (errors.any()) {
+            reportTransformErrors(errors, "joints[" + std::to_string(index) + "]", result);
+        }
+    }
+    return result;
 }
 
 } // namespace
@@ -64,7 +90,8 @@ ValidationResult validateSkeleton(const Skeleton& skeleton, const SkeletonValida
         if (joint.parent == static_cast<std::int32_t>(index)) {
             result.addError(path + ".parent", "joint cannot parent itself");
         }
-        validateTransform(joint.bindLocal, path + ".bindLocal", result);
+        const auto errors = transformErrors(joint.bindLocal);
+        if (errors.any()) reportTransformErrors(errors, path + ".bindLocal", result);
     }
 
     bool cycleReported = false;
@@ -112,7 +139,8 @@ ValidationResult validateSkeleton(const Skeleton& skeleton, const SkeletonValida
         if (static_cast<std::size_t>(socket.joint) >= skeleton.joints.size()) {
             result.addError(path + ".joint", "socket joint index is outside the skeleton");
         }
-        validateTransform(socket.local, path + ".local", result);
+        const auto errors = transformErrors(socket.local);
+        if (errors.any()) reportTransformErrors(errors, path + ".local", result);
     }
     return result;
 }
@@ -145,15 +173,7 @@ LocalPose makeBindPose(const Skeleton& skeleton) {
 }
 
 ValidationResult validatePose(const Skeleton& skeleton, const LocalPose& pose) {
-    ValidationResult result;
-    if (pose.joints.size() != skeleton.joints.size()) {
-        result.addError("joints", "pose joint count does not match the skeleton");
-        return result;
-    }
-    for (std::size_t index = 0; index < pose.joints.size(); ++index) {
-        validateTransform(pose.joints[index], "joints[" + std::to_string(index) + "]", result);
-    }
-    return result;
+    return validatePoseCount(skeleton.joints.size(), pose);
 }
 
 bool evaluateGlobalPose(const Skeleton& skeleton, const LocalPose& localPose, GlobalPose& outGlobalPose,
@@ -206,6 +226,56 @@ bool evaluateGlobalPose(const Skeleton& skeleton, const LocalPose& localPose, Gl
     if (validation != nullptr) {
         *validation = std::move(result);
     }
+    return true;
+}
+
+ValidationResult GlobalPoseEvaluator::prepare(const Skeleton& skeleton) {
+    source_ = nullptr;
+    steps_.clear();
+    auto result = validateSkeleton(skeleton);
+    if (!result.valid()) return result;
+
+    const auto count = skeleton.joints.size();
+    steps_.reserve(count);
+    std::vector<bool> emitted(count, false);
+    std::vector<JointIndex> chain;
+    for (std::size_t index = 0; index < count; ++index) {
+        for (auto joint = static_cast<std::int32_t>(index); joint >= 0 && !emitted[static_cast<std::size_t>(joint)];
+             joint = skeleton.joints[static_cast<std::size_t>(joint)].parent) {
+            chain.push_back(static_cast<JointIndex>(joint));
+        }
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            steps_.push_back({*it, skeleton.joints[*it].parent});
+            emitted[*it] = true;
+        }
+        chain.clear();
+    }
+    source_ = &skeleton;
+    return result;
+}
+
+bool GlobalPoseEvaluator::matches(const Skeleton& skeleton) const {
+    return source_ == &skeleton && !steps_.empty() && steps_.size() == skeleton.joints.size();
+}
+
+bool GlobalPoseEvaluator::evaluate(const LocalPose& pose, GlobalPose& out, ValidationResult* validation) const {
+    ValidationResult result;
+    if (steps_.empty()) {
+        result.addError("skeleton", "global pose evaluator has no prepared skeleton");
+    } else {
+        result.append(validatePoseCount(steps_.size(), pose), "pose");
+    }
+    if (!result.valid()) {
+        if (validation) *validation = std::move(result);
+        return false;
+    }
+    out.joints.resize(steps_.size());
+    for (const auto& step : steps_) {
+        const auto local = matrixFromTransform(pose.joints[step.joint]);
+        out.joints[step.joint] = step.parent < 0
+            ? local : multiply(out.joints[static_cast<std::size_t>(step.parent)], local);
+    }
+    if (validation) *validation = std::move(result);
     return true;
 }
 

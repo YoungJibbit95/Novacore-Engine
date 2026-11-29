@@ -1,9 +1,15 @@
 #include "VulkanBackend.hpp"
-#include "VulkanUiRenderer.hpp"
 #include "CameraMath.hpp"
+#include "CameraCulling.hpp"
 #include "DirectionalShadowMath.hpp"
+#include "GeometryLod.hpp"
+#include "GpuMeshResidency.hpp"
+#include "GpuSkinningData.hpp"
+#include "MeshBounds.hpp"
 #include "DynamicMeshUpdates.hpp"
 #include "MeshLighting.hpp"
+#include "SpatialIndexRanges.hpp"
+#include "SwapchainPresentSemaphores.hpp"
 #include "VulkanDirectionalShadowMap.hpp"
 #include "VulkanMaterialTextures.hpp"
 #include "VulkanUiRenderer.hpp"
@@ -17,11 +23,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -33,10 +41,16 @@
 #define NOMINMAX
 #endif
 #include <vulkan/vulkan.h>
+#include "VulkanGpuTimers.hpp"
+#include "VulkanFrameCapture.hpp"
+#include "VulkanPresentTiming.hpp"
+#include "VulkanBloom.hpp"
+#include "VulkanMeshBindings.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include <chrono>
 #include <cstring>
 #endif
 
@@ -51,6 +65,34 @@ namespace {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
 constexpr std::uint32_t kMaxFramesInFlight = detail::kDynamicMeshFrameCount;
+
+class ScopedCpuTiming final {
+public:
+    ScopedCpuTiming(RenderCpuTimings& timings, double RenderCpuTimings::*phase)
+        : result_(timings.measured ? &(timings.*phase) : nullptr),
+          start_(result_ ? Clock::now() : Clock::time_point{}) {}
+
+    ~ScopedCpuTiming() {
+        if (result_) {
+            *result_ += std::chrono::duration<double, std::milli>(Clock::now() - start_).count();
+        }
+    }
+
+    ScopedCpuTiming(const ScopedCpuTiming&) = delete;
+    ScopedCpuTiming& operator=(const ScopedCpuTiming&) = delete;
+
+private:
+    using Clock = std::chrono::steady_clock;
+    double* result_;
+    Clock::time_point start_;
+};
+
+template <typename Operation>
+[[nodiscard]] decltype(auto) timeCpuCall(RenderCpuTimings& timings, double RenderCpuTimings::*phase,
+                                       Operation&& operation) {
+    const ScopedCpuTiming timer(timings, phase);
+    return std::forward<Operation>(operation)();
+}
 
 [[nodiscard]] std::string vkResultName(VkResult result) {
     switch (result) {
@@ -159,11 +201,12 @@ struct SkyPushConstants final {
     std::array<float, 4> rayDown{};
 };
 
-struct ContactShadowPushConstants final {
+struct TranslucentQuadPushConstants final {
     std::array<float, 16> viewProjection{};
-    std::array<float, 4> casterReceiver{};
-    std::array<float, 4> radiusHeight{};
-    std::array<float, 4> sunOpacity{};
+    std::array<float, 4> centerSoftness{}; // Negative softness selects additive emission.
+    std::array<float, 4> right{};
+    std::array<float, 4> up{};
+    std::array<float, 4> color{};
 };
 
 struct WorldBoxPushConstants final {
@@ -203,10 +246,10 @@ struct VulkanMeshVertex final {
     float texcoord[2]{};
     float texcoord1[2]{};
 };
-static_assert(sizeof(VulkanMeshVertex) == 10 * sizeof(float)); // Directional depth pass position-only input.
+static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof(float));
 
 static_assert(sizeof(SkyPushConstants) <= 128, "Sky push constants must stay under the Vulkan minimum limit");
-static_assert(sizeof(ContactShadowPushConstants) <= 128, "Contact shadow push constants must stay under the Vulkan minimum limit");
+static_assert(sizeof(TranslucentQuadPushConstants) == 128);
 static_assert(sizeof(WorldBoxPushConstants) <= 128, "World box push constants must stay under the Vulkan minimum limit");
 static_assert(sizeof(WorldMeshPushConstants) <= 128, "World mesh push constants must stay under the Vulkan minimum limit");
 static_assert(offsetof(WorldMeshPushConstants, normalRotation) == 80);
@@ -376,6 +419,18 @@ static_assert(offsetof(UiPushConstants, glyphRows) == 8 && offsetof(UiPushConsta
     return detail::cameraViewProjection(camera, extent.width, extent.height);
 }
 
+[[nodiscard]] detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
+                                                     VkExtent2D extent, bool shadow, float& pixelsAtOneMeter) {
+    if (!(mesh.geometryLodHeightMeters > 0.0F)) return detail::GeometryLod::Full;
+    if (pixelsAtOneMeter == 0.0F) {
+        const auto projection = detail::cameraProjection(camera, extent.width, extent.height);
+        pixelsAtOneMeter = static_cast<float>(extent.height) / (2.0F * projection.verticalRayScale);
+    }
+    const auto center = mesh.position + math::Vec3{0.0F, mesh.geometryLodHeightMeters * 0.5F, 0.0F};
+    return detail::geometryLodForCoverage(center - camera.position, mesh.geometryLodHeightMeters,
+                                          pixelsAtOneMeter, shadow);
+}
+
 [[nodiscard]] WorldBoxPushConstants pushConstantsForBox(
     const Mat4& viewProjection,
     const RenderBox3D& box,
@@ -423,42 +478,36 @@ static_assert(offsetof(UiPushConstants, glyphRows) == 8 && offsetof(UiPushConsta
     };
 }
 
-[[nodiscard]] ContactShadowPushConstants pushConstantsForContactShadow(
+[[nodiscard]] TranslucentQuadPushConstants pushConstantsForContactShadow(
     const Mat4& viewProjection,
     const RenderContactShadow3D& shadow,
     const RenderWorldLighting& lighting) {
     const auto sun = normalized(lighting.sunDirection);
-    return ContactShadowPushConstants{
+    const float projectionDistance = std::max(shadow.casterHeight, 0.0F) / std::max(sun.y, 0.12F);
+    return TranslucentQuadPushConstants{
         viewProjection.value,
         {
-            shadow.casterPosition.x,
-            shadow.casterPosition.y,
-            shadow.casterPosition.z,
+            shadow.casterPosition.x - sun.x * projectionDistance,
             shadow.receiverHeight,
-        },
-        {
-            std::max(shadow.radius.x, 0.02F),
-            std::max(shadow.radius.y, 0.02F),
-            std::max(shadow.casterHeight, 0.0F),
+            shadow.casterPosition.z - sun.z * projectionDistance,
             std::clamp(shadow.softness * lighting.contactShadowSoftness, 0.05F, 1.0F),
         },
+        {std::max(shadow.radius.x, 0.02F), 0.0F, 0.0F, 0.0F},
+        {0.0F, 0.0F, std::max(shadow.radius.y, 0.02F), 0.0F},
         {
-            sun.x,
-            sun.z,
-            std::max(sun.y, 0.12F),
+            0.008F, 0.012F, 0.016F,
             std::clamp(shadow.opacity * lighting.contactShadowOpacity, 0.0F, 1.0F),
         },
     };
 }
 
 [[nodiscard]] WorldMeshPushConstants pushConstantsForMesh(
-    const Mat4& viewProjection,
+    const Mat4& worldViewProjection,
     const RenderMesh3D& mesh,
     const detail::MeshNormalTransform& normalTransform,
     const RenderWorldLighting& lighting,
     std::array<float, 4> color,
     const assets::GltfMaterialData* gltfMaterial) {
-    const auto worldViewProjection = multiply(viewProjection, modelMatrixForMesh(mesh));
     const auto response = packedMaterialResponse(lighting, mesh.material, gltfMaterial);
     return WorldMeshPushConstants{
         worldViewProjection.value,
@@ -509,39 +558,122 @@ struct GpuBuffer final {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkDeviceSize size = 0;
+    VkDeviceSize allocationBytes = 0;
+    void* persistentMapping = nullptr;
 };
 
-enum class GpuMeshState {
-    PendingUpload,
-    Resident,
-    Failed
+using detail::GpuMeshState;
+
+struct SharedGpuBindStream final {
+    GpuBuffer buffer;
+    std::size_t requiredJoints = 0;
+    // Retain the owning immutable mesh so its primitive address cannot be recycled.
+    std::shared_ptr<const assets::GltfPrimitiveData> source;
+};
+
+struct GpuSkinningPrimitive final {
+    std::shared_ptr<const SharedGpuBindStream> bindStream;
+    std::array<GpuBuffer, kMaxFramesInFlight> outputVertices{};
+    std::array<VkDescriptorSet, kMaxFramesInFlight> descriptors{};
+    std::uint32_t vertexCount = 0;
+};
+
+struct GpuSkinningAsset final {
+    std::vector<GpuSkinningPrimitive> primitives;
+    std::array<GpuBuffer, kMaxFramesInFlight> paletteBuffers{};
+    std::array<bool, kMaxFramesInFlight> computedSlots{};
+    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+    std::vector<animation::Mat4> palette;
+    VkDeviceSize allocationBytes = 0;
+    std::size_t skinIndex = 0;
+    std::size_t requiredJointCount = 0;
+    std::uint32_t pendingSlots = 0;
+};
+
+struct MeshIndexDraw final {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    std::uint32_t count = 0;
+};
+
+struct SharedGpuIndexLods final {
+    std::array<GpuBuffer, 2> buffers{};
+    std::array<std::uint32_t, 2> counts{};
+    std::size_t baseIndexCount = 0;
+    std::size_t vertexCount = 0;
 };
 
 struct GpuMeshPrimitive final {
     std::array<GpuBuffer, kMaxFramesInFlight> vertexBuffers{};
-    std::array<detail::ShadowMeshBounds, kMaxFramesInFlight> bounds{};
+    std::array<detail::MeshBounds, kMaxFramesInFlight> bounds{};
+    std::vector<detail::BoundedMeshIndexRange> spatialIndexRanges;
     GpuBuffer indexBuffer{};
+    std::shared_ptr<const SharedGpuIndexLods> sharedIndexLods;
     std::size_t vertexCount = 0;
     std::uint32_t indexCount = 0;
     int materialIndex = -1;
     bool dynamicVertices = false;
     std::vector<math::Vec2> texcoords;
     std::vector<math::Vec2> texcoords1;
+
+    [[nodiscard]] MeshIndexDraw drawIndices(detail::GeometryLod requested) const {
+        auto tier = static_cast<std::size_t>(requested);
+        if (sharedIndexLods) {
+            while (tier > 0 && !sharedIndexLods->counts[tier - 1]) --tier;
+            if (tier > 0) return {sharedIndexLods->buffers[tier - 1].buffer, sharedIndexLods->counts[tier - 1]};
+        }
+        return {indexBuffer.buffer, indexCount};
+    }
 };
 
 struct GpuMeshAsset final {
     MeshResourceHandle handle{};
     std::string assetId;
     std::vector<GpuMeshPrimitive> primitives;
+    std::array<detail::CameraBounds, kMaxFramesInFlight> cameraBounds{};
     std::vector<assets::GltfMaterialData> materials;
     std::shared_ptr<const assets::GltfMeshData> textureSource;
     std::shared_ptr<VulkanMaterialTextures::Asset> materialTextures;
+    std::unique_ptr<GpuSkinningAsset> skinning;
+    bool gpuSkinningRejected = false;
     bool attemptedMaterialUpload = false;
+    bool hasSpatialIndexRanges = false;
     std::size_t vertexCount = 0;
     std::size_t indexCount = 0;
     MeshResourceUsage usage = MeshResourceUsage::Static;
     GpuMeshState state = GpuMeshState::PendingUpload;
     std::uint64_t lastTouchedFrame = 0;
+
+    [[nodiscard]] bool hasGpuPose(std::size_t slot) const {
+        return skinning && skinning->computedSlots[slot];
+    }
+
+    [[nodiscard]] bool hasGpuPrimitive(std::size_t primitive, std::size_t slot) const {
+        return hasGpuPose(slot) && skinning->primitives[primitive].vertexCount != 0;
+    }
+
+    [[nodiscard]] const GpuBuffer& drawVertices(std::size_t primitive, std::size_t slot) const {
+        if (hasGpuPrimitive(primitive, slot)) return skinning->primitives[primitive].outputVertices[slot];
+        const auto& source = primitives[primitive];
+        return source.vertexBuffers[source.dynamicVertices ? slot : 0U];
+    }
+
+    [[nodiscard]] detail::GpuMeshShape shape() const noexcept {
+        return {primitives.size(), vertexCount, indexCount, usage == MeshResourceUsage::DynamicVertices};
+    }
+
+    void refreshCameraBounds(std::size_t slot) {
+        detail::MeshBounds combined{};
+        for (const auto& primitive : primitives) {
+            const auto& box = primitive.bounds[slot];
+            if (!box.valid) {
+                cameraBounds[slot] = {};
+                return;
+            }
+            combined.include(box.minimum);
+            combined.include(box.maximum);
+        }
+        cameraBounds[slot] = detail::cameraBounds(combined);
+    }
 };
 
 struct PendingMeshUpload final {
@@ -637,13 +769,20 @@ struct DeferredGpuMeshDestroy final {
     return formats.front();
 }
 
-[[nodiscard]] VkPresentModeKHR choosePresentMode(const std::vector<VkPresentModeKHR>& modes) {
-    for (const auto mode : modes) {
-        if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
-            return mode;
-        }
+[[nodiscard]] VkPresentModeKHR choosePresentMode(const std::vector<VkPresentModeKHR>& modes, bool immediate) {
+    const auto supports = [&](VkPresentModeKHR mode) {
+        return std::ranges::find(modes, mode) != modes.end();
+    };
+    if (immediate && supports(VK_PRESENT_MODE_IMMEDIATE_KHR)) return VK_PRESENT_MODE_IMMEDIATE_KHR;
+    return supports(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+}
+
+[[nodiscard]] const char* presentModeName(VkPresentModeKHR mode) {
+    switch (mode) {
+    case VK_PRESENT_MODE_IMMEDIATE_KHR: return "immediate";
+    case VK_PRESENT_MODE_MAILBOX_KHR: return "mailbox";
+    default: return "fifo";
     }
-    return VK_PRESENT_MODE_FIFO_KHR;
 }
 
 [[nodiscard]] VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities, int width, int height) {
@@ -670,12 +809,14 @@ struct DeferredGpuMeshDestroy final {
 struct VulkanBackend::Impl final {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     VulkanUiRenderer uiRenderer;
+    std::unique_ptr<detail::VulkanFrameCapture<kMaxFramesInFlight, GpuBuffer>> frameCapture;
     std::size_t lastUiGeometryDrawCount = 0;
     bool uiGeometryReady = false;
     VkInstance instance = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     platform::Window* ownerWindow = nullptr;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    bool materialSamplerAnisotropyEnabled = false;
     VkDevice device = VK_NULL_HANDLE;
     VkQueue graphicsQueue = VK_NULL_HANDLE;
     VkQueue presentQueue = VK_NULL_HANDLE;
@@ -684,6 +825,7 @@ struct VulkanBackend::Impl final {
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
     VkExtent2D swapchainExtent{};
+    std::uint64_t checkedDrawableRevision = 0;
     std::vector<VkImage> swapchainImages;
     std::vector<VkImageView> swapchainImageViews;
     std::vector<VkImageLayout> imageLayouts;
@@ -695,6 +837,12 @@ struct VulkanBackend::Impl final {
     std::vector<VkFramebuffer> framebuffers;
     VkPipelineLayout skyPipelineLayout = VK_NULL_HANDLE;
     VkPipeline skyPipeline = VK_NULL_HANDLE;
+    VulkanBloom bloom;
+    VkPipelineLayout bloomPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline bloomPipeline = VK_NULL_HANDLE;
+    VkRenderPass overlayPass = VK_NULL_HANDLE;
+    bool canReadSceneColor = false;
+    bool triedBloom = false;
     VkPipelineLayout contactShadowPipelineLayout = VK_NULL_HANDLE;
     VkPipeline contactShadowPipeline = VK_NULL_HANDLE;
     VkPipelineLayout worldBoxPipelineLayout = VK_NULL_HANDLE;
@@ -734,6 +882,8 @@ struct VulkanBackend::Impl final {
     bool attemptedShadowReceiverPipelines = false;
     std::size_t lastDirectionalShadowCasterDrawCount = 0;
     std::size_t lastDirectionalShadowDynamicCasterDrawCount = 0;
+    std::uint64_t lastDirectionalShadowMeshIndexCount = 0;
+    std::uint64_t lastDirectionalShadowLodReducedIndices = 0;
     VkPipelineLayout uiRectPipelineLayout = VK_NULL_HANDLE;
     VkPipeline uiRectPipeline = VK_NULL_HANDLE;
     VkPipelineLayout uiLinePipelineLayout = VK_NULL_HANDLE;
@@ -741,11 +891,33 @@ struct VulkanBackend::Impl final {
     VkCommandPool commandPool = VK_NULL_HANDLE;
     std::array<VkCommandBuffer, kMaxFramesInFlight> commandBuffers{};
     std::array<VkSemaphore, kMaxFramesInFlight> imageAvailable{};
-    std::array<VkSemaphore, kMaxFramesInFlight> renderFinished{};
+    detail::SwapchainPresentSemaphores<VkSemaphore> renderFinished;
     std::array<VkFence, kMaxFramesInFlight> inFlight{};
+    detail::VulkanGpuTimers<kMaxFramesInFlight> gpuTimers;
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    detail::VulkanPresentTiming presentTiming;
+#endif
+    RenderCpuTimings cpuTimings{};
+    std::uint64_t measuredCpuFrameCount = 0;
+    VkDescriptorSetLayout skinningDescriptors = VK_NULL_HANDLE;
+    VkPipelineLayout skinningLayout = VK_NULL_HANDLE;
+    VkPipeline skinningPipeline = VK_NULL_HANDLE;
+    bool triedSkinning = false;
+    VkDeviceSize gpuSkinningBudgetBytes = 0;
+    VkDeviceSize gpuSkinningResidentBytes = 0;
+    std::uint32_t skinningMaxBufferRange = 0;
+    std::uint32_t skinningMaxWorkgroups = 0;
+    std::vector<MeshResourceHandle> pendingGpuSkinning;
+    std::size_t lastGpuSkinningDispatchCount = 0;
+    std::size_t lastGpuSkinnedVertexCount = 0;
+    std::uint64_t gpuSkinningFallbackCount = 0;
     std::unordered_map<std::uint64_t, GpuMeshAsset> gpuMeshes;
+    std::unordered_map<const assets::GltfPrimitiveData::IndexLods*, std::weak_ptr<const SharedGpuIndexLods>> gpuIndexLods;
+    std::unordered_map<const assets::GltfPrimitiveData*, std::weak_ptr<const SharedGpuBindStream>> gpuBindStreams;
+    detail::GpuMeshResidency gpuMeshResidency;
     std::vector<PendingMeshUpload> pendingMeshUploads;
     std::vector<PendingDynamicMeshUpdate> pendingDynamicMeshUpdates;
+    std::vector<VulkanMeshVertex> dynamicVertexScratch;
     std::vector<DeferredGpuMeshDestroy> deferredMeshDestroys;
     std::uint64_t frameSerial = 0;
     std::uint32_t currentFrame = 0;
@@ -775,17 +947,20 @@ struct VulkanBackend::Impl final {
     std::size_t lastContactShadowCount = 0;
     std::size_t lastWorldBoxCount = 0;
     std::size_t lastWorldMeshCount = 0;
+    WorldMeshVisibilityStats worldMeshVisibility{};
     std::size_t lastWorldLineCount = 0;
     std::size_t lastUiRectCount = 0;
     std::size_t lastUiLineCount = 0;
     std::size_t lastUiTextCount = 0;
     bool frameActive = false;
+    bool rebuildAfterPresent = false;
     bool loggedSkySubmission = false;
     bool loggedInvalidMeshTransform = false;
     bool loggedContactShadowSubmission = false;
     bool loggedWorldDrawSubmission = false;
     bool loggedWorldLineSubmission = false;
     bool loggedWorldMeshSubmission = false;
+    bool loggedTexturedViewModel = false;
     bool loggedUiSubmission = false;
     bool debugUtilsRequested = false;
     bool debugLabelsAvailable = false;
@@ -861,28 +1036,23 @@ struct VulkanBackend::Impl final {
         cmdEndDebugUtilsLabel(commandBuffer);
     }
 
-    [[nodiscard]] std::optional<VkExtent2D> desiredSwapchainExtentForWindow() const {
+    [[nodiscard]] std::optional<VkExtent2D> desiredSwapchainExtentForWindow() {
         if (ownerWindow == nullptr || physicalDevice == VK_NULL_HANDLE || surface == VK_NULL_HANDLE) {
             return std::nullopt;
         }
 
-        const auto support = querySwapchainSupport(physicalDevice, surface);
-        if (!support.usable()) {
+        // SDL reports size/DPI/display changes. Acquire and present also report
+        // changes initiated by the window system independently of SDL events.
+        if (checkedDrawableRevision == ownerWindow->drawableRevision()) return swapchainExtent;
+        VkSurfaceCapabilitiesKHR capabilities{};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities) != VK_SUCCESS) {
             return std::nullopt;
         }
-
-        return chooseExtent(
-            support.capabilities,
-            ownerWindow->width(),
-            ownerWindow->height());
-    }
-
-    [[nodiscard]] bool swapchainExtentMatchesWindow() const {
-        const auto desired = desiredSwapchainExtentForWindow();
-        if (!desired.has_value()) {
-            return true;
+        const auto extent = chooseExtent(capabilities, ownerWindow->width(), ownerWindow->height());
+        if (extent.width == swapchainExtent.width && extent.height == swapchainExtent.height) {
+            checkedDrawableRevision = ownerWindow->drawableRevision();
         }
-        return desired->width == swapchainExtent.width && desired->height == swapchainExtent.height;
+        return extent;
     }
 
     void beginPipelineCreate() {
@@ -925,6 +1095,9 @@ struct VulkanBackend::Impl final {
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             debugUtilsRequested = true;
         }
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+        presentTiming.addInstanceExtensions(extensions, hasInstanceExtension);
+#endif
         createInfo.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
         createInfo.ppEnabledExtensionNames = extensions.data();
 
@@ -1021,20 +1194,41 @@ struct VulkanBackend::Impl final {
             queueCreateInfos[index].pQueuePriorities = &queuePriority;
         }
 
+        VkPhysicalDeviceFeatures supportedFeatures{};
+        vkGetPhysicalDeviceFeatures(physicalDevice, &supportedFeatures);
         VkPhysicalDeviceFeatures features{};
-        const std::array<const char*, 1> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        features.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
+        std::array<const char*, 4> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
         VkDeviceCreateInfo createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         createInfo.queueCreateInfoCount = queueCreateInfoCount;
         createInfo.pQueueCreateInfos = queueCreateInfos.data();
         createInfo.pEnabledFeatures = &features;
-        createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+        createInfo.enabledExtensionCount = 1;
         createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
-        if (!vkOk(vkCreateDevice(physicalDevice, &createInfo, nullptr, &device), "vkCreateDevice")) {
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+        if (presentTiming.prepareDevice(physicalDevice)) {
+            std::ranges::copy(detail::VulkanPresentTiming::deviceExtensions, deviceExtensions.begin() + 1);
+            createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+            createInfo.pNext = presentTiming.enabledFeatures();
+        }
+#endif
+        auto deviceResult = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+        if (deviceResult != VK_SUCCESS && createInfo.pNext) {
+            core::logWarning("render", "Present timing device creation failed; retrying without capture extensions");
+            presentTiming.disableDevice();
+            createInfo.enabledExtensionCount = 1;
+            createInfo.pNext = nullptr;
+            deviceResult = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
+        }
+#endif
+        if (!vkOk(deviceResult, "vkCreateDevice")) {
             return false;
         }
+        materialSamplerAnisotropyEnabled = features.samplerAnisotropy != VK_FALSE;
 
         vkGetDeviceQueue(device, graphicsFamily, 0, &graphicsQueue);
         vkGetDeviceQueue(device, presentFamily, 0, &presentQueue);
@@ -1051,7 +1245,9 @@ struct VulkanBackend::Impl final {
         }
 
         const auto surfaceFormat = chooseSurfaceFormat(support.formats);
-        const auto presentMode = choosePresentMode(support.presentModes);
+        const char* preference = SDL_getenv("NOVACORE_PRESENT_MODE");
+        const bool immediate = preference && std::strcmp(preference, "immediate") == 0;
+        const auto presentMode = choosePresentMode(support.presentModes, immediate);
         const auto extent = chooseExtent(support.capabilities, window.width(), window.height());
 
         std::uint32_t imageCount = support.capabilities.minImageCount + 1U;
@@ -1068,6 +1264,8 @@ struct VulkanBackend::Impl final {
         createInfo.imageExtent = extent;
         createInfo.imageArrayLayers = 1;
         createInfo.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        canReadSceneColor = (support.capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+        if (canReadSceneColor) createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
         const std::array<std::uint32_t, 2> queueFamilyIndices{graphicsFamily, presentFamily};
         if (graphicsFamily != presentFamily) {
@@ -1084,25 +1282,84 @@ struct VulkanBackend::Impl final {
         createInfo.clipped = VK_TRUE;
         createInfo.oldSwapchain = VK_NULL_HANDLE;
 
-        if (!vkOk(vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain), "vkCreateSwapchainKHR")) {
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+        createInfo.flags = presentTiming.swapchainFlags(instance, physicalDevice, surface, presentMode);
+#endif
+        auto swapchainResult = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain);
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+        if (swapchainResult != VK_SUCCESS && createInfo.flags) {
+            core::logWarning("render", "Present timing swapchain creation failed; retrying without capture flags");
+            createInfo.flags = 0;
+            swapchainResult = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain);
+        }
+#endif
+        if (!vkOk(swapchainResult, "vkCreateSwapchainKHR")) {
             return false;
         }
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+        presentTiming.beginSwapchain(device, swapchain, createInfo.flags);
+#endif
         setObjectName(vulkanObjectHandle(swapchain), VK_OBJECT_TYPE_SWAPCHAIN_KHR, "NovaCore Swapchain");
 
-        vkGetSwapchainImagesKHR(device, swapchain, &imageCount, nullptr);
-        swapchainImages.resize(imageCount);
-        vkGetSwapchainImagesKHR(device, swapchain, &imageCount, swapchainImages.data());
+        if (!querySwapchainImages()) {
+            return false;
+        }
+        const auto actualImageCount = swapchainImages.size();
 
         swapchainFormat = surfaceFormat.format;
         swapchainExtent = extent;
+        checkedDrawableRevision = window.drawableRevision();
         requestedSwapchainWidth = extent.width;
         requestedSwapchainHeight = extent.height;
-        imageLayouts.assign(imageCount, VK_IMAGE_LAYOUT_UNDEFINED);
+        imageLayouts.assign(actualImageCount, VK_IMAGE_LAYOUT_UNDEFINED);
 
         core::logInfo(
             "render",
             "Vulkan swapchain created: " + std::to_string(extent.width) + "x" + std::to_string(extent.height) +
-                " images=" + std::to_string(imageCount));
+                " images=" + std::to_string(actualImageCount) +
+                " present=" + presentModeName(presentMode) +
+                " requested=" + (immediate ? "immediate" : "auto"));
+        return true;
+    }
+
+    [[nodiscard]] bool querySwapchainImages() {
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            std::uint32_t count = 0;
+            if (!vkOk(vkGetSwapchainImagesKHR(device, swapchain, &count, nullptr), "vkGetSwapchainImagesKHR(count)") ||
+                count == 0) {
+                break;
+            }
+            swapchainImages.resize(count);
+            const auto result = vkGetSwapchainImagesKHR(device, swapchain, &count, swapchainImages.data());
+            if (result == VK_INCOMPLETE) {
+                continue;
+            }
+            if (vkOk(result, "vkGetSwapchainImagesKHR(images)") && count != 0) {
+                swapchainImages.resize(count);
+                return true;
+            }
+            break;
+        }
+        core::logWarning("render", "Unable to enumerate a complete Vulkan swapchain image list");
+        return false;
+    }
+
+    [[nodiscard]] bool createPresentSemaphores() {
+        VkSemaphoreCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        const auto create = [&]() -> VkSemaphore {
+            VkSemaphore semaphore = VK_NULL_HANDLE;
+            return vkOk(vkCreateSemaphore(device, &info, nullptr, &semaphore), "vkCreateSemaphore(present)")
+                ? semaphore : VK_NULL_HANDLE;
+        };
+        if (!renderFinished.create(swapchainImages.size(), create,
+                                  [&](VkSemaphore semaphore) { vkDestroySemaphore(device, semaphore, nullptr); })) {
+            return false;
+        }
+        for (std::size_t image = 0; image < swapchainImages.size(); ++image) {
+            setObjectName(vulkanObjectHandle(renderFinished.forImage(image)), VK_OBJECT_TYPE_SEMAPHORE,
+                          "NovaCore Present Wait Semaphore " + std::to_string(image));
+        }
         return true;
     }
 
@@ -1210,15 +1467,15 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] bool createRenderPass() {
+    [[nodiscard]] bool createRenderPass(bool overlay = false) {
         VkAttachmentDescription colorAttachment{};
         colorAttachment.format = swapchainFormat;
         colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colorAttachment.loadOp = overlay ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
         colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        colorAttachment.initialLayout = overlay ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
         colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
         VkAttachmentReference colorReference{};
@@ -1228,7 +1485,7 @@ struct VulkanBackend::Impl final {
         VkAttachmentDescription depthAttachment{};
         depthAttachment.format = depthFormat;
         depthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depthAttachment.loadOp = overlay ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
         depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depthAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         depthAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -1250,14 +1507,20 @@ struct VulkanBackend::Impl final {
         dependency.dstSubpass = 0;
         dependency.srcStageMask =
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-        dependency.srcAccessMask = 0;
-        dependency.dstStageMask =
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-        dependency.dstAccessMask =
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        // The HUD continuation and the next submitted frame share this depth
+        // image. Even a DONT_CARE store is an attachment write before its reuse.
+        dependency.srcAccessMask =
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependency.dstStageMask = dependency.srcStageMask;
+        dependency.dstAccessMask =
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 
         const std::array<VkAttachmentDescription, 2> attachments{colorAttachment, depthAttachment};
 
@@ -1270,10 +1533,11 @@ struct VulkanBackend::Impl final {
         createInfo.dependencyCount = 1;
         createInfo.pDependencies = &dependency;
 
-        if (!vkOk(vkCreateRenderPass(device, &createInfo, nullptr, &renderPass), "vkCreateRenderPass")) {
+        auto& handle = overlay ? overlayPass : renderPass;
+        if (!vkOk(vkCreateRenderPass(device, &createInfo, nullptr, &handle), "vkCreateRenderPass")) {
             return false;
         }
-        setObjectName(vulkanObjectHandle(renderPass), VK_OBJECT_TYPE_RENDER_PASS, "NovaCore World RenderPass");
+        setObjectName(vulkanObjectHandle(handle), VK_OBJECT_TYPE_RENDER_PASS, overlay ? "NovaCore HUD continuation" : "NovaCore World RenderPass");
         return true;
     }
 
@@ -1320,14 +1584,96 @@ struct VulkanBackend::Impl final {
         return module;
     }
 
-    [[nodiscard]] bool createSkyPipeline() {
+    void destroySkinningPipeline() {
+        if (skinningPipeline) vkDestroyPipeline(device, skinningPipeline, nullptr);
+        if (skinningLayout) vkDestroyPipelineLayout(device, skinningLayout, nullptr);
+        if (skinningDescriptors) vkDestroyDescriptorSetLayout(device, skinningDescriptors, nullptr);
+        skinningPipeline = VK_NULL_HANDLE;
+        skinningLayout = VK_NULL_HANDLE;
+        skinningDescriptors = VK_NULL_HANDLE;
+    }
+
+    [[nodiscard]] bool ensureSkinningPipeline() {
+        if (triedSkinning) return skinningPipeline != VK_NULL_HANDLE;
+        triedSkinning = true;
+        std::uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> families(familyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, families.data());
+        if (graphicsFamily >= familyCount || !(families[graphicsFamily].queueFlags & VK_QUEUE_COMPUTE_BIT)) return false;
+
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+        const auto& limits = properties.limits;
+        if (limits.maxPerStageDescriptorStorageBuffers < 3 || limits.maxDescriptorSetStorageBuffers < 3 ||
+            limits.maxComputeWorkGroupInvocations < detail::kSkinningWorkgroupSize ||
+            limits.maxComputeWorkGroupSize[0] < detail::kSkinningWorkgroupSize) return false;
+        skinningMaxBufferRange = limits.maxStorageBufferRange;
+        skinningMaxWorkgroups = limits.maxComputeWorkGroupCount[0];
+        VkPhysicalDeviceMemoryProperties memory{};
+        vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memory);
+        VkDeviceSize deviceLocalHeap = 0;
+        for (std::uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
+            if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+                deviceLocalHeap = std::max(deviceLocalHeap, memory.memoryHeaps[i].size);
+            }
+        }
+        constexpr VkDeviceSize maxBudget = 192ULL * 1024 * 1024;
+        gpuSkinningBudgetBytes = std::min(maxBudget, deviceLocalHeap / 32);
+        if (gpuSkinningBudgetBytes == 0) return false;
+
+        const auto shaderFile = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR) / "skin_mesh.comp.spv";
+        const auto shader = createShaderModule(readBinaryFile(shaderFile));
+        if (!shader) return false;
+
+        std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+        for (std::uint32_t i = 0; i < bindings.size(); ++i) {
+            bindings[i].binding = i;
+            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bindings[i].descriptorCount = 1;
+            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo descriptorInfo{};
+        descriptorInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        descriptorInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
+        descriptorInfo.pBindings = bindings.data();
+        const VkPushConstantRange pushConstants{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(std::uint32_t)};
+        VkPipelineLayoutCreateInfo layoutInfo{};
+        layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layoutInfo.setLayoutCount = 1;
+        layoutInfo.pSetLayouts = &skinningDescriptors;
+        layoutInfo.pushConstantRangeCount = 1;
+        layoutInfo.pPushConstantRanges = &pushConstants;
+
+        VkComputePipelineCreateInfo pipelineInfo{};
+        pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pipelineInfo.stage.module = shader;
+        pipelineInfo.stage.pName = "main";
+        const bool created = vkOk(vkCreateDescriptorSetLayout(device, &descriptorInfo, nullptr, &skinningDescriptors),
+                                  "vkCreateDescriptorSetLayout(skinning)") &&
+            vkOk(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &skinningLayout), "vkCreatePipelineLayout(skinning)") &&
+            ([&] {
+                pipelineInfo.layout = skinningLayout;
+                return vkOk(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &skinningPipeline),
+                            "vkCreateComputePipelines(skinning)");
+            })();
+        vkDestroyShaderModule(device, shader, nullptr);
+        if (!created) destroySkinningPipeline();
+        return created;
+    }
+
+    [[nodiscard]] bool createFullscreenPipeline(bool forBloom = false) {
         beginPipelineCreate();
+        auto& pipeline = forBloom ? bloomPipeline : skyPipeline;
+        auto& layout = forBloom ? bloomPipelineLayout : skyPipelineLayout;
         const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
         const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "sky.vert.spv");
-        const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / "sky.frag.spv");
+        const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (forBloom ? "bloom.frag.spv" : "sky.frag.spv"));
         if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
             skipPipelineCreate();
-            core::logWarning("render", "Vulkan sky pipeline skipped because shader binaries are missing");
+            core::logWarning("render", "Fullscreen pipeline skipped because shader binaries are missing");
             return false;
         }
 
@@ -1406,7 +1752,13 @@ struct VulkanBackend::Impl final {
             VK_COLOR_COMPONENT_G_BIT |
             VK_COLOR_COMPONENT_B_BIT |
             VK_COLOR_COMPONENT_A_BIT;
-        colorBlendAttachment.blendEnable = VK_FALSE;
+        colorBlendAttachment.blendEnable = forBloom;
+        if (forBloom) {
+            colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        }
 
         VkPipelineColorBlendStateCreateInfo colorBlending{};
         colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
@@ -1416,28 +1768,34 @@ struct VulkanBackend::Impl final {
 
         VkPipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depthStencil.depthTestEnable = VK_FALSE;
+        depthStencil.depthTestEnable = forBloom ? VK_FALSE : VK_TRUE;
         depthStencil.depthWriteEnable = VK_FALSE;
-        depthStencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+        depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         depthStencil.depthBoundsTestEnable = VK_FALSE;
         depthStencil.stencilTestEnable = VK_FALSE;
 
         VkPushConstantRange pushConstantRange{};
         pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         pushConstantRange.offset = 0;
-        pushConstantRange.size = static_cast<std::uint32_t>(sizeof(SkyPushConstants));
+        if (forBloom) pushConstantRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        pushConstantRange.size = forBloom ? 2U * sizeof(float) : static_cast<std::uint32_t>(sizeof(SkyPushConstants));
 
         VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
         pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &skyPipelineLayout), "vkCreatePipelineLayout(sky)")) {
+        const auto descriptor = bloom.descriptorLayout();
+        if (forBloom) {
+            pipelineLayoutInfo.setLayoutCount = 1;
+            pipelineLayoutInfo.pSetLayouts = &descriptor;
+        }
+        if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &layout), "vkCreatePipelineLayout(fullscreen)")) {
             vkDestroyShaderModule(device, fragmentShader, nullptr);
             vkDestroyShaderModule(device, vertexShader, nullptr);
             finishPipelineCreate(false);
             return false;
         }
-        setObjectName(vulkanObjectHandle(skyPipelineLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, "NovaCore Sky PipelineLayout");
+        setObjectName(vulkanObjectHandle(layout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, forBloom ? "NovaCore Bloom Layout" : "NovaCore Sky Layout");
 
         VkGraphicsPipelineCreateInfo pipelineInfo{};
         pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1450,20 +1808,20 @@ struct VulkanBackend::Impl final {
         pipelineInfo.pMultisampleState = &multisampling;
         pipelineInfo.pDepthStencilState = &depthStencil;
         pipelineInfo.pColorBlendState = &colorBlending;
-        pipelineInfo.layout = skyPipelineLayout;
+        pipelineInfo.layout = layout;
         pipelineInfo.renderPass = renderPass;
         pipelineInfo.subpass = 0;
 
         const bool success = vkOk(
-            vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &skyPipeline),
-            "vkCreateGraphicsPipelines(sky)");
+            vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline),
+            "vkCreateGraphicsPipelines(fullscreen)");
 
         vkDestroyShaderModule(device, fragmentShader, nullptr);
         vkDestroyShaderModule(device, vertexShader, nullptr);
 
         if (success) {
-            setObjectName(vulkanObjectHandle(skyPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore Sky Pipeline");
-            core::logInfo("render", "Vulkan sky graphics pipeline created");
+            setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE, forBloom ? "NovaCore Bloom Pipeline" : "NovaCore Sky Pipeline");
+            core::logInfo("render", forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan sky graphics pipeline created");
         }
         finishPipelineCreate(success);
         return success;
@@ -1540,7 +1898,7 @@ struct VulkanBackend::Impl final {
             VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
             VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
         blendAttachment.blendEnable = VK_TRUE;
-        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
         blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -1559,7 +1917,7 @@ struct VulkanBackend::Impl final {
 
         VkPushConstantRange pushRange{};
         pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushRange.size = static_cast<std::uint32_t>(sizeof(ContactShadowPushConstants));
+        pushRange.size = static_cast<std::uint32_t>(sizeof(TranslucentQuadPushConstants));
         VkPipelineLayoutCreateInfo layoutInfo{};
         layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         layoutInfo.pushConstantRangeCount = 1;
@@ -1714,9 +2072,10 @@ struct VulkanBackend::Impl final {
 
         VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
         pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        const auto descriptorLayout = directionalShadowMap.receiverLayout();
-        pipelineLayoutInfo.setLayoutCount = shadowed ? 1U : 0U;
-        pipelineLayoutInfo.pSetLayouts = shadowed ? &descriptorLayout : nullptr;
+        const std::array layouts{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
+                                 materialTextureOwner.frameLayout()};
+        pipelineLayoutInfo.setLayoutCount = static_cast<std::uint32_t>(layouts.size());
+        pipelineLayoutInfo.pSetLayouts = layouts.data();
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
         if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &outputLayout),
@@ -2058,9 +2417,10 @@ struct VulkanBackend::Impl final {
         VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
         pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         const std::array layouts{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
-                                 materialTextureOwner.layout(), materialTextureOwner.environmentLayout()};
-        pipelineLayoutInfo.setLayoutCount = environment ? 3U : (textured ? 2U : (shadowed ? 1U : 0U));
-        pipelineLayoutInfo.pSetLayouts = textured || shadowed ? layouts.data() : nullptr;
+                                 textured ? materialTextureOwner.layout() : materialTextureOwner.frameLayout(),
+                                 materialTextureOwner.environmentLayout()};
+        pipelineLayoutInfo.setLayoutCount = environment ? 3U : 2U;
+        pipelineLayoutInfo.pSetLayouts = layouts.data();
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
         if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &outputLayout),
@@ -2321,6 +2681,10 @@ struct VulkanBackend::Impl final {
     }
 
     void destroyBuffer(GpuBuffer& buffer) {
+        if (buffer.persistentMapping != nullptr) {
+            vkUnmapMemory(device, buffer.memory);
+            buffer.persistentMapping = nullptr;
+        }
         if (buffer.buffer != VK_NULL_HANDLE) {
             vkDestroyBuffer(device, buffer.buffer, nullptr);
             buffer.buffer = VK_NULL_HANDLE;
@@ -2330,13 +2694,15 @@ struct VulkanBackend::Impl final {
             buffer.memory = VK_NULL_HANDLE;
         }
         buffer.size = 0;
+        buffer.allocationBytes = 0;
     }
 
     [[nodiscard]] bool createBuffer(
         VkDeviceSize size,
         VkBufferUsageFlags usage,
         VkMemoryPropertyFlags properties,
-        GpuBuffer& outBuffer) {
+        GpuBuffer& outBuffer,
+        VkDeviceSize allocationLimit = std::numeric_limits<VkDeviceSize>::max()) {
         if (size == 0) {
             core::logWarning("render", "Refusing to create zero-byte Vulkan buffer");
             return false;
@@ -2355,6 +2721,10 @@ struct VulkanBackend::Impl final {
 
         VkMemoryRequirements memoryRequirements{};
         vkGetBufferMemoryRequirements(device, outBuffer.buffer, &memoryRequirements);
+        if (memoryRequirements.size > allocationLimit) {
+            destroyBuffer(outBuffer);
+            return false;
+        }
         const auto memoryType = findMemoryType(memoryRequirements.memoryTypeBits, properties);
         if (!memoryType.has_value()) {
             core::logWarning("render", "No suitable memory type for Vulkan buffer");
@@ -2378,6 +2748,27 @@ struct VulkanBackend::Impl final {
         }
 
         outBuffer.size = size;
+        outBuffer.allocationBytes = memoryRequirements.size;
+        return true;
+    }
+
+    [[nodiscard]] bool startFrameCapture() {
+        const char* path = SDL_getenv("NOVACORE_CAPTURE_BGRA");
+        if (!path) return true;
+        frameCapture = std::make_unique<detail::VulkanFrameCapture<kMaxFramesInFlight, GpuBuffer>>();
+        if (!frameCapture->open(path, SDL_getenv("NOVACORE_CAPTURE_FRAMES"), swapchainExtent,
+                                swapchainFormat, canReadSceneColor, SDL_getenv("NOVACORE_CAPTURE_HZ"),
+                                SDL_getenv("NOVACORE_CAPTURE_DELAY_MS"),
+                                SDL_getenv("NOVACORE_CAPTURE_MIN_FRAMES"))) return false;
+        constexpr VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        for (auto& buffer : frameCapture->buffers) {
+            const auto bytes = frameCapture->frameBytes;
+            if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, buffer) &&
+                !createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host, buffer)) return false;
+            if (!vkOk(vkMapMemory(device, buffer.memory, 0, bytes, 0, &buffer.persistentMapping),
+                      "vkMapMemory(frame capture)")) return false;
+        }
+        frameCapture->start();
         return true;
     }
 
@@ -2390,6 +2781,21 @@ struct VulkanBackend::Impl final {
         std::memcpy(mapped, data, static_cast<std::size_t>(size));
         vkUnmapMemory(device, buffer.memory);
         return true;
+    }
+
+    [[nodiscard]] bool initializeDynamicVertexBuffer(
+        std::span<const VulkanMeshVertex> vertices, GpuBuffer& buffer) {
+        const auto packed = std::as_bytes(vertices);
+        if (!createBuffer(packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) {
+            return false;
+        }
+        void* mapped = nullptr;
+        if (!vkOk(vkMapMemory(device, buffer.memory, 0, buffer.size, 0, &mapped), "vkMapMemory(dynamic vertices)")) {
+            return false;
+        }
+        buffer.persistentMapping = mapped;
+        return detail::copyMappedDynamicVertices(buffer.persistentMapping, buffer.size, packed);
     }
 
     [[nodiscard]] std::optional<VkCommandBuffer> beginSingleTimeCommands() {
@@ -2433,7 +2839,7 @@ struct VulkanBackend::Impl final {
         return submitted;
     }
 
-    [[nodiscard]] bool copyBuffer(VkBuffer source, VkBuffer destination, VkDeviceSize size) {
+    [[nodiscard]] bool copyBuffer(VkBuffer source, VkBuffer destination, VkDeviceSize size, bool computeInput) {
         const auto commandBuffer = beginSingleTimeCommands();
         if (!commandBuffer.has_value()) {
             return false;
@@ -2442,6 +2848,18 @@ struct VulkanBackend::Impl final {
         VkBufferCopy copyRegion{};
         copyRegion.size = size;
         vkCmdCopyBuffer(*commandBuffer, source, destination, 1, &copyRegion);
+        if (computeInput) {
+            VkBufferMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.buffer = destination;
+            barrier.size = size;
+            vkCmdPipelineBarrier(*commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 0, 0, nullptr, 1, &barrier, 0, nullptr);
+        }
         return endSingleTimeCommands(*commandBuffer);
     }
 
@@ -2449,7 +2867,8 @@ struct VulkanBackend::Impl final {
         const void* data,
         VkDeviceSize size,
         VkBufferUsageFlags finalUsage,
-        GpuBuffer& outBuffer) {
+        GpuBuffer& outBuffer,
+        VkDeviceSize allocationLimit = std::numeric_limits<VkDeviceSize>::max()) {
         GpuBuffer staging{};
         if (!createBuffer(
                 size,
@@ -2468,12 +2887,13 @@ struct VulkanBackend::Impl final {
                 size,
                 finalUsage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                outBuffer)) {
+                outBuffer, allocationLimit)) {
             destroyBuffer(staging);
             return false;
         }
 
-        const bool copied = copyBuffer(staging.buffer, outBuffer.buffer, size);
+        const bool copied = copyBuffer(staging.buffer, outBuffer.buffer, size,
+                                       (finalUsage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0);
         destroyBuffer(staging);
         if (!copied) {
             destroyBuffer(outBuffer);
@@ -2483,7 +2903,7 @@ struct VulkanBackend::Impl final {
     }
 
     [[nodiscard]] std::vector<VulkanMeshVertex> buildVertices(const assets::GltfPrimitiveData& primitive,
-                                                              detail::ShadowMeshBounds& bounds) const {
+                                                              detail::MeshBounds& bounds) const {
         std::vector<VulkanMeshVertex> vertices;
         vertices.reserve(primitive.positions.size());
         for (std::size_t index = 0; index < primitive.positions.size(); ++index) {
@@ -2506,22 +2926,62 @@ struct VulkanBackend::Impl final {
         return vertices;
     }
 
+    [[nodiscard]] std::shared_ptr<const SharedGpuIndexLods> uploadSharedIndexLods(
+        const assets::GltfPrimitiveData& source) {
+        if (!source.indexLods) return {};
+        const auto* key = source.indexLods.get();
+        if (const auto found = gpuIndexLods.find(key); found != gpuIndexLods.end()) {
+            if (auto shared = found->second.lock()) {
+                if (shared->baseIndexCount == source.indices.size() && shared->vertexCount == source.positions.size()) {
+                    return shared;
+                }
+                return {};
+            }
+        }
+        const auto release = [this, key](SharedGpuIndexLods* shared) {
+            for (auto& buffer : shared->buffers) destroyBuffer(buffer);
+            gpuIndexLods.erase(key);
+            delete shared;
+        };
+        const auto shared = std::shared_ptr<SharedGpuIndexLods>(new SharedGpuIndexLods{}, release);
+        shared->baseIndexCount = source.indices.size();
+        shared->vertexCount = source.positions.size();
+        std::size_t precedingCount = source.indices.size();
+        for (std::size_t level = 0; level < key->size(); ++level) {
+            const auto& indices = (*key)[level];
+            if (indices.empty()) break;
+            if (indices.size() > std::numeric_limits<std::uint32_t>::max() ||
+                indices.size() % 3 || indices.size() >= precedingCount ||
+                std::ranges::any_of(indices, [&](auto index) { return index >= source.positions.size(); })) return {};
+            if (!uploadDeviceLocalBuffer(indices.data(), indices.size() * sizeof(indices.front()),
+                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT, shared->buffers[level])) return {};
+            shared->counts[level] = static_cast<std::uint32_t>(indices.size());
+            precedingCount = indices.size();
+        }
+        gpuIndexLods[key] = shared;
+        return shared;
+    }
+
     [[nodiscard]] bool uploadMeshPrimitive(
         const assets::GltfPrimitiveData& source,
         MeshResourceUsage usage,
+        bool opaque,
         GpuMeshPrimitive& outPrimitive) {
         if (source.positions.empty() || source.indices.empty()) {
             core::logWarning("render", "Skipping empty glTF primitive during Vulkan upload");
             return false;
         }
 
-        detail::ShadowMeshBounds bounds{};
+        detail::MeshBounds bounds{};
         const auto vertices = buildVertices(source, bounds);
         outPrimitive.bounds.fill(bounds);
         const VkDeviceSize vertexBytes = sizeof(VulkanMeshVertex) * vertices.size();
         const VkDeviceSize indexBytes = sizeof(std::uint32_t) * source.indices.size();
 
         outPrimitive.dynamicVertices = usage == MeshResourceUsage::DynamicVertices;
+        if (!outPrimitive.dynamicVertices && opaque && source.skinIndex < 0) {
+            outPrimitive.spatialIndexRanges = detail::buildSpatialIndexRanges(source.positions, source.indices, bounds);
+        }
         outPrimitive.materialIndex = source.materialIndex;
         outPrimitive.texcoords = source.texcoords;
         outPrimitive.texcoords1 = source.texcoords1;
@@ -2535,12 +2995,7 @@ struct VulkanBackend::Impl final {
         outPrimitive.vertexCount = vertices.size();
         if (outPrimitive.dynamicVertices) {
             for (auto& buffer : outPrimitive.vertexBuffers) {
-                if (!createBuffer(
-                        vertexBytes,
-                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                        buffer) ||
-                    !writeHostVisibleBuffer(vertices.data(), vertexBytes, buffer)) {
+                if (!initializeDynamicVertexBuffer(vertices, buffer)) {
                     for (auto& created : outPrimitive.vertexBuffers) {
                         destroyBuffer(created);
                     }
@@ -2554,6 +3009,7 @@ struct VulkanBackend::Impl final {
                        outPrimitive.vertexBuffers.front())) {
             return false;
         }
+        outPrimitive.sharedIndexLods = uploadSharedIndexLods(source);
         if (!uploadDeviceLocalBuffer(
                 source.indices.data(),
                 indexBytes,
@@ -2571,7 +3027,144 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
+    void destroySkinningAsset(GpuSkinningAsset& skin) {
+        if (skin.descriptorPool) vkDestroyDescriptorPool(device, skin.descriptorPool, nullptr);
+        for (auto& primitive : skin.primitives) {
+            primitive.bindStream.reset();
+            for (auto& output : primitive.outputVertices) destroyBuffer(output);
+        }
+        for (auto& palette : skin.paletteBuffers) destroyBuffer(palette);
+    }
+
+    [[nodiscard]] bool allocateSkinningDescriptors(GpuSkinningAsset& skin, std::uint32_t setCount) {
+        const VkDescriptorPoolSize descriptorCount{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, setCount * 3};
+        VkDescriptorPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        poolInfo.maxSets = setCount;
+        poolInfo.poolSizeCount = 1;
+        poolInfo.pPoolSizes = &descriptorCount;
+        return vkOk(vkCreateDescriptorPool(device, &poolInfo, nullptr, &skin.descriptorPool),
+                    "vkCreateDescriptorPool(skinning)");
+    }
+
+    [[nodiscard]] bool writeSkinningDescriptors(const GpuSkinningAsset& skin, GpuSkinningPrimitive& primitive) {
+        std::array<VkDescriptorSetLayout, kMaxFramesInFlight> layouts{};
+        layouts.fill(skinningDescriptors);
+        VkDescriptorSetAllocateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        info.descriptorPool = skin.descriptorPool;
+        info.descriptorSetCount = kMaxFramesInFlight;
+        info.pSetLayouts = layouts.data();
+        if (!vkOk(vkAllocateDescriptorSets(device, &info, primitive.descriptors.data()),
+                  "vkAllocateDescriptorSets(skinning)")) return false;
+
+        for (std::uint32_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
+            const auto& input = primitive.bindStream->buffer;
+            const auto& palette = skin.paletteBuffers[slot];
+            const auto& output = primitive.outputVertices[slot];
+            const std::array<VkDescriptorBufferInfo, 3> buffers{{
+                {input.buffer, 0, input.size}, {palette.buffer, 0, palette.size}, {output.buffer, 0, output.size},
+            }};
+            std::array<VkWriteDescriptorSet, 3> writes{};
+            for (std::uint32_t binding = 0; binding < writes.size(); ++binding) {
+                auto& write = writes[binding];
+                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                write.dstSet = primitive.descriptors[slot];
+                write.dstBinding = binding;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                write.pBufferInfo = &buffers[binding];
+            }
+            vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        }
+        return true;
+    }
+
+    [[nodiscard]] std::shared_ptr<const SharedGpuBindStream> acquireBindStream(
+        const std::shared_ptr<const assets::GltfMeshData>& mesh, std::size_t index, VkDeviceSize available) {
+        const auto& source = mesh->primitives[index];
+        if (const auto found = gpuBindStreams.find(&source); found != gpuBindStreams.end()) {
+            if (auto shared = found->second.lock()) return shared;
+        }
+        std::vector<detail::GpuBindSkinVertex> vertices;
+        const auto requiredJoints = detail::packGpuSkinningVertices(source, vertices);
+        if (!requiredJoints) return {};
+        const auto release = [this](SharedGpuBindStream* stream) {
+            gpuBindStreams.erase(stream->source.get());
+            gpuSkinningResidentBytes -= stream->buffer.allocationBytes;
+            destroyBuffer(stream->buffer);
+            delete stream;
+        };
+        auto stream = std::shared_ptr<SharedGpuBindStream>(new SharedGpuBindStream{}, release);
+        stream->source = std::shared_ptr<const assets::GltfPrimitiveData>(mesh, &source);
+        stream->requiredJoints = *requiredJoints;
+        if (!uploadDeviceLocalBuffer(vertices.data(), vertices.size() * sizeof(vertices.front()),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, stream->buffer, available)) return {};
+        gpuSkinningResidentBytes += stream->buffer.allocationBytes;
+        gpuBindStreams[&source] = stream;
+        return stream;
+    }
+
+    [[nodiscard]] bool uploadSkinningAsset(const GpuMeshAsset& asset, GpuSkinningAsset& skin) {
+        const auto& sources = asset.textureSource->primitives;
+        const auto remaining = [&] { return gpuSkinningBudgetBytes - gpuSkinningResidentBytes - skin.allocationBytes; };
+        const auto paletteBytes = static_cast<VkDeviceSize>(skin.palette.size() * sizeof(animation::Mat4));
+        VkDeviceSize requiredBytes = paletteBytes * kMaxFramesInFlight;
+        std::size_t skinnedPrimitiveCount = 0;
+        for (const auto& source : sources) {
+            if (source.skinIndex < 0 || static_cast<std::size_t>(source.skinIndex) != skin.skinIndex) continue;
+            const auto count = source.positions.size();
+            if (!detail::hasGpuSkinningInputs(source) || count > skinningMaxBufferRange / sizeof(detail::GpuBindSkinVertex) ||
+                (count + detail::kSkinningWorkgroupSize - 1) / detail::kSkinningWorkgroupSize > skinningMaxWorkgroups) {
+                return false;
+            }
+            requiredBytes += count * sizeof(VulkanMeshVertex) * kMaxFramesInFlight;
+            if (!gpuBindStreams.contains(&source)) requiredBytes += count * sizeof(detail::GpuBindSkinVertex);
+            if (requiredBytes > remaining()) return false;
+            ++skinnedPrimitiveCount;
+        }
+        if (!skinnedPrimitiveCount || paletteBytes > skinningMaxBufferRange || requiredBytes > remaining() ||
+            skinnedPrimitiveCount > std::numeric_limits<std::uint32_t>::max() / (3 * kMaxFramesInFlight)) return false;
+
+        skin.primitives.resize(sources.size());
+        if (!allocateSkinningDescriptors(skin, static_cast<std::uint32_t>(skinnedPrimitiveCount) * kMaxFramesInFlight)) {
+            return false;
+        }
+        for (auto& palette : skin.paletteBuffers) {
+            if (!createBuffer(paletteBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, palette, remaining())) {
+                return false;
+            }
+            skin.allocationBytes += palette.allocationBytes;
+            if (!vkOk(vkMapMemory(device, palette.memory, 0, palette.size, 0, &palette.persistentMapping),
+                      "vkMapMemory(skinning palette)")) return false;
+        }
+        for (std::size_t i = 0; i < sources.size(); ++i) {
+            const auto& source = sources[i];
+            if (source.skinIndex < 0 || static_cast<std::size_t>(source.skinIndex) != skin.skinIndex) continue;
+            auto& primitive = skin.primitives[i];
+            primitive.bindStream = acquireBindStream(asset.textureSource, i, remaining());
+            if (!primitive.bindStream || primitive.bindStream->requiredJoints > skin.palette.size()) return false;
+            skin.requiredJointCount = std::max(skin.requiredJointCount, primitive.bindStream->requiredJoints);
+            primitive.vertexCount = static_cast<std::uint32_t>(source.positions.size());
+            for (auto& output : primitive.outputVertices) {
+                if (!createBuffer(source.positions.size() * sizeof(VulkanMeshVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, output, remaining())) {
+                    return false;
+                }
+                skin.allocationBytes += output.allocationBytes;
+            }
+            if (!writeSkinningDescriptors(skin, primitive)) return false;
+        }
+        return true;
+    }
+
     void destroyGpuMeshAsset(GpuMeshAsset& asset) {
+        if (asset.skinning) {
+            gpuSkinningResidentBytes -= asset.skinning->allocationBytes;
+            destroySkinningAsset(*asset.skinning);
+            asset.skinning.reset();
+        }
         for (auto& primitive : asset.primitives) {
             for (auto& buffer : primitive.vertexBuffers) {
                 destroyBuffer(buffer);
@@ -2593,12 +3186,17 @@ struct VulkanBackend::Impl final {
             destroyGpuMeshAsset(asset);
         }
         gpuMeshes.clear();
+        gpuMeshResidency = {};
         pendingMeshUploads.clear();
         pendingDynamicMeshUpdates.clear();
+        pendingGpuSkinning.clear();
+        std::vector<VulkanMeshVertex>{}.swap(dynamicVertexScratch);
         for (auto& item : deferredMeshDestroys) {
             destroyGpuMeshAsset(item.asset);
         }
         deferredMeshDestroys.clear();
+        gpuIndexLods.clear();
+        gpuBindStreams.clear();
     }
 
     void registerMeshResource(const MeshResourceView& resource) {
@@ -2630,8 +3228,19 @@ struct VulkanBackend::Impl final {
         placeholder.usage = resource.usage;
         placeholder.state = GpuMeshState::PendingUpload;
         placeholder.lastTouchedFrame = frameSerial;
-        gpuMeshes[key] = std::move(placeholder);
-        pendingMeshUploads.push_back(PendingMeshUpload{resource, frameSerial});
+        const auto [entry, inserted] = gpuMeshes.try_emplace(key, std::move(placeholder));
+        try {
+            pendingMeshUploads.push_back(PendingMeshUpload{resource, frameSerial});
+        } catch (...) {
+            if (inserted) {
+                gpuMeshes.erase(entry);
+            }
+            throw;
+        }
+        if (!inserted) {
+            entry->second = std::move(placeholder);
+        }
+        gpuMeshResidency.queued(!inserted);
     }
 
     void releaseMeshResource(MeshResourceHandle handle) {
@@ -2646,21 +3255,25 @@ struct VulkanBackend::Impl final {
                 return resourceKey(upload.resource.handle) == key;
             });
         detail::discardPendingDynamicMeshUpdate(pendingDynamicMeshUpdates, handle);
+        std::erase(pendingGpuSkinning, handle);
 
         const auto it = gpuMeshes.find(key);
         if (it == gpuMeshes.end()) {
             return;
         }
 
-        if (it->second.state == GpuMeshState::Resident) {
-            deferredMeshDestroys.push_back(DeferredGpuMeshDestroy{
-                std::move(it->second),
-                frameSerial + kMaxFramesInFlight + 1U,
-            });
+        const auto state = it->second.state;
+        const auto shape = it->second.shape();
+        if (state == GpuMeshState::Resident) {
+            // Grow the queue before relinquishing the live entry's GPU handles.
+            auto& deferred = deferredMeshDestroys.emplace_back();
+            deferred.asset = std::move(it->second);
+            deferred.retireAfterFrame = frameSerial + kMaxFramesInFlight + 1U;
             ++gpuUploadRetireCount;
         } else {
             destroyGpuMeshAsset(it->second);
         }
+        gpuMeshResidency.removed(state, shape);
         gpuMeshes.erase(it);
     }
 
@@ -2672,10 +3285,14 @@ struct VulkanBackend::Impl final {
             ++gpuUploadFailureCount;
             return false;
         }
-        if (upload.resource.meshData == nullptr || upload.resource.meshData->primitives.empty()) {
+        const auto failPendingUpload = [&] {
             assetIt->second.state = GpuMeshState::Failed;
+            gpuMeshResidency.uploadFailed();
             ++gpuUploadFailureCount;
             return false;
+        };
+        if (upload.resource.meshData == nullptr || upload.resource.meshData->primitives.empty()) {
+            return failPendingUpload();
         }
 
         GpuMeshAsset asset{};
@@ -2690,32 +3307,35 @@ struct VulkanBackend::Impl final {
 
         for (const auto& primitiveData : upload.resource.meshData->primitives) {
             GpuMeshPrimitive gpuPrimitive{};
-            if (!uploadMeshPrimitive(primitiveData, upload.resource.usage, gpuPrimitive)) {
+            const auto materialIndex = static_cast<std::size_t>(primitiveData.materialIndex);
+            const bool opaque = materialIndex >= asset.materials.size() || asset.materials[materialIndex].alphaMode == "OPAQUE";
+            if (!uploadMeshPrimitive(primitiveData, upload.resource.usage, opaque, gpuPrimitive)) {
                 destroyGpuMeshAsset(asset);
-                assetIt->second.state = GpuMeshState::Failed;
-                ++gpuUploadFailureCount;
-                return false;
+                return failPendingUpload();
             }
             asset.vertexCount += primitiveData.positions.size();
             asset.indexCount += primitiveData.indices.size();
+            asset.hasSpatialIndexRanges |= !gpuPrimitive.spatialIndexRanges.empty();
             asset.primitives.push_back(std::move(gpuPrimitive));
         }
 
         if (asset.primitives.empty()) {
-            assetIt->second.state = GpuMeshState::Failed;
-            ++gpuUploadFailureCount;
-            return false;
+            return failPendingUpload();
         }
         asset.state = GpuMeshState::Resident;
+        asset.refreshCameraBounds(0);
+        asset.cameraBounds.fill(asset.cameraBounds.front());
 
+        assetIt->second = std::move(asset);
+        const auto& resident = assetIt->second;
+        gpuMeshResidency.uploaded(resident.shape());
+        ++gpuUploadSuccessCount;
         core::logInfo(
             "render",
-            "Vulkan mesh resident: " + asset.assetId +
-                " primitives=" + std::to_string(asset.primitives.size()) +
-                " vertices=" + std::to_string(asset.vertexCount) +
-                " indices=" + std::to_string(asset.indexCount));
-        assetIt->second = std::move(asset);
-        ++gpuUploadSuccessCount;
+            "Vulkan mesh resident: " + resident.assetId +
+                " primitives=" + std::to_string(resident.primitives.size()) +
+                " vertices=" + std::to_string(resident.vertexCount) +
+                " indices=" + std::to_string(resident.indexCount));
         return true;
     }
 
@@ -2744,7 +3364,92 @@ struct VulkanBackend::Impl final {
         }
 
         detail::queuePendingDynamicMeshUpdate(pendingDynamicMeshUpdates, std::move(replacement));
+        if (auto* skin = asset->second.skinning.get(); skin && skin->pendingSlots) {
+            std::erase(pendingGpuSkinning, handle);
+            skin->pendingSlots = 0;
+        }
         return true;
+    }
+
+    [[nodiscard]] bool queueSkinnedMeshUpdate(MeshResourceHandle handle, std::size_t skinIndex,
+                                              std::span<const animation::Mat4> palette) {
+        const auto reject = [&] {
+            ++gpuSkinningFallbackCount;
+            return false;
+        };
+        const auto found = gpuMeshes.find(resourceKey(handle));
+        if (found == gpuMeshes.end() || found->second.state != GpuMeshState::Resident ||
+            found->second.usage != MeshResourceUsage::DynamicVertices || found->second.gpuSkinningRejected ||
+            !ensureSkinningPipeline() || palette.size() > skinningMaxBufferRange / sizeof(animation::Mat4) ||
+            !detail::validGpuSkinningPalette(palette)) return reject();
+        auto& asset = found->second;
+        if (!asset.skinning) {
+            if (!std::ranges::any_of(asset.textureSource->primitives, [skinIndex](const auto& primitive) {
+                    return primitive.skinIndex >= 0 && static_cast<std::size_t>(primitive.skinIndex) == skinIndex;
+                })) return reject();
+            auto skin = std::make_unique<GpuSkinningAsset>();
+            skin->skinIndex = skinIndex;
+            skin->palette.resize(palette.size());
+            if (!uploadSkinningAsset(asset, *skin)) {
+                destroySkinningAsset(*skin);
+                asset.gpuSkinningRejected = true;
+                core::logWarning("render", "GPU skinning unavailable for " + asset.assetId + "; using CPU fallback");
+                return reject();
+            }
+            gpuSkinningResidentBytes += skin->allocationBytes;
+            asset.skinning = std::move(skin);
+        }
+        auto& skin = *asset.skinning;
+        if (skin.skinIndex != skinIndex || palette.size() != skin.palette.size() ||
+            palette.size() < skin.requiredJointCount) return reject();
+
+        if (!skin.pendingSlots) pendingGpuSkinning.push_back(handle);
+        std::ranges::copy(palette, skin.palette.begin());
+        static_assert(kMaxFramesInFlight < 32);
+        skin.pendingSlots = (1U << kMaxFramesInFlight) - 1U;
+        detail::discardPendingDynamicMeshUpdate(pendingDynamicMeshUpdates, handle);
+        return true;
+    }
+
+    void recordGpuSkinning(VkCommandBuffer command) {
+        lastGpuSkinningDispatchCount = 0;
+        lastGpuSkinnedVertexCount = 0;
+        if (pendingGpuSkinning.empty()) return;
+
+        const auto slotBit = 1U << currentFrame;
+        std::erase_if(pendingGpuSkinning, [&](MeshResourceHandle handle) {
+            const auto found = gpuMeshes.find(resourceKey(handle));
+            if (found == gpuMeshes.end() || !found->second.skinning) return true;
+            auto& skin = *found->second.skinning;
+            if (!(skin.pendingSlots & slotBit)) return false;
+            const auto& target = skin.paletteBuffers[currentFrame];
+            std::memcpy(target.persistentMapping, skin.palette.data(), static_cast<std::size_t>(target.size));
+            if (!lastGpuSkinningDispatchCount) {
+                beginDebugRegion(command, "Mesh Skinning", {0.32F, 0.65F, 0.40F, 1.0F});
+                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinningPipeline);
+            }
+            for (const auto& primitive : skin.primitives) {
+                if (!primitive.vertexCount) continue;
+                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinningLayout, 0, 1,
+                                        &primitive.descriptors[currentFrame], 0, nullptr);
+                vkCmdPushConstants(command, skinningLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                                   sizeof(primitive.vertexCount), &primitive.vertexCount);
+                constexpr auto group = detail::kSkinningWorkgroupSize;
+                vkCmdDispatch(command, (primitive.vertexCount + group - 1) / group, 1, 1);
+                ++lastGpuSkinningDispatchCount;
+                lastGpuSkinnedVertexCount += primitive.vertexCount;
+            }
+            skin.computedSlots[currentFrame] = true;
+            skin.pendingSlots &= ~slotBit;
+            return !skin.pendingSlots;
+        });
+        if (lastGpuSkinningDispatchCount) {
+            const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                          VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT};
+            vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                                 0, 1, &barrier, 0, nullptr, 0, nullptr);
+            endDebugRegion(command);
+        }
     }
 
     void processDynamicMeshUpdates() {
@@ -2776,8 +3481,9 @@ struct VulkanBackend::Impl final {
                     break;
                 }
 
-                detail::ShadowMeshBounds bounds{};
-                std::vector<VulkanMeshVertex> vertices;
+                detail::MeshBounds bounds{};
+                auto& vertices = dynamicVertexScratch;
+                vertices.clear();
                 vertices.reserve(source.positions.size());
                 for (std::size_t vertexIndex = 0; vertexIndex < source.positions.size(); ++vertexIndex) {
                     const auto position = source.positions[vertexIndex];
@@ -2797,19 +3503,20 @@ struct VulkanBackend::Impl final {
                         {uv1.x, uv1.y},
                     });
                 }
-                const VkDeviceSize vertexBytes = sizeof(VulkanMeshVertex) * vertices.size();
-                if (vertexBytes > destination.vertexBuffers[safeFrameSlot].size ||
-                    !writeHostVisibleBuffer(
-                        vertices.data(),
-                        vertexBytes,
-                        destination.vertexBuffers[safeFrameSlot])) {
+                const auto& buffer = destination.vertexBuffers[safeFrameSlot];
+                if (!detail::copyMappedDynamicVertices(buffer.persistentMapping, buffer.size,
+                                                       std::as_bytes(std::span{vertices}))) {
                     updated = false;
                     break;
                 }
                 destination.bounds[safeFrameSlot] = bounds;
             }
 
+            // A later invalid primitive can leave earlier ones already updated.
+            // Keep every bound tied to the vertices actually copied to the slot.
+            assetIt->second.refreshCameraBounds(safeFrameSlot);
             if (updated) {
+                if (assetIt->second.skinning) assetIt->second.skinning->computedSlots[safeFrameSlot] = false;
                 ++dynamicVertexUpdateSuccessCount;
                 return DynamicMeshUploadResult::Uploaded;
             } else {
@@ -2853,7 +3560,7 @@ struct VulkanBackend::Impl final {
     }
 
     [[nodiscard]] MeshResourceStats meshStats() const {
-        MeshResourceStats stats{};
+        auto stats = gpuMeshResidency.stats();
         stats.uploadQueueLength = pendingMeshUploads.size();
         stats.deferredDestroyCount = deferredMeshDestroys.size();
         stats.gpuUploadAttemptCount = gpuUploadAttemptCount;
@@ -2866,25 +3573,6 @@ struct VulkanBackend::Impl final {
         stats.dynamicVertexUpdateSuccessCount = dynamicVertexUpdateSuccessCount;
         stats.dynamicVertexUpdateFailureCount = dynamicVertexUpdateFailureCount;
 
-        for (const auto& [_, asset] : gpuMeshes) {
-            switch (asset.state) {
-            case GpuMeshState::PendingUpload:
-                ++stats.pendingUploadResources;
-                break;
-            case GpuMeshState::Resident:
-                ++stats.residentResources;
-                if (asset.usage == MeshResourceUsage::DynamicVertices) {
-                    ++stats.dynamicVertexResources;
-                }
-                stats.totalPrimitives += asset.primitives.size();
-                stats.totalVertices += asset.vertexCount;
-                stats.totalIndices += asset.indexCount;
-                break;
-            case GpuMeshState::Failed:
-                ++stats.failedResources;
-                break;
-            }
-        }
         return stats;
     }
 
@@ -2897,19 +3585,21 @@ struct VulkanBackend::Impl final {
         fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
         for (std::size_t index = 0; index < kMaxFramesInFlight; ++index) {
-            if (!vkOk(vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailable[index]), "vkCreateSemaphore(imageAvailable)") ||
-                !vkOk(vkCreateSemaphore(device, &semaphoreInfo, nullptr, &renderFinished[index]), "vkCreateSemaphore(renderFinished)") ||
-                !vkOk(vkCreateFence(device, &fenceInfo, nullptr, &inFlight[index]), "vkCreateFence")) {
+            VkSemaphore acquireSemaphore = VK_NULL_HANDLE;
+            if (!vkOk(vkCreateSemaphore(device, &semaphoreInfo, nullptr, &acquireSemaphore),
+                      "vkCreateSemaphore(imageAvailable)")) {
                 return false;
             }
+            imageAvailable[index] = acquireSemaphore;
+            VkFence fence = VK_NULL_HANDLE;
+            if (!vkOk(vkCreateFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence")) {
+                return false;
+            }
+            inFlight[index] = fence;
             setObjectName(
                 vulkanObjectHandle(imageAvailable[index]),
                 VK_OBJECT_TYPE_SEMAPHORE,
                 "NovaCore ImageAvailable Semaphore " + std::to_string(index));
-            setObjectName(
-                vulkanObjectHandle(renderFinished[index]),
-                VK_OBJECT_TYPE_SEMAPHORE,
-                "NovaCore RenderFinished Semaphore " + std::to_string(index));
             setObjectName(
                 vulkanObjectHandle(inFlight[index]),
                 VK_OBJECT_TYPE_FENCE,
@@ -3004,8 +3694,11 @@ struct VulkanBackend::Impl final {
         skyEnvironmentPrepared = false;
         skyEnvironmentReflectionsReady = false;
         lastSkyEnvironmentDrawCount = 0;
-        materialTexturesPrepared = materialTextureOwner.prepare(currentFrame, frame, swapchainExtent, swapchainFormat,
-                                                                commandPool, graphicsQueue, skyPipeline != VK_NULL_HANDLE);
+        materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainFormat, commandPool, graphicsQueue,
+                                                                skyPipeline != VK_NULL_HANDLE);
+        if (frame.camera3D.enabled) {
+            materialTextureOwner.updateFrame(currentFrame, frame, swapchainExtent, swapchainFormat);
+        }
         materialTexturesReady = false;
         lastMaterialTextureDrawCount = 0;
         lastMaterialFallbackDrawCount = 0;
@@ -3038,7 +3731,7 @@ struct VulkanBackend::Impl final {
                 (!directionalShadowsPrepared || worldMeshEnvironmentShadowedPipeline != VK_NULL_HANDLE);
         }
         for (const auto& mesh : frame.worldMeshes) {
-            if (mesh.layer != RenderMeshLayer::World || !mesh.mesh.isValid()) {
+            if (!mesh.mesh.isValid()) {
                 continue;
             }
             const auto found = gpuMeshes.find(resourceKey(mesh.mesh));
@@ -3064,46 +3757,60 @@ struct VulkanBackend::Impl final {
         directionalShadowsReady = false;
         lastDirectionalShadowCasterDrawCount = 0;
         lastDirectionalShadowDynamicCasterDrawCount = 0;
+        lastDirectionalShadowMeshIndexCount = 0;
+        lastDirectionalShadowLodReducedIndices = 0;
         if (!directionalShadowsPrepared) {
             return;
         }
-        const auto& light = directionalShadowMap.lightCamera();
+        const auto& lightFromWorld = directionalShadowMap.lightCamera().viewProjection;
         beginDebugRegion(command, "Directional Shadow Depth", {0.40F, 0.36F, 0.18F, 1.0F});
         directionalShadowMap.begin(command, currentFrame);
         for (const auto& box : frame.worldBoxes) {
-            const float radius = std::hypot(box.halfExtents.x, box.halfExtents.y, box.halfExtents.z);
-            if (!box.castsShadow || !detail::finiteShadowPoint(box.halfExtents) ||
-                !detail::shadowCasterSphereVisible(light, box.center, radius)) {
+            if (!box.castsShadow || !detail::shadowCasterBoxVisible(lightFromWorld, box.center, box.halfExtents)) {
                 continue;
             }
             directionalShadowMap.drawBox(command, box);
             ++lastDirectionalShadowCasterDrawCount;
         }
+        float lodPixelsAtOneMeter = 0.0F;
         for (const auto& mesh : frame.worldMeshes) {
             if (!mesh.castsShadow || mesh.layer != RenderMeshLayer::World || !mesh.mesh.isValid() ||
-                !detail::finiteShadowPoint(mesh.position) || !detail::meshNormalTransform(mesh)) {
+                !detail::finiteVec3(mesh.position) || !detail::meshNormalTransform(mesh)) {
                 continue;
             }
             const auto uploaded = gpuMeshes.find(resourceKey(mesh.mesh));
             if (uploaded == gpuMeshes.end() || uploaded->second.state != GpuMeshState::Resident) {
                 continue;
             }
-            const auto model = modelMatrixForMesh(mesh);
-            for (const auto& primitive : uploaded->second.primitives) {
-                const auto slot = primitive.dynamicVertices ? currentFrame : 0U;
-                const auto& vertices = primitive.vertexBuffers[slot];
-                const auto sphere = detail::transformedShadowBounds(primitive.bounds[slot], model);
-                if (vertices.buffer == VK_NULL_HANDLE || primitive.indexBuffer.buffer == VK_NULL_HANDLE ||
-                    primitive.indexCount == 0 || !sphere ||
-                    !detail::shadowCasterSphereVisible(light, sphere->center, sphere->radius)) {
+            const auto lightFromLocal = detail::multiply(lightFromWorld, modelMatrixForMesh(mesh));
+            const auto& asset = uploaded->second;
+            const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
+            const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
+            const auto lod = geometryLodForMesh(mesh, frame.camera3D, swapchainExtent, true, lodPixelsAtOneMeter);
+            for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
+                const auto& primitive = asset.primitives[index];
+                const auto& vertices = asset.drawVertices(index, currentFrame);
+                const auto indices = primitive.drawIndices(lod);
+                if (vertices.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0 ||
+                    (!asset.hasGpuPrimitive(index, currentFrame) &&
+                     !detail::shadowCasterBoundsVisible(lightFromLocal, primitive.bounds[currentFrame]))) {
                     continue;
                 }
-                directionalShadowMap.drawMesh(command, model, vertices.buffer, primitive.indexBuffer.buffer,
-                                              primitive.indexCount);
+                auto visible = detail::VisibleMeshIndexRanges::full(indices.count);
+                // Upload creates these bounds only for static, opaque full-detail index streams.
+                // Evaluate the caster in light clip space, independently of the viewing direction.
+                if (useRanges && indices.count == primitive.indexCount && !primitive.spatialIndexRanges.empty() &&
+                    lightFrustum.classify(detail::cameraBounds(primitive.bounds[currentFrame])) == detail::FrustumRelation::Intersecting) {
+                    visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, lightFrustum);
+                    if (visible.drawCount == 0) continue;
+                }
+                directionalShadowMap.drawMesh(command, lightFromLocal, vertices.buffer, indices.buffer, visible);
+                lastDirectionalShadowMeshIndexCount += visible.submittedIndices;
+                lastDirectionalShadowLodReducedIndices += primitive.indexCount - indices.count;
                 uploaded->second.lastTouchedFrame = frameSerial;
-                ++lastDirectionalShadowCasterDrawCount;
+                lastDirectionalShadowCasterDrawCount += visible.drawCount;
                 if (primitive.dynamicVertices) {
-                    ++lastDirectionalShadowDynamicCasterDrawCount;
+                    lastDirectionalShadowDynamicCasterDrawCount += visible.drawCount;
                 }
             }
         }
@@ -3118,6 +3825,11 @@ struct VulkanBackend::Impl final {
         RenderMeshLayer layer,
         const Mat4& viewProjection) {
         const bool shadowed = directionalShadowsPrepared && layer == RenderMeshLayer::World;
+        const bool world = layer == RenderMeshLayer::World;
+        const bool cull = world && frame.worldMeshFrustumCulling;
+        const auto worldFrustum = cull ? detail::cameraFrustum(viewProjection) : detail::CameraFrustum{};
+        detail::VulkanMeshBindings bindings;
+        float lodPixelsAtOneMeter = 0.0F;
         for (const auto& mesh : frame.worldMeshes) {
             if (mesh.layer != layer || !mesh.mesh.isValid()) {
                 continue;
@@ -3136,35 +3848,76 @@ struct VulkanBackend::Impl final {
             if (uploaded == gpuMeshes.end() || uploaded->second.state != GpuMeshState::Resident) {
                 continue;
             }
-            uploaded->second.lastTouchedFrame = frameSerial;
-            const bool textured =
-                materialTexturesPrepared && layer == RenderMeshLayer::World && uploaded->second.materialTextures;
-            const bool environment = textured && skyEnvironmentPrepared;
-            const auto layout =
-                environment ? (shadowed ? worldMeshEnvironmentShadowedPipelineLayout : worldMeshEnvironmentPipelineLayout) :
-                textured ? (shadowed ? worldMeshTexturedShadowedPipelineLayout : worldMeshTexturedPipelineLayout)
-                         : (shadowed ? worldMeshShadowedPipelineLayout : worldMeshPipelineLayout);
-            const auto pipeline = environment ? (shadowed ? worldMeshEnvironmentShadowedPipeline : worldMeshEnvironmentPipeline) :
-                                  textured ? (shadowed ? worldMeshTexturedShadowedPipeline : worldMeshTexturedPipeline)
-                                           : (shadowed ? worldMeshShadowedPipeline : worldMeshPipeline);
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-            if (environment) {
-                materialTextureOwner.bindEnvironment(commandBuffer, layout);
-            }
-            if (shadowed) {
-                directionalShadowMap.bindReceiver(commandBuffer, layout, currentFrame, mesh.receivesShadow);
-            }
-
-            for (const auto& primitive : uploaded->second.primitives) {
-                const auto& vertexBuffer = primitive.dynamicVertices
-                    ? primitive.vertexBuffers[currentFrame]
-                    : primitive.vertexBuffers.front();
-                if (vertexBuffer.buffer == VK_NULL_HANDLE ||
-                    primitive.indexBuffer.buffer == VK_NULL_HANDLE ||
-                    primitive.indexCount == 0) {
+            const auto model = modelMatrixForMesh(mesh);
+            const auto& asset = uploaded->second;
+            // Bind and older CPU bounds cannot enclose a newly computed palette.
+            const auto relation = cull && !asset.hasGpuPose(currentFrame)
+                ? worldFrustum.classify(detail::worldCameraBounds(asset.cameraBounds[currentFrame], model))
+                : detail::FrustumRelation::Inside;
+            if (world) {
+                ++worldMeshVisibility.residentInstances;
+                worldMeshVisibility.candidatePrimitives += asset.primitives.size();
+                if (relation == detail::FrustumRelation::Outside) {
+                    ++worldMeshVisibility.culledInstances;
+                    worldMeshVisibility.culledPrimitives += asset.primitives.size();
                     continue;
                 }
+            }
+            const auto clip = multiply(viewProjection, model);
+            // Resolve partial, multi-primitive assets in local space. All
+            // primitives share these planes and the MVP used by the shader.
+            const bool testPrimitives = relation == detail::FrustumRelation::Intersecting &&
+                (asset.primitives.size() > 1 || (frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges));
+            const auto localFrustum = testPrimitives ? detail::cameraFrustum(clip) : detail::CameraFrustum{};
+            const auto culledBefore = worldMeshVisibility.culledPrimitives;
+            uploaded->second.lastTouchedFrame = frameSerial;
+            const auto& materials = uploaded->second.materialTextures;
+            const bool prepared = materialTexturesPrepared && materials;
+            const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, swapchainExtent, false, lodPixelsAtOneMeter)
+                                   : detail::GeometryLod::Full;
 
+            for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
+                const auto& primitive = asset.primitives[index];
+                const auto& vertexBuffer = asset.drawVertices(index, currentFrame);
+                const auto indices = primitive.drawIndices(lod);
+                if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
+                    continue;
+                }
+                const auto primitiveRelation = testPrimitives
+                    ? localFrustum.classify(detail::cameraBounds(primitive.bounds[currentFrame]))
+                    : detail::FrustumRelation::Inside;
+                if (primitiveRelation == detail::FrustumRelation::Outside) {
+                    ++worldMeshVisibility.culledPrimitives;
+                    continue;
+                }
+                detail::VisibleMeshIndexRanges visible;
+                if (indices.count == primitive.indexCount && primitiveRelation == detail::FrustumRelation::Intersecting &&
+                    frame.worldMeshRangeCulling && !primitive.spatialIndexRanges.empty() && mesh.color[3] >= 1.0F) {
+                    visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, localFrustum);
+                    worldMeshVisibility.culledRangeIndices += primitive.indexCount - visible.submittedIndices;
+                    if (visible.drawCount == 0) {
+                        ++worldMeshVisibility.culledPrimitives;
+                        continue;
+                    }
+                } else {
+                    visible = detail::VisibleMeshIndexRanges::full(indices.count);
+                }
+
+                const bool hasMaps = prepared && materialTextureOwner.hasTextures(*materials, primitive.materialIndex);
+                // Keep factor-only arms, sights and unsupported viewmodel materials on their existing presentation.
+                const bool textured = prepared && (layer == RenderMeshLayer::World || hasMaps);
+                const bool environment = textured && skyEnvironmentPrepared;
+                const auto layout =
+                    environment ? (shadowed ? worldMeshEnvironmentShadowedPipelineLayout : worldMeshEnvironmentPipelineLayout) :
+                    textured ? (shadowed ? worldMeshTexturedShadowedPipelineLayout : worldMeshTexturedPipelineLayout)
+                             : (shadowed ? worldMeshShadowedPipelineLayout : worldMeshPipelineLayout);
+                const auto pipeline =
+                    environment ? (shadowed ? worldMeshEnvironmentShadowedPipeline : worldMeshEnvironmentPipeline) :
+                    textured ? (shadowed ? worldMeshTexturedShadowedPipeline : worldMeshTexturedPipeline)
+                             : (shadowed ? worldMeshShadowedPipeline : worldMeshPipeline);
+                bindings.apply(commandBuffer, currentFrame, layer, pipeline, layout, materialTextureOwner,
+                               directionalShadowMap, environment, shadowed, textured ? materials.get() : nullptr,
+                               primitive.materialIndex, mesh);
                 const assets::GltfMaterialData* gltfMaterial = nullptr;
                 auto primitiveColor = mesh.color;
                 if (primitive.materialIndex >= 0 &&
@@ -3173,7 +3926,7 @@ struct VulkanBackend::Impl final {
                     for (std::size_t component = 0; component < primitiveColor.size(); ++component) {
                         primitiveColor[component] *= gltfMaterial->baseColorFactor[component];
                     }
-                    if (!textured) {
+                    if (!textured && frame.debugView == RenderDebugView::Lit) {
                         primitiveColor[0] =
                             std::clamp(primitiveColor[0] + gltfMaterial->emissiveFactor.x * 0.35F, 0.0F, 1.0F);
                         primitiveColor[1] =
@@ -3182,12 +3935,8 @@ struct VulkanBackend::Impl final {
                             std::clamp(primitiveColor[2] + gltfMaterial->emissiveFactor.z * 0.35F, 0.0F, 1.0F);
                     }
                 }
-                if (textured) {
-                    materialTextureOwner.bind(commandBuffer, layout, *uploaded->second.materialTextures,
-                                              primitive.materialIndex, currentFrame);
-                }
                 const auto constants = pushConstantsForMesh(
-                    viewProjection,
+                    clip,
                     mesh,
                     *normalTransform,
                     frame.lighting,
@@ -3199,23 +3948,152 @@ struct VulkanBackend::Impl final {
                 const VkBuffer vertexBuffers[] = {vertexBuffer.buffer};
                 const VkDeviceSize offsets[] = {0};
                 vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
-                vkCmdBindIndexBuffer(commandBuffer, primitive.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-                vkCmdDrawIndexed(commandBuffer, primitive.indexCount, 1, 0, 0, 0);
-                if (environment) {
-                    ++lastSkyEnvironmentDrawCount;
+                vkCmdBindIndexBuffer(commandBuffer, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
+                    const auto& range = visible.ranges[draw];
+                    vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, 0);
                 }
-                if (frame.materialTexturesEnabled && layer == RenderMeshLayer::World) {
-                    if (textured &&
-                        materialTextureOwner.hasTextures(*uploaded->second.materialTextures, primitive.materialIndex)) {
-                        ++lastMaterialTextureDrawCount;
+                if (world) worldMeshVisibility.lodReducedIndices += primitive.indexCount - indices.count;
+                if (world) {
+                    worldMeshVisibility.indexedDraws += visible.drawCount;
+                    worldMeshVisibility.submittedIndices += visible.submittedIndices;
+                }
+                if (environment) {
+                    lastSkyEnvironmentDrawCount += visible.drawCount;
+                }
+                if (frame.materialTexturesEnabled) {
+                    if (hasMaps) {
+                        lastMaterialTextureDrawCount += visible.drawCount;
+                        if (layer == RenderMeshLayer::ViewModel && !loggedTexturedViewModel) {
+                            core::logInfo("render", "Vulkan textured viewmodel draw: " + uploaded->second.assetId);
+                            loggedTexturedViewModel = true;
+                        }
                     }
                     if (!textured || materialTextureOwner.usesFallback(*uploaded->second.materialTextures,
                                                                        primitive.materialIndex)) {
-                        ++lastMaterialFallbackDrawCount;
+                        lastMaterialFallbackDrawCount += visible.drawCount;
                     }
                 }
             }
+            if (testPrimitives && worldMeshVisibility.culledPrimitives - culledBefore == asset.primitives.size()) {
+                ++worldMeshVisibility.culledInstances;
+            }
         }
+        if (world) {
+            worldMeshVisibility.pipelineBinds = bindings.pipelineBinds;
+            worldMeshVisibility.descriptorBinds = bindings.descriptorBinds;
+        }
+    }
+
+    void recordSky(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
+        if (!skyPipeline || !frame.sky.enabled) return;
+        if (!loggedSkySubmission) {
+            core::logInfo("render", "Vulkan sky draw submission active");
+            loggedSkySubmission = true;
+        }
+        beginDebugRegion(commandBuffer, "Sky", {0.08F, 0.32F, 0.92F, 1.0F});
+        const auto constants = pushConstantsForSky(frame.sky, frame.camera3D, frame.lighting, swapchainExtent);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
+        vkCmdPushConstants(
+            commandBuffer,
+            skyPipelineLayout,
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            0,
+            static_cast<std::uint32_t>(sizeof(SkyPushConstants)),
+            &constants);
+        vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+        endDebugRegion(commandBuffer);
+    }
+
+    void drawTranslucentQuad(VkCommandBuffer commandBuffer, const TranslucentQuadPushConstants& constants) {
+        vkCmdPushConstants(
+            commandBuffer,
+            contactShadowPipelineLayout,
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            0,
+            static_cast<std::uint32_t>(sizeof(TranslucentQuadPushConstants)),
+            &constants);
+        vkCmdDraw(commandBuffer, 6, 1, 0, 0);
+    }
+
+    void recordContactShadows(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
+        if (!contactShadowPipeline || !frame.camera3D.enabled ||
+            !frame.lighting.contactShadowsEnabled || frame.contactShadows.empty()) return;
+        if (!loggedContactShadowSubmission) {
+            core::logInfo(
+                "render",
+                "Vulkan contact shadow submission active: shadows=" + std::to_string(frame.contactShadows.size()));
+            loggedContactShadowSubmission = true;
+        }
+        beginDebugRegion(commandBuffer, "Contact Shadows", {0.28F, 0.24F, 0.36F, 1.0F});
+        const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
+        for (const auto& shadow : frame.contactShadows) {
+            drawTranslucentQuad(commandBuffer, pushConstantsForContactShadow(viewProjection, shadow, frame.lighting));
+        }
+        endDebugRegion(commandBuffer);
+    }
+
+    void recordLightImpulses(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame,
+                             const RenderCamera3D& camera, RenderMeshLayer layer) {
+        if (!contactShadowPipeline || !camera.enabled || frame.lightImpulses.empty()) return;
+        const auto first = std::ranges::find(frame.lightImpulses, layer, &RenderLightImpulse3D::layer);
+        if (first == frame.lightImpulses.end()) return;
+        const auto basis = detail::cameraFrame(camera);
+        const auto projection = detail::cameraProjection(camera, swapchainExtent.width, swapchainExtent.height);
+        const auto viewProjection = viewProjectionForCamera(camera, swapchainExtent);
+        bool drewImpulse = false;
+        for (auto current = first; current != frame.lightImpulses.end(); ++current) {
+            const auto& impulse = *current;
+            if (impulse.layer != layer || !(impulse.emission[3] > 0.0F) ||
+                !(impulse.halfExtents.x > 0.0F && impulse.halfExtents.y > 0.0F)) continue;
+            const auto toCenter = impulse.center - camera.position;
+            const float depth = toCenter.x * basis.forward.x + toCenter.y * basis.forward.y +
+                                toCenter.z * basis.forward.z;
+            if (!(depth > projection.nearPlane && depth < projection.farPlane)) continue;
+            // Bound screen coverage even if a socket gets pushed almost to the near plane.
+            const float maxHalfExtent = depth * 0.065F * std::min(projection.horizontalRayScale, projection.verticalRayScale);
+            const auto right = basis.right * std::min(impulse.halfExtents.x, maxHalfExtent);
+            const auto up = basis.up * std::min(impulse.halfExtents.y, maxHalfExtent);
+            if (!drewImpulse) {
+                beginDebugRegion(commandBuffer, "Light Impulses", {0.94F, 0.58F, 0.20F, 1.0F});
+                vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
+                drewImpulse = true;
+            }
+            drawTranslucentQuad(commandBuffer, {
+                viewProjection.value,
+                {impulse.center.x, impulse.center.y, impulse.center.z, -1.0F},
+                {right.x, right.y, right.z, 0.0F},
+                {up.x, up.y, up.z, 0.0F},
+                impulse.emission,
+            });
+        }
+        if (drewImpulse) endDebugRegion(commandBuffer);
+    }
+
+    void recordViewModel(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
+        if (!worldMeshPipeline || !frame.camera3D.enabled) return;
+        const bool hasViewModel = std::ranges::any_of(frame.worldMeshes, [](const RenderMesh3D& mesh) {
+            return mesh.layer == RenderMeshLayer::ViewModel;
+        });
+        if (!hasViewModel && !std::ranges::any_of(frame.lightImpulses, [](const RenderLightImpulse3D& impulse) {
+                return impulse.layer == RenderMeshLayer::ViewModel;
+            })) return;
+        beginDebugRegion(commandBuffer, "View Model", {0.94F, 0.62F, 0.20F, 1.0F});
+        VkClearAttachment depthClear{};
+        depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        depthClear.clearValue.depthStencil = {1.0F, 0};
+        VkClearRect clearRect{};
+        clearRect.rect = VkRect2D{{0, 0}, swapchainExtent};
+        clearRect.layerCount = 1;
+        vkCmdClearAttachments(commandBuffer, 1, &depthClear, 1, &clearRect);
+
+        const auto camera = detail::viewModelCamera(frame.camera3D);
+        if (hasViewModel) {
+            drawMeshLayer(commandBuffer, frame, RenderMeshLayer::ViewModel, viewProjectionForCamera(camera, swapchainExtent));
+        }
+        recordLightImpulses(commandBuffer, frame, camera, RenderMeshLayer::ViewModel);
+        endDebugRegion(commandBuffer);
     }
 
     void recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, const RenderFrameInfo& frame) {
@@ -3230,6 +4108,7 @@ struct VulkanBackend::Impl final {
             : 0U;
         lastWorldBoxCount = frame.worldBoxes.size();
         lastWorldMeshCount = frame.worldMeshes.size();
+        worldMeshVisibility = {};
         lastWorldLineCount = frame.worldLines.size();
         lastUiRectCount = frame.debugRects.size();
         lastUiLineCount = frame.debugLines.size();
@@ -3239,7 +4118,11 @@ struct VulkanBackend::Impl final {
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(commandBuffer, &beginInfo);
+        gpuTimers.begin(commandBuffer, currentFrame, frame.gpuTimingEnabled);
+        recordGpuSkinning(commandBuffer);
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterSkinning);
         recordDirectionalShadows(commandBuffer, frame);
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterShadow);
 
         std::array<VkClearValue, 2> clearValues{};
         clearValues[0].color = {{frame.clearColor[0], frame.clearColor[1], frame.clearColor[2], frame.clearColor[3]}};
@@ -3257,25 +4140,6 @@ struct VulkanBackend::Impl final {
         vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
         beginDebugRegion(commandBuffer, "World Render Pass", {0.18F, 0.42F, 0.75F, 1.0F});
 
-        if (skyPipeline != VK_NULL_HANDLE && frame.sky.enabled) {
-            if (!loggedSkySubmission) {
-                core::logInfo("render", "Vulkan sky draw submission active");
-                loggedSkySubmission = true;
-            }
-            beginDebugRegion(commandBuffer, "Sky", {0.08F, 0.32F, 0.92F, 1.0F});
-            const auto constants = pushConstantsForSky(frame.sky, frame.camera3D, frame.lighting, swapchainExtent);
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
-            vkCmdPushConstants(
-                commandBuffer,
-                skyPipelineLayout,
-                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                0,
-                static_cast<std::uint32_t>(sizeof(SkyPushConstants)),
-                &constants);
-            vkCmdDraw(commandBuffer, 3, 1, 0, 0);
-            endDebugRegion(commandBuffer);
-        }
-
         if (worldBoxPipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldBoxes.empty()) {
             if (!loggedWorldDrawSubmission) {
                 core::logInfo(
@@ -3288,6 +4152,7 @@ struct VulkanBackend::Impl final {
             const auto boxLayout = directionalShadowsPrepared ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout;
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               directionalShadowsPrepared ? worldBoxShadowedPipeline : worldBoxPipeline);
+            materialTextureOwner.bindFrame(commandBuffer, boxLayout, currentFrame, RenderMeshLayer::World);
             for (const auto& box : frame.worldBoxes) {
                 if (directionalShadowsPrepared) {
                     directionalShadowMap.bindReceiver(commandBuffer, boxLayout, currentFrame, box.receivesShadow);
@@ -3296,31 +4161,6 @@ struct VulkanBackend::Impl final {
                 vkCmdPushConstants(commandBuffer, boxLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                    0, static_cast<std::uint32_t>(sizeof(WorldBoxPushConstants)), &constants);
                 vkCmdDraw(commandBuffer, 36, 1, 0, 0);
-            }
-            endDebugRegion(commandBuffer);
-        }
-
-        if (contactShadowPipeline != VK_NULL_HANDLE && frame.camera3D.enabled &&
-            frame.lighting.contactShadowsEnabled && !frame.contactShadows.empty()) {
-            if (!loggedContactShadowSubmission) {
-                core::logInfo(
-                    "render",
-                    "Vulkan contact shadow submission active: shadows=" + std::to_string(frame.contactShadows.size()));
-                loggedContactShadowSubmission = true;
-            }
-            beginDebugRegion(commandBuffer, "Contact Shadows", {0.28F, 0.24F, 0.36F, 1.0F});
-            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
-            for (const auto& shadow : frame.contactShadows) {
-                const auto constants = pushConstantsForContactShadow(viewProjection, shadow, frame.lighting);
-                vkCmdPushConstants(
-                    commandBuffer,
-                    contactShadowPipelineLayout,
-                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                    0,
-                    static_cast<std::uint32_t>(sizeof(ContactShadowPushConstants)),
-                    &constants);
-                vkCmdDraw(commandBuffer, 6, 1, 0, 0);
             }
             endDebugRegion(commandBuffer);
         }
@@ -3337,30 +4177,14 @@ struct VulkanBackend::Impl final {
             const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
             drawMeshLayer(commandBuffer, frame, RenderMeshLayer::World, viewProjection);
 
-            const bool hasViewModel = std::ranges::any_of(
-                frame.worldMeshes,
-                [](const RenderMesh3D& mesh) { return mesh.layer == RenderMeshLayer::ViewModel; });
-            if (hasViewModel) {
-                VkClearAttachment depthClear{};
-                depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-                depthClear.clearValue.depthStencil = {1.0F, 0};
-                VkClearRect clearRect{};
-                clearRect.rect = VkRect2D{{0, 0}, swapchainExtent};
-                clearRect.layerCount = 1;
-                vkCmdClearAttachments(commandBuffer, 1, &depthClear, 1, &clearRect);
-
-                auto viewModelCamera = frame.camera3D;
-                viewModelCamera.verticalFovDegrees = std::clamp(frame.camera3D.verticalFovDegrees - 6.0F, 52.0F, 82.0F);
-                viewModelCamera.nearPlane = 0.004F;
-                viewModelCamera.farPlane = 8.0F;
-                drawMeshLayer(
-                    commandBuffer,
-                    frame,
-                    RenderMeshLayer::ViewModel,
-                    viewProjectionForCamera(viewModelCamera, swapchainExtent));
-            }
             endDebugRegion(commandBuffer);
         }
+
+        // Keep world depth for the background and projected shadows until the viewmodel resets it.
+        recordSky(commandBuffer, frame);
+        recordContactShadows(commandBuffer, frame);
+        recordLightImpulses(commandBuffer, frame, frame.camera3D, RenderMeshLayer::World);
+        recordViewModel(commandBuffer, frame);
 
         if (worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
             if (!loggedWorldLineSubmission) {
@@ -3387,6 +4211,19 @@ struct VulkanBackend::Impl final {
             endDebugRegion(commandBuffer);
         }
 
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
+        if (bloomPipeline && frame.debugView == RenderDebugView::Lit && frame.camera3D.enabled && std::isfinite(frame.bloomStrength) &&
+            frame.bloomStrength > 0.0F && std::isfinite(frame.bloomThreshold)) {
+            vkCmdEndRenderPass(commandBuffer);
+            bloom.downsample(commandBuffer, currentFrame, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            renderPassInfo.renderPass = overlayPass;
+            renderPassInfo.clearValueCount = 0;
+            renderPassInfo.pClearValues = nullptr;
+            vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+            bloom.composite(commandBuffer, currentFrame, bloomPipeline, bloomPipelineLayout,
+                           std::clamp(frame.bloomStrength, 0.0F, 1.0F), std::clamp(frame.bloomThreshold, 0.0F, 0.99F));
+        }
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
         if (uiRectPipeline != VK_NULL_HANDLE && (!frame.debugRects.empty() || !frame.debugTexts.empty())) {
             if (!loggedUiSubmission) {
                 core::logInfo(
@@ -3422,7 +4259,9 @@ struct VulkanBackend::Impl final {
         skyEnvironmentReflectionsReady = lastSkyEnvironmentDrawCount > 0;
         lastUiGeometryDrawCount = uiRenderer.record(commandBuffer, frame.ui, currentFrame, swapchainExtent);
         vkCmdEndRenderPass(commandBuffer);
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::End);
 
+        if (frameCapture) frameCapture->record(commandBuffer, swapchainImages[imageIndex]);
         imageLayouts[imageIndex] = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         vkEndCommandBuffer(commandBuffer);
     }
@@ -3431,6 +4270,14 @@ struct VulkanBackend::Impl final {
         if (device == VK_NULL_HANDLE) {
             return;
         }
+        vkDestroyPipeline(device, bloomPipeline, nullptr);
+        vkDestroyPipelineLayout(device, bloomPipelineLayout, nullptr);
+        vkDestroyRenderPass(device, overlayPass, nullptr);
+        bloom.destroy(device);
+        bloomPipeline = VK_NULL_HANDLE;
+        bloomPipelineLayout = VK_NULL_HANDLE;
+        overlayPass = VK_NULL_HANDLE;
+        triedBloom = false;
 
         directionalShadowsPrepared = false;
         directionalShadowsReady = false;
@@ -3569,10 +4416,14 @@ struct VulkanBackend::Impl final {
             }
         }
         swapchainImageViews.clear();
+        renderFinished.clear([&](VkSemaphore semaphore) { vkDestroySemaphore(device, semaphore, nullptr); });
         swapchainImages.clear();
         imageLayouts.clear();
 
         if (swapchain != VK_NULL_HANDLE) {
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+            presentTiming.endSwapchain(device, swapchain);
+#endif
             vkDestroySwapchainKHR(device, swapchain, nullptr);
             swapchain = VK_NULL_HANDLE;
         }
@@ -3580,6 +4431,7 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] bool createSwapchainResources(platform::Window& window) {
         if (!createSwapchain(window) ||
+            !createPresentSemaphores() ||
             !createImageViews() ||
             !createRenderPass() ||
             !createDepthResources() ||
@@ -3589,11 +4441,16 @@ struct VulkanBackend::Impl final {
         }
 
         if (!materialTextureOwnerInitialized) {
-            materialTextureOwner.create(physicalDevice, device, kMaxFramesInFlight);
+            if (!materialTextureOwner.create(physicalDevice, device, kMaxFramesInFlight,
+                                             materialSamplerAnisotropyEnabled)) {
+                core::logWarning("render", "Vulkan world frame descriptors could not be created");
+                destroySwapchainResources();
+                return false;
+            }
             materialTextureOwnerInitialized = true;
         }
         (void)directionalShadowMap.create(physicalDevice, device, kMaxFramesInFlight);
-        (void)createSkyPipeline();
+        (void)createFullscreenPipeline();
         (void)createWorldBoxPipeline();
         (void)createContactShadowPipeline();
         (void)createWorldLinePipeline();
@@ -3605,13 +4462,17 @@ struct VulkanBackend::Impl final {
     }
 
     [[nodiscard]] bool recreateSwapchain() {
+        const ScopedCpuTiming timer(cpuTimings, &RenderCpuTimings::swapchainRecreateMs);
         if (device == VK_NULL_HANDLE || ownerWindow == nullptr) {
             return false;
         }
 
         frameActive = false;
         materialTextureOwner.finishPendingUpload();
-        vkDeviceWaitIdle(device);
+        if (!vkOk(vkDeviceWaitIdle(device), "vkDeviceWaitIdle(recreateSwapchain)")) {
+            isReady = false;
+            return false;
+        }
         destroySwapchainResources();
         loggedSkySubmission = false;
         loggedInvalidMeshTransform = false;
@@ -3619,11 +4480,13 @@ struct VulkanBackend::Impl final {
         loggedWorldDrawSubmission = false;
         loggedWorldLineSubmission = false;
         loggedWorldMeshSubmission = false;
+        loggedTexturedViewModel = false;
         loggedUiSubmission = false;
         lastSkyDrawCount = 0;
         lastContactShadowCount = 0;
         lastWorldBoxCount = 0;
         lastWorldMeshCount = 0;
+        worldMeshVisibility = {};
         lastWorldLineCount = 0;
         lastUiRectCount = 0;
         lastUiLineCount = 0;
@@ -3635,6 +4498,7 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
+        if (frameCapture) frameCapture->checkSurface(swapchainExtent, swapchainFormat, canReadSceneColor);
         ++swapchainRecreateCount;
         core::logInfo(
             "render",
@@ -3671,7 +4535,8 @@ bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearC
         !impl_->createLogicalDevice() ||
         !impl_->createSwapchainResources(window) ||
         !impl_->createCommandPoolAndBuffers() ||
-        !impl_->createSyncObjects()) {
+        !impl_->createSyncObjects() ||
+        !impl_->startFrameCapture()) {
         shutdown();
         return false;
     }
@@ -3693,16 +4558,23 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     if (!impl_->isReady || impl_->device == VK_NULL_HANDLE || impl_->swapchain == VK_NULL_HANDLE) {
         return;
     }
+    auto& timings = impl_->cpuTimings;
+    if (frame.cpuTimingEnabled || timings.measured) {
+        timings = {};
+        timings.measured = frame.cpuTimingEnabled;
+        if (timings.measured) timings.attemptedFrame = ++impl_->measuredCpuFrameCount;
+    }
+    const ScopedCpuTiming backendTime(timings, &RenderCpuTimings::backendMs);
 
-    if (!impl_->swapchainExtentMatchesWindow()) {
-        const auto desired = impl_->desiredSwapchainExtentForWindow();
-        const auto stress = desired.has_value()
-            ? evaluateRenderSwapchainExtentStress(
+    const auto desired = timeCpuCall(timings, &RenderCpuTimings::surfaceCheckMs, [&] {
+        return impl_->desiredSwapchainExtentForWindow();
+    });
+    if (desired && (desired->width != impl_->swapchainExtent.width || desired->height != impl_->swapchainExtent.height)) {
+        const auto stress = evaluateRenderSwapchainExtentStress(
                 impl_->swapchainExtent.width,
                 impl_->swapchainExtent.height,
                 desired->width,
-                desired->height)
-            : RenderSwapchainExtentStressResult{};
+                desired->height);
         impl_->requestedSwapchainWidth = stress.requestedWidth;
         impl_->requestedSwapchainHeight = stress.requestedHeight;
         ++impl_->swapchainExtentMismatchCount;
@@ -3714,49 +4586,68 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
                 std::to_string(impl_->swapchainExtent.height) + " requested=" +
                 std::to_string(impl_->requestedSwapchainWidth) + "x" +
                 std::to_string(impl_->requestedSwapchainHeight));
-        if (stress.shouldRecreate || desired.has_value()) {
-            (void)impl_->recreateSwapchain();
-        }
+        (void)impl_->recreateSwapchain();
         impl_->frameActive = false;
         return;
     }
 
-    vkWaitForFences(impl_->device, 1, &impl_->inFlight[impl_->currentFrame], VK_TRUE, UINT64_MAX);
-    impl_->processDeferredMeshDestroys();
-    impl_->processMeshUploadQueue(32);
-    impl_->processDynamicMeshUpdates();
-    impl_->prepareDirectionalShadows(frame);
-    impl_->prepareMaterialTextures(frame);
-    (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->graphicsQueue);
+    const VkResult fenceResult = timeCpuCall(timings, &RenderCpuTimings::fenceWaitMs, [&] {
+        return vkWaitForFences(impl_->device, 1, &impl_->inFlight[impl_->currentFrame], VK_TRUE, UINT64_MAX);
+    });
+    if (!vkOk(fenceResult, "vkWaitForFences(frame)")) {
+        impl_->isReady = false;
+        ++impl_->skippedFrameCount;
+        return;
+    }
+    {
+        const ScopedCpuTiming prepareTime(timings, &RenderCpuTimings::prepareMs);
+        if (frame.gpuTimingEnabled) impl_->gpuTimers.initialize(impl_->physicalDevice, impl_->device, impl_->graphicsFamily);
+        if (impl_->frameCapture) impl_->frameCapture->retire(impl_->currentFrame);
+        impl_->gpuTimers.retire(impl_->device, impl_->currentFrame);
+        impl_->processDeferredMeshDestroys();
+        impl_->processMeshUploadQueue(32);
+        impl_->processDynamicMeshUpdates();
+        impl_->prepareDirectionalShadows(frame);
+        impl_->prepareMaterialTextures(frame);
+        if (frame.camera3D.enabled && frame.debugView == RenderDebugView::Lit && frame.bloomStrength > 0.0F && !impl_->triedBloom) {
+            impl_->triedBloom = true;
+            if (!(impl_->canReadSceneColor && impl_->bloom.create(impl_->physicalDevice, impl_->device, impl_->swapchainFormat,
+                      impl_->swapchainExtent, kMaxFramesInFlight) && impl_->createRenderPass(true) && impl_->createFullscreenPipeline(true))) {
+                impl_->bloom.destroy(impl_->device);
+                core::logWarning("render", "SDR bloom unavailable on this swapchain; continuing with the world pass");
+            }
+        }
+        (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->graphicsQueue);
+    }
 
-    const VkResult acquireResult = vkAcquireNextImageKHR(
-        impl_->device,
-        impl_->swapchain,
-        UINT64_MAX,
-        impl_->imageAvailable[impl_->currentFrame],
-        VK_NULL_HANDLE,
-        &impl_->acquiredImageIndex);
+    const VkResult acquireResult = timeCpuCall(timings, &RenderCpuTimings::acquireMs, [&] {
+        return vkAcquireNextImageKHR(
+            impl_->device, impl_->swapchain, UINT64_MAX, impl_->imageAvailable[impl_->currentFrame],
+            VK_NULL_HANDLE, &impl_->acquiredImageIndex);
+    });
 
-    if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR || acquireResult == VK_SUBOPTIMAL_KHR) {
+    if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
         core::logWarning("render", "Vulkan swapchain needs rebuild: " + vkResultName(acquireResult));
         ++impl_->skippedFrameCount;
         (void)impl_->recreateSwapchain();
         impl_->frameActive = false;
         return;
     }
-    if (acquireResult != VK_SUCCESS) {
+    // SUBOPTIMAL still returns an image and signals imageAvailable. Consume that
+    // semaphore in this submission before rebuilding.
+    impl_->rebuildAfterPresent = acquireResult == VK_SUBOPTIMAL_KHR;
+    if (acquireResult != VK_SUCCESS && !impl_->rebuildAfterPresent) {
         core::logWarning("render", "vkAcquireNextImageKHR failed: " + vkResultName(acquireResult));
         ++impl_->skippedFrameCount;
         impl_->frameActive = false;
         return;
     }
 
-    vkResetFences(impl_->device, 1, &impl_->inFlight[impl_->currentFrame]);
-    vkResetCommandBuffer(impl_->commandBuffers[impl_->currentFrame], 0);
-    impl_->recordCommandBuffer(
-        impl_->commandBuffers[impl_->currentFrame],
-        impl_->acquiredImageIndex,
-        frame);
+    {
+        const ScopedCpuTiming recordTime(timings, &RenderCpuTimings::recordMs);
+        vkResetCommandBuffer(impl_->commandBuffers[impl_->currentFrame], 0);
+        impl_->recordCommandBuffer(impl_->commandBuffers[impl_->currentFrame], impl_->acquiredImageIndex, frame);
+    }
     impl_->frameActive = true;
 #else
     (void)frame;
@@ -3768,10 +4659,12 @@ void VulkanBackend::endFrame() {
     if (!impl_->isReady || !impl_->frameActive) {
         return;
     }
+    auto& timings = impl_->cpuTimings;
+    const ScopedCpuTiming backendTime(timings, &RenderCpuTimings::backendMs);
 
     const VkSemaphore waitSemaphores[] = {impl_->imageAvailable[impl_->currentFrame]};
     const VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-    const VkSemaphore signalSemaphores[] = {impl_->renderFinished[impl_->currentFrame]};
+    const VkSemaphore signalSemaphores[] = {impl_->renderFinished.forImage(impl_->acquiredImageIndex)};
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -3783,12 +4676,24 @@ void VulkanBackend::endFrame() {
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = signalSemaphores;
 
-    if (!vkOk(vkQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, impl_->inFlight[impl_->currentFrame]), "vkQueueSubmit")) {
+    const auto submit = [&] {
+        return timeCpuCall(timings, &RenderCpuTimings::submitMs, [&] {
+            return vkQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, impl_->inFlight[impl_->currentFrame]);
+        });
+    };
+    if (!vkOk(vkResetFences(impl_->device, 1, &impl_->inFlight[impl_->currentFrame]), "vkResetFences(frame)") ||
+        !vkOk(submit(), "vkQueueSubmit")) {
+        // An unsuccessful submission cannot signal this fence.
+        impl_->isReady = false;
         ++impl_->skippedFrameCount;
         impl_->frameActive = false;
         return;
     }
 
+    const auto submittedFrame = impl_->submittedFrameCount + 1;
+    if (timings.measured) timings.submittedFrame = submittedFrame;
+    if (impl_->frameCapture) impl_->frameCapture->submitted(impl_->currentFrame);
+    impl_->gpuTimers.submitted(impl_->currentFrame, submittedFrame);
     VkPresentInfoKHR presentInfo{};
     presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     presentInfo.waitSemaphoreCount = 1;
@@ -3797,13 +4702,30 @@ void VulkanBackend::endFrame() {
     presentInfo.pSwapchains = &impl_->swapchain;
     presentInfo.pImageIndices = &impl_->acquiredImageIndex;
 
-    const VkResult presentResult = vkQueuePresentKHR(impl_->presentQueue, &presentInfo);
-    bool recreateSwapchain = false;
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    std::optional<detail::VulkanPresentTiming::Request> timingRequest;
+    if (impl_->presentTiming.requested()) {
+        timingRequest.emplace();
+        impl_->presentTiming.prepare(impl_->device, impl_->swapchain, submittedFrame, presentInfo, *timingRequest);
+    }
+#endif
+    const VkResult presentResult = timeCpuCall(timings, &RenderCpuTimings::presentMs, [&] {
+        return vkQueuePresentKHR(impl_->presentQueue, &presentInfo);
+    });
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    if (timingRequest) impl_->presentTiming.finish(*timingRequest, presentResult);
+#endif
+    if (timings.measured) timings.presentAccepted = presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;
+    bool recreateSwapchain = impl_->rebuildAfterPresent;
     if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
         core::logWarning("render", "Vulkan present requested swapchain rebuild: " + vkResultName(presentResult));
         recreateSwapchain = true;
     } else if (presentResult != VK_SUCCESS) {
         core::logWarning("render", "vkQueuePresentKHR failed: " + vkResultName(presentResult));
+        // The wait may not have been queued. Do not recycle this semaphore
+        // or the acquired image after an unexpected presentation failure.
+        impl_->isReady = false;
+        recreateSwapchain = false;
         ++impl_->skippedFrameCount;
     }
 
@@ -3843,6 +4765,26 @@ bool VulkanBackend::updateMeshResourceVertices(
 #endif
 }
 
+bool VulkanBackend::supportsGpuSkinning() const {
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    return impl_->isReady && impl_->device != VK_NULL_HANDLE && impl_->ensureSkinningPipeline();
+#else
+    return false;
+#endif
+}
+
+bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
+                                              std::span<const animation::Mat4> palette) {
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    return impl_->isReady && impl_->device != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
+#else
+    (void)handle;
+    (void)skinIndex;
+    (void)palette;
+    return false;
+#endif
+}
+
 void VulkanBackend::releaseMeshResource(MeshResourceHandle handle) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     if (!impl_->isReady || impl_->device == VK_NULL_HANDLE) {
@@ -3866,6 +4808,13 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     RenderBackendFrameStats stats{};
     stats.uiGeometryReady = impl_->uiGeometryReady;
+    stats.gpuTimings = impl_->gpuTimers.latest;
+    stats.cpuTimings = impl_->cpuTimings;
+    stats.lastGpuSkinningDispatchCount = impl_->lastGpuSkinningDispatchCount;
+    stats.lastGpuSkinnedVertexCount = impl_->lastGpuSkinnedVertexCount;
+    stats.gpuSkinningResidentBytes = impl_->gpuSkinningResidentBytes;
+    stats.gpuSkinningBudgetBytes = impl_->gpuSkinningBudgetBytes;
+    stats.gpuSkinningFallbackCount = impl_->gpuSkinningFallbackCount;
     stats.lastUiGeometryDrawCount = impl_->lastUiGeometryDrawCount;
     stats.submittedFrames = impl_->submittedFrameCount;
     stats.skippedFrames = impl_->skippedFrameCount;
@@ -3885,6 +4834,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastContactShadowCount = impl_->lastContactShadowCount;
     stats.lastWorldBoxCount = impl_->lastWorldBoxCount;
     stats.lastWorldMeshCount = impl_->lastWorldMeshCount;
+    stats.worldMeshVisibility = impl_->worldMeshVisibility;
     stats.lastWorldLineCount = impl_->lastWorldLineCount;
     stats.lastUiRectCount = impl_->lastUiRectCount;
     stats.lastUiLineCount = impl_->lastUiLineCount;
@@ -3904,6 +4854,8 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.directionalShadowResolution = impl_->directionalShadowsReady ? impl_->directionalShadowMap.resolution() : 0;
     stats.lastDirectionalShadowCasterDrawCount = impl_->lastDirectionalShadowCasterDrawCount;
     stats.lastDirectionalShadowDynamicCasterDrawCount = impl_->lastDirectionalShadowDynamicCasterDrawCount;
+    stats.lastDirectionalShadowMeshIndexCount = impl_->lastDirectionalShadowMeshIndexCount;
+    stats.lastDirectionalShadowLodReducedIndices = impl_->lastDirectionalShadowLodReducedIndices;
     return stats;
 #else
     return {};
@@ -3914,11 +4866,24 @@ void VulkanBackend::shutdown() {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     if (impl_->device != VK_NULL_HANDLE) {
         impl_->materialTextureOwner.finishPendingUpload();
-        vkDeviceWaitIdle(impl_->device);
+        const auto completion = vkDeviceWaitIdle(impl_->device);
+        if (completion != VK_SUCCESS && completion != VK_ERROR_DEVICE_LOST) {
+            std::fprintf(stderr, "Vulkan device idle during shutdown returned %d\n", static_cast<int>(completion));
+        }
+        if (impl_->frameCapture) {
+            impl_->frameCapture->finish(completion == VK_SUCCESS);
+            for (auto& buffer : impl_->frameCapture->buffers) impl_->destroyBuffer(buffer);
+            impl_->frameCapture.reset();
+        }
+        impl_->gpuTimers.shutdown(impl_->device);
     }
 
     impl_->destroySwapchainResources();
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    impl_->presentTiming.write(impl_->submittedFrameCount);
+#endif
     impl_->destroyGpuMeshes();
+    impl_->destroySkinningPipeline();
     impl_->materialTextureOwner.shutdown();
     impl_->materialTextureOwnerInitialized = false;
 
@@ -3927,10 +4892,6 @@ void VulkanBackend::shutdown() {
             if (impl_->imageAvailable[index] != VK_NULL_HANDLE) {
                 vkDestroySemaphore(impl_->device, impl_->imageAvailable[index], nullptr);
                 impl_->imageAvailable[index] = VK_NULL_HANDLE;
-            }
-            if (impl_->renderFinished[index] != VK_NULL_HANDLE) {
-                vkDestroySemaphore(impl_->device, impl_->renderFinished[index], nullptr);
-                impl_->renderFinished[index] = VK_NULL_HANDLE;
             }
             if (impl_->inFlight[index] != VK_NULL_HANDLE) {
                 vkDestroyFence(impl_->device, impl_->inFlight[index], nullptr);
@@ -3966,6 +4927,13 @@ void VulkanBackend::shutdown() {
     impl_->frameSerial = 0;
     impl_->acquiredImageIndex = 0;
     impl_->submittedFrameCount = 0;
+    impl_->cpuTimings = {};
+    impl_->measuredCpuFrameCount = 0;
+    impl_->triedSkinning = false;
+    impl_->gpuSkinningBudgetBytes = 0;
+    impl_->gpuSkinningFallbackCount = 0;
+    impl_->lastGpuSkinningDispatchCount = 0;
+    impl_->lastGpuSkinnedVertexCount = 0;
     impl_->skippedFrameCount = 0;
     impl_->swapchainRecreateCount = 0;
     impl_->swapchainExtentMismatchCount = 0;
@@ -3986,6 +4954,7 @@ void VulkanBackend::shutdown() {
     impl_->lastSkyDrawCount = 0;
     impl_->lastWorldBoxCount = 0;
     impl_->lastWorldMeshCount = 0;
+    impl_->worldMeshVisibility = {};
     impl_->lastWorldLineCount = 0;
     impl_->lastUiRectCount = 0;
     impl_->lastUiLineCount = 0;
@@ -3996,6 +4965,7 @@ void VulkanBackend::shutdown() {
     impl_->loggedWorldDrawSubmission = false;
     impl_->loggedWorldLineSubmission = false;
     impl_->loggedWorldMeshSubmission = false;
+    impl_->loggedTexturedViewModel = false;
     impl_->loggedUiSubmission = false;
     impl_->debugUtilsRequested = false;
     impl_->debugLabelsAvailable = false;

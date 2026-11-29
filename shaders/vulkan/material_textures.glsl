@@ -2,17 +2,20 @@ layout(set = 1, binding = 1, std140) uniform MaterialTextures {
     vec4 enabled_maps;
     vec4 emissive_normal_scale;
     uvec4 uv_sets;
+    vec4 occlusion; // strength, sampling mode (0 disabled, 1 ORM, 2 separate), UV set, padding
 } material;
 layout(set = 1, binding = 2) uniform sampler2D base_color_map;
 layout(set = 1, binding = 3) uniform sampler2D metallic_roughness_map;
 layout(set = 1, binding = 4) uniform sampler2D normal_map;
 layout(set = 1, binding = 5) uniform sampler2D emissive_map;
+layout(set = 1, binding = 6) uniform sampler2D occlusion_map;
 
 vec2 materialUv(uint selected, vec2 uv0, vec2 uv1) {
     return selected == 1u ? uv1 : uv0;
 }
 
-vec3 materialNormal(vec3 position, vec3 normal, vec2 uv) {
+vec3 materialNormal(vec3 position, vec3 normal, vec2 uv, out float mapVariance) {
+    mapVariance = 0.0;
     if (material.enabled_maps.z < 0.5) {
         return normal;
     }
@@ -42,17 +45,19 @@ vec3 materialNormal(vec3 position, vec3 normal, vec2 uv) {
     float handedness = dot(cross(normal, tangent), bitangent) < 0.0 ? -1.0 : 1.0;
     bitangent = cross(normal, tangent) * handedness;
     vec3 sampled = texture(normal_map, uv).xyz * 2.0 - 1.0;
-    sampled.xy *= material.emissive_normal_scale.w;
+    float meanLengthSquared = dot(sampled, sampled);
+    float normalScale = material.emissive_normal_scale.w;
+    sampled.xy *= normalScale;
     float sample_scale = max(max(abs(sampled.x), abs(sampled.y)), abs(sampled.z));
     if (!(sample_scale > 0.0)) {
         return normal;
     }
     sampled /= sample_scale;
     vec3 mapped = tangent * sampled.x + bitangent * sampled.y + normal * sampled.z;
-    return dot(mapped, mapped) > 1e-12 ? normalize(mapped) : normal;
-}
-
-vec3 materialEncodeSrgb(vec3 linear_color) {
-    return mix(1.055 * pow(linear_color, vec3(1.0 / 2.4)) - 0.055,
-               12.92 * linear_color, lessThanEqual(linear_color, vec3(0.0031308)));
+    float lengthSquared = dot(mapped, mapped);
+    if (!(lengthSquared > 1e-12)) {
+        return normal;
+    }
+    mapVariance = materialNormalMapVariance(meanLengthSquared, normalScale);
+    return mapped * inversesqrt(lengthSquared);
 }

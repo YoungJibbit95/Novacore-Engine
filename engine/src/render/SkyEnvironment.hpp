@@ -46,7 +46,7 @@ struct SkyEnvironmentGenerationGate final {
     void suspend();
     void deactivate();
     void finishAttempt(bool success);
-    bool observe(const std::optional<SkyRadianceSnapshot>& source, Clock::time_point now);
+    bool observe(const std::optional<SkyRadianceSnapshot>& source, Clock::time_point now, bool workerAvailable = true);
 };
 
 } // namespace novacore::render::detail

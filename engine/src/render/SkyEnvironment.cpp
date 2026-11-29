@@ -174,7 +174,8 @@ SkyEnvironmentPixels generateSkyEnvironment(const SkyRadianceSnapshot& sky, bool
     }
     return result;
 }
-bool SkyEnvironmentGenerationGate::observe(const std::optional<SkyRadianceSnapshot>& source, Clock::time_point now) {
+bool SkyEnvironmentGenerationGate::observe(const std::optional<SkyRadianceSnapshot>& source, Clock::time_point now,
+                                          bool workerAvailable) {
     if (!source) {
         suspend();
         return false;
@@ -188,7 +189,7 @@ bool SkyEnvironmentGenerationGate::observe(const std::optional<SkyRadianceSnapsh
     } else {
         stableCount = std::min(2U, stableCount + 1);
     }
-    if (stableCount < 2 || source == completed || attemptCount >= 3 ||
+    if (!workerAvailable || stableCount < 2 || source == completed || attemptCount >= 3 ||
         (lastAttempt && now - *lastAttempt < std::chrono::seconds(2))) {
         return false;
     }

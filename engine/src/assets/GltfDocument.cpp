@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -31,12 +32,28 @@ constexpr int kGltfComponentUnsignedInt = 5125;
 constexpr int kGltfComponentFloat = 5126;
 
 struct GltfPayload final {
+    struct Chunk final {
+        std::size_t offset = 0;
+        std::size_t size = 0;
+    };
+
     std::filesystem::path path;
     GltfContainerKind container = GltfContainerKind::Text;
     std::uint32_t glbVersion = 0;
     std::uint64_t declaredLengthBytes = 0;
-    std::string json;
-    std::string binary;
+    // Offsets survive a move of the file string, even for short text files.
+    std::string fileBytes;
+    Chunk jsonChunk;
+    Chunk binaryChunk;
+    std::string joinedBinary;
+
+    [[nodiscard]] std::string_view json() const {
+        return std::string_view(fileBytes).substr(jsonChunk.offset, jsonChunk.size);
+    }
+    [[nodiscard]] std::string_view binary() const {
+        return joinedBinary.empty() ? std::string_view(fileBytes).substr(binaryChunk.offset, binaryChunk.size)
+                                    : std::string_view(joinedBinary);
+    }
 };
 
 struct BufferViewDesc final {
@@ -88,7 +105,14 @@ struct MeshNodeInstance final {
     GltfMat4 worldTransform{};
 };
 
-using GltfBuffers = std::vector<std::string>;
+struct GltfBuffer final {
+    std::string owned; // External and data-URI buffers.
+    std::string_view borrowed; // Optional view into the call's GltfPayload.
+
+    [[nodiscard]] std::string_view bytes() const { return borrowed.empty() ? std::string_view(owned) : borrowed; }
+};
+
+using GltfBuffers = std::vector<GltfBuffer>;
 
 [[nodiscard]] std::string lowercaseExtension(const std::filesystem::path& path) {
     auto extension = path.extension().string();
@@ -128,13 +152,11 @@ using GltfBuffers = std::vector<std::string>;
     return static_cast<std::size_t>(*value);
 }
 
-[[nodiscard]] std::vector<std::size_t> collectArrayIndices(
-    const core::ConfigDocument& document,
-    std::string_view prefix) {
-    const std::string keyPrefix = std::string(prefix) + ".";
+[[nodiscard]] std::vector<std::size_t> arrayIndicesFromKeys(
+    const auto& keys, std::string_view keyPrefix) {
     std::unordered_set<std::size_t> uniqueIndices;
 
-    for (const auto& [key, _] : document.values()) {
+    for (const std::string_view key : keys) {
         if (!key.starts_with(keyPrefix)) {
             continue;
         }
@@ -155,6 +177,11 @@ using GltfBuffers = std::vector<std::string>;
     std::vector<std::size_t> indices(uniqueIndices.begin(), uniqueIndices.end());
     std::ranges::sort(indices);
     return indices;
+}
+
+[[nodiscard]] std::vector<std::size_t> collectArrayIndices(
+    const core::ConfigDocument& document, std::string_view prefix) {
+    return arrayIndicesFromKeys(std::views::keys(document.values()), std::string(prefix) + ".");
 }
 
 [[nodiscard]] std::size_t countArrayEntries(
@@ -202,8 +229,11 @@ using GltfBuffers = std::vector<std::string>;
         material.alphaCutoff = static_cast<float>(document.numberOr(prefix + ".alphaCutoff", 0.5));
         material.emissiveStrength = static_cast<float>(
             document.numberOr(prefix + ".extensions.KHR_materials_emissive_strength.emissiveStrength", 1));
+        material.occlusionTextureIndex = document.intOr(prefix + ".occlusionTexture.index", -1);
+        material.occlusionTexCoord = static_cast<std::uint32_t>(document.intOr(prefix + ".occlusionTexture.texCoord", 0));
+        material.occlusionStrength = static_cast<float>(document.numberOr(prefix + ".occlusionTexture.strength", 1));
         const std::array texturePaths{pbr + ".baseColorTexture", pbr + ".metallicRoughnessTexture",
-                                      prefix + ".normalTexture", prefix + ".emissiveTexture"};
+                                      prefix + ".normalTexture", prefix + ".emissiveTexture", prefix + ".occlusionTexture"};
         for (std::size_t slot = 0; slot < texturePaths.size(); ++slot) {
             const auto transformPath = texturePaths[slot] + ".extensions.KHR_texture_transform.";
             auto& transform = material.textureTransforms[slot];
@@ -271,8 +301,8 @@ using GltfBuffers = std::vector<std::string>;
     info.container = payload.container;
     info.glbVersion = payload.glbVersion;
     info.declaredLengthBytes = payload.declaredLengthBytes;
-    info.jsonBytes = payload.json.size();
-    info.binaryBytes = payload.binary.size();
+    info.jsonBytes = payload.jsonChunk.size;
+    info.binaryBytes = payload.binary().size();
 
     const auto result = fillSceneInfoFromDocument(document, info);
     if (!result.ok()) {
@@ -285,8 +315,9 @@ using GltfBuffers = std::vector<std::string>;
 
 [[nodiscard]] GltfSceneInfoLoadResult parsePayloadFromGlb(
     const std::filesystem::path& path,
-    std::string_view bytes,
+    std::string fileBytes,
     GltfPayload& outPayload) {
+    const std::string_view bytes = fileBytes;
     if (bytes.size() < 20) {
         return GltfSceneInfoLoadResult{{"GLB file is too small: " + path.string()}};
     }
@@ -320,20 +351,28 @@ using GltfBuffers = std::vector<std::string>;
             return GltfSceneInfoLoadResult{{"GLB chunk exceeds declared file length: " + path.string()}};
         }
 
-        const std::string_view chunk = bytes.substr(offset, chunkLength);
         if (chunkType == kGlbJsonChunk) {
-            payload.json.assign(chunk);
-        } else if (chunkType == kGlbBinaryChunk) {
-            payload.binary.append(chunk);
+            payload.jsonChunk = {offset, chunkLength};
+        } else if (chunkType == kGlbBinaryChunk && chunkLength > 0) {
+            if (payload.binaryChunk.size == 0) {
+                payload.binaryChunk = {offset, chunkLength};
+            } else {
+                // Preserve concatenation for files the importer already accepted with multiple BIN chunks.
+                if (payload.joinedBinary.empty()) {
+                    payload.joinedBinary.assign(bytes.substr(payload.binaryChunk.offset, payload.binaryChunk.size));
+                }
+                payload.joinedBinary.append(bytes.substr(offset, chunkLength));
+            }
         }
 
         offset += chunkLength;
     }
 
-    if (payload.json.empty()) {
+    if (payload.jsonChunk.size == 0) {
         return GltfSceneInfoLoadResult{{"GLB file is missing JSON chunk: " + path.string()}};
     }
 
+    payload.fileBytes = std::move(fileBytes);
     outPayload = std::move(payload);
     return {};
 }
@@ -341,20 +380,21 @@ using GltfBuffers = std::vector<std::string>;
 [[nodiscard]] GltfSceneInfoLoadResult loadPayload(
     const std::filesystem::path& path,
     GltfPayload& outPayload) {
-    const auto file = io::readTextFile(path);
+    auto file = io::readTextFile(path);
     if (!file.has_value()) {
         return GltfSceneInfoLoadResult{{"Could not read glTF file: " + path.string()}};
     }
 
     const auto extension = lowercaseExtension(path);
     if (extension == ".glb") {
-        return parsePayloadFromGlb(path, file->text, outPayload);
+        return parsePayloadFromGlb(path, std::move(file->text), outPayload);
     }
     if (extension == ".gltf") {
         GltfPayload payload{};
         payload.path = path;
         payload.container = GltfContainerKind::Text;
-        payload.json = file->text;
+        payload.jsonChunk.size = file->text.size();
+        payload.fileBytes = std::move(file->text);
         outPayload = std::move(payload);
         return {};
     }
@@ -507,12 +547,12 @@ using GltfBuffers = std::vector<std::string>;
         return false;
     }
     const auto bufferPath = (documentPath.parent_path() / std::filesystem::path(decodedUri)).lexically_normal();
-    const auto file = io::readTextFile(bufferPath);
+    auto file = io::readTextFile(bufferPath);
     if (!file.has_value()) {
         error = "could not read external buffer '" + bufferPath.string() + "'";
         return false;
     }
-    outBytes = file->text;
+    outBytes = std::move(file->text);
     return true;
 }
 
@@ -543,19 +583,20 @@ using GltfBuffers = std::vector<std::string>;
                 errors.push_back("buffer " + std::to_string(bufferIndex) + " has no URI or GLB BIN chunk");
                 continue;
             }
-            outBuffers[bufferIndex] = payload.binary;
+            outBuffers[bufferIndex].borrowed = payload.binary();
         } else {
             std::string error;
-            if (!loadBufferUri(payload.path, *uri, outBuffers[bufferIndex], error)) {
+            if (!loadBufferUri(payload.path, *uri, outBuffers[bufferIndex].owned, error)) {
                 errors.push_back("buffer " + std::to_string(bufferIndex) + ": " + error);
                 continue;
             }
         }
 
-        if (outBuffers[bufferIndex].size() < *declaredLength) {
+        const auto length = outBuffers[bufferIndex].bytes().size();
+        if (length < *declaredLength) {
             errors.push_back(
                 "buffer " + std::to_string(bufferIndex) + " contains " +
-                std::to_string(outBuffers[bufferIndex].size()) + " bytes but declares " +
+                std::to_string(length) + " bytes but declares " +
                 std::to_string(*declaredLength));
         }
     }
@@ -846,6 +887,14 @@ void decomposeNodeMatrix(GltfMat4 matrix, GltfNodeTransform& transform) {
     const auto maxNodeIndex = *std::ranges::max_element(nodeIndices);
     nodes.resize(maxNodeIndex + 1U);
 
+    // A character may have hundreds of nodes and thousands of unrelated animation fields.
+    std::vector<std::string_view> childKeys;
+    for (const auto& [key, _] : document.values()) {
+        if (key.starts_with("nodes.") && key.find(".children.") != std::string::npos) {
+            childKeys.push_back(key);
+        }
+    }
+    std::ranges::sort(childKeys);
     for (const auto nodeIndex : nodeIndices) {
         const std::string prefix = "nodes." + std::to_string(nodeIndex);
         const bool hasMatrix = document.contains(prefix + ".matrix.0");
@@ -861,8 +910,12 @@ void decomposeNodeMatrix(GltfMat4 matrix, GltfNodeTransform& transform) {
         if (const auto skinIndex = sizeValue(document, prefix + ".skin"); skinIndex.has_value()) {
             nodes[nodeIndex].skinIndex = *skinIndex;
         }
-        for (const auto childArrayIndex : collectArrayIndices(document, prefix + ".children")) {
-            if (const auto childNodeIndex = sizeValue(document, prefix + ".children." + std::to_string(childArrayIndex));
+        const auto childPrefix = prefix + ".children.";
+        const auto firstChild = std::ranges::lower_bound(childKeys, std::string_view(childPrefix));
+        const auto nodeChildKeys = std::ranges::subrange(firstChild, childKeys.end()) |
+            std::views::take_while([&childPrefix](std::string_view key) { return key.starts_with(childPrefix); });
+        for (const auto childArrayIndex : arrayIndicesFromKeys(nodeChildKeys, childPrefix)) {
+            if (const auto childNodeIndex = sizeValue(document, childPrefix + std::to_string(childArrayIndex));
                 childNodeIndex.has_value()) {
                 nodes[nodeIndex].children.push_back(*childNodeIndex);
             }
@@ -1085,7 +1138,8 @@ void readTextureResources(const GltfPayload& payload, const core::ConfigDocument
         image.mimeType = document.stringOr(prefix + ".mimeType", "");
         image.uri = document.stringOr(prefix + ".uri", "");
         image.bufferViewIndex = document.intOr(prefix + ".bufferView", -1);
-        std::string encoded;
+        std::string ownedImage;
+        std::string_view encoded;
         if (!image.uri.empty() && image.bufferViewIndex == -1) {
             if (image.uri.size() > maximumImageBytes * 2) {
                 errors.push_back(prefix + " encoded URI exceeds the image byte budget");
@@ -1105,22 +1159,23 @@ void readTextureResources(const GltfPayload& payload, const core::ConfigDocument
                     continue;
                 }
             }
-            if (!loadBufferUri(payload.path, image.uri, encoded, error)) {
+            if (!loadBufferUri(payload.path, image.uri, ownedImage, error)) {
                 errors.push_back(prefix + ": " + error);
                 continue;
             }
+            encoded = ownedImage;
             if (image.mimeType.empty() && image.uri.starts_with("data:")) {
                 image.mimeType = image.uri.substr(5, image.uri.find_first_of(";,", 5) - 5);
             }
         } else if (image.uri.empty() && image.bufferViewIndex >= 0 && !image.mimeType.empty()) {
             const auto view = readBufferView(document, static_cast<std::size_t>(image.bufferViewIndex), errors);
             if (!view || view->bufferIndex >= buffers.size() || view->byteStride != 0 ||
-                view->byteLength > maximumImageBytes || view->byteOffset > buffers[view->bufferIndex].size() ||
-                view->byteLength > buffers[view->bufferIndex].size() - view->byteOffset) {
+                view->byteLength > maximumImageBytes || view->byteOffset > buffers[view->bufferIndex].bytes().size() ||
+                view->byteLength > buffers[view->bufferIndex].bytes().size() - view->byteOffset) {
                 errors.push_back(prefix + " has an invalid or oversized encoded-image bufferView");
                 continue;
             }
-            encoded = buffers[view->bufferIndex].substr(view->byteOffset, view->byteLength);
+            encoded = buffers[view->bufferIndex].bytes().substr(view->byteOffset, view->byteLength);
         } else {
             errors.push_back(prefix + " must define one URI or one bufferView with MIME type");
             continue;
@@ -1182,9 +1237,9 @@ void readTextureResources(const GltfPayload& payload, const core::ConfigDocument
     for (const auto& material : mesh.materials) {
         const auto prefix = "materials." + std::to_string(material.materialIndex);
         const std::array indices{material.baseColorTextureIndex, material.metallicRoughnessTextureIndex,
-                                 material.normalTextureIndex, material.emissiveTextureIndex};
+                                 material.normalTextureIndex, material.emissiveTextureIndex, material.occlusionTextureIndex};
         const std::array coordinates{material.baseColorTexCoord, material.metallicRoughnessTexCoord,
-                                     material.normalTexCoord, material.emissiveTexCoord};
+                                     material.normalTexCoord, material.emissiveTexCoord, material.occlusionTexCoord};
         for (std::size_t slot = 0; slot < indices.size(); ++slot) {
             if (indices[slot] < -1 ||
                 (indices[slot] >= 0 &&
@@ -1203,6 +1258,9 @@ void readTextureResources(const GltfPayload& payload, const core::ConfigDocument
             !std::isfinite(material.emissiveStrength) || material.emissiveStrength < 0 ||
             (material.alphaMode != "OPAQUE" && material.alphaMode != "MASK" && material.alphaMode != "BLEND")) {
             errors.push_back(prefix + " has invalid material scale/alpha/emissive metadata");
+        }
+        if (!std::isfinite(material.occlusionStrength) || material.occlusionStrength < 0 || material.occlusionStrength > 1) {
+            errors.push_back(prefix + " has occlusionTexture.strength outside [0, 1]");
         }
     }
 }
@@ -1321,7 +1379,7 @@ bool readFloatVectors(
         errors.push_back(std::string(label) + " references missing buffer " + std::to_string(view->bufferIndex));
         return false;
     }
-    const std::string_view binary = buffers[view->bufferIndex];
+    const std::string_view binary = buffers[view->bufferIndex].bytes();
 
     const std::size_t componentCount = componentCountForType(accessor->type);
     const std::size_t componentSize = componentByteSize(accessor->componentType);
@@ -1377,7 +1435,7 @@ bool readTexcoords(const core::ConfigDocument& document, const GltfBuffers& buff
                          std::to_string(view->bufferIndex));
         return false;
     }
-    const std::string_view binary = buffers[view->bufferIndex];
+    const std::string_view binary = buffers[view->bufferIndex].bytes();
 
     const std::size_t componentCount = componentCountForType(accessor->type);
     const std::size_t componentSize = componentByteSize(accessor->componentType);
@@ -1443,7 +1501,7 @@ bool readIndices(
         errors.push_back("index accessor references missing buffer " + std::to_string(view->bufferIndex));
         return false;
     }
-    const std::string_view binary = buffers[view->bufferIndex];
+    const std::string_view binary = buffers[view->bufferIndex].bytes();
 
     outIndices.clear();
     outIndices.reserve(accessor->count);
@@ -1499,7 +1557,7 @@ bool readFloatComponents(
     }
 
     const std::size_t componentCount = componentCountForType(requiredType);
-    const std::string_view binary = buffers[view->bufferIndex];
+    const std::string_view binary = buffers[view->bufferIndex].bytes();
     outValues.clear();
     outValues.reserve(accessor->count);
     for (std::size_t elementIndex = 0; elementIndex < accessor->count; ++elementIndex) {
@@ -1552,7 +1610,7 @@ bool readMatrices(
         return false;
     }
 
-    const std::string_view binary = buffers[view->bufferIndex];
+    const std::string_view binary = buffers[view->bufferIndex].bytes();
     outMatrices.clear();
     outMatrices.reserve(accessor->count);
     for (std::size_t elementIndex = 0; elementIndex < accessor->count; ++elementIndex) {
@@ -1610,7 +1668,7 @@ bool readJoints(
         return false;
     }
 
-    const std::string_view binary = buffers[view->bufferIndex];
+    const std::string_view binary = buffers[view->bufferIndex].bytes();
     const auto componentSize = componentByteSize(accessor->componentType);
     outJoints.clear();
     outJoints.reserve(accessor->count);
@@ -1668,7 +1726,7 @@ bool readWeights(
         return false;
     }
 
-    const std::string_view binary = buffers[view->bufferIndex];
+    const std::string_view binary = buffers[view->bufferIndex].bytes();
     const auto componentSize = componentByteSize(accessor->componentType);
     const float divisor = accessor->componentType == kGltfComponentUnsignedByte ? 255.0F : 65535.0F;
     outWeights.clear();
@@ -2054,7 +2112,7 @@ GltfSceneInfoLoadResult parseGltfSceneInfoFromJson(
 
     GltfPayload payload{};
     payload.container = GltfContainerKind::Text;
-    payload.json = json;
+    payload.jsonChunk.size = json.size();
     return fillSceneInfoFromPayload(payload, document, outInfo);
 }
 
@@ -2068,7 +2126,7 @@ GltfSceneInfoLoadResult loadGltfSceneInfo(
     }
 
     core::ConfigDocument document;
-    const auto parseResult = parseDocument(payload.json, document);
+    const auto parseResult = parseDocument(payload.json(), document);
     if (!parseResult.ok()) {
         return parseResult;
     }
@@ -2085,7 +2143,7 @@ GltfMeshDataLoadResult loadGltfMeshData(
         return toMeshResult(payloadResult);
     }
     core::ConfigDocument document;
-    const auto parseResult = parseDocument(payload.json, document);
+    const auto parseResult = parseDocument(payload.json(), document);
     if (!parseResult.ok()) {
         return toMeshResult(parseResult);
     }
@@ -2219,14 +2277,37 @@ GltfMeshDataLoadResult loadGltfMeshData(
                 continue;
             }
 
+            if (document.intOr(base + ".mode", 4) == 4) {
+                GltfPrimitiveData::IndexLods levels;
+                std::size_t precedingCount = primitive.indices.size();
+                for (std::size_t level = 0; level < levels.size(); ++level) {
+                    const auto accessor = sizeValue(document, base + ".extras.novacoreIndexLods." + std::to_string(level));
+                    if (!accessor) break;
+                    std::vector<std::string> lodErrors;
+                    auto& indices = levels[level];
+                    const auto schema = readAccessor(document, *accessor, lodErrors);
+                    if (!schema || schema->count == 0 || schema->count >= precedingCount || schema->count % 3 != 0 ||
+                        !readIndices(document, buffers, *accessor, indices, lodErrors) ||
+                        std::ranges::any_of(indices, [&](std::uint32_t index) { return index >= primitive.positions.size(); })) {
+                        indices.clear();
+                        break;
+                    }
+                    precedingCount = indices.size();
+                }
+                if (!levels[0].empty()) primitive.indexLods = std::make_shared<GltfPrimitiveData::IndexLods>(std::move(levels));
+            }
+
             const auto transformIt = transformsByMesh.find(meshIndex);
             if (transformIt == transformsByMesh.end() || transformIt->second.empty()) {
                 meshData.primitives.push_back(std::move(primitive));
                 continue;
             }
 
-            for (const auto& instance : transformIt->second) {
-                auto transformedPrimitive = primitive;
+            const auto& instances = transformIt->second;
+            for (std::size_t i = 0; i < instances.size(); ++i) {
+                const auto& instance = instances[i];
+                // Earlier instances still need source geometry at the bind transform.
+                auto transformedPrimitive = i + 1 == instances.size() ? std::move(primitive) : primitive;
                 transformedPrimitive.nodeIndex = static_cast<int>(instance.nodeIndex);
                 transformedPrimitive.skinIndex = instance.skinIndex;
                 if (instance.skinIndex >= 0) {
@@ -2303,7 +2384,7 @@ GltfAnimationDataLoadResult loadGltfAnimationData(
     }
 
     core::ConfigDocument document;
-    const auto parseResult = parseDocument(payload.json, document);
+    const auto parseResult = parseDocument(payload.json(), document);
     if (!parseResult.ok()) {
         return GltfAnimationDataLoadResult{parseResult.errors};
     }

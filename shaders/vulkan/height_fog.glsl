@@ -1,0 +1,42 @@
+// Returns in-scattered radiance and transmittance for the view segment.
+vec4 heightFog(vec3 position, vec3 toSun) {
+    float density = material_frame.fog_color_density.w;
+    if (density <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+
+    vec3 ray = position - material_frame.eye.xyz;
+    float squaredDistance = dot(ray, ray);
+    float start = material_frame.fog_height_start_phase.z;
+    if (squaredDistance <= max(start * start, 0.00000001)) return vec4(0.0, 0.0, 0.0, 1.0);
+
+    float distance = sqrt(squaredDistance);
+    vec3 direction = ray / distance;
+    float baseHeight = material_frame.fog_height_start_phase.x;
+    float falloff = material_frame.fog_height_start_phase.y;
+    float startHeight = material_frame.eye.y + start * direction.y;
+    float beginExponent = clamp((baseHeight - startHeight) * falloff, -16.0, 3.0);
+    float endExponent = clamp((baseHeight - position.y) * falloff, -16.0, 3.0);
+    float slope = abs(beginExponent - endExponent);
+    // Symmetric form of the integral of exponential density. Use its
+    // small-slope limit to avoid cancellation at the horizon.
+    float integral = slope < 0.01 ? 1.0 - 0.5 * slope + slope * slope / 6.0
+                                 : (1.0 - exp(-slope)) / slope;
+    float opticalDepth = density * (distance - start) * exp(max(beginExponent, endExponent)) * integral;
+    float transmittance = exp(-opticalDepth);
+
+    float g = material_frame.fog_height_start_phase.w;
+    float sunAngle = clamp(dot(direction, toSun), -1.0, 1.0);
+    float phaseRoot = inversesqrt(max(0.04, 1.0 + g*g - 2.0*g*sunAngle));
+    float phase = (1.0 - g*g) * phaseRoot * phaseRoot * phaseRoot;
+    vec3 scatter = material_frame.fog_color_density.rgb *
+                   (vec3(0.72) + 0.28 * phase * material_frame.key_radiance.rgb);
+    return vec4(scatter, transmittance);
+}
+
+// Legacy world output is already display-referred. Blend the same fog colour
+// without changing its source colours when the atmosphere is disabled.
+vec3 blendDisplayHeightFog(vec3 displayColor, vec4 fog) {
+    if (fog.a >= 1.0) return displayColor;
+    vec3 scatter = fog.rgb / (fog.rgb + vec3(1.0));
+    if (material_frame.parameters.x > 0.5) scatter = materialEncodeSrgb(scatter);
+    return mix(scatter, displayColor, fog.a);
+}

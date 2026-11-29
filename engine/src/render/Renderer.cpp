@@ -130,7 +130,22 @@ struct MeshResourceSlot final {
     std::shared_ptr<const assets::GltfMeshData> meshData;
     MeshResourceUsage usage = MeshResourceUsage::Static;
     bool alive = false;
+    std::uint64_t sharedGeometryBytes = 0;
 };
+
+std::uint64_t geometryBytes(const assets::GltfMeshData& mesh) {
+    std::uint64_t bytes = 0;
+    for (const auto& primitive : mesh.primitives) {
+        bytes += primitive.positions.size() * sizeof(primitive.positions.front());
+        bytes += primitive.normals.size() * sizeof(primitive.normals.front());
+        bytes += primitive.texcoords.size() * sizeof(primitive.texcoords.front());
+        bytes += primitive.texcoords1.size() * sizeof(primitive.texcoords1.front());
+        bytes += primitive.joints.size() * sizeof(primitive.joints.front());
+        bytes += primitive.weights.size() * sizeof(primitive.weights.front());
+        bytes += primitive.indices.size() * sizeof(primitive.indices.front());
+    }
+    return bytes;
+}
 
 } // namespace
 
@@ -138,7 +153,8 @@ struct MeshResourceRegistry final {
     [[nodiscard]] MeshResourceHandle registerResource(
         std::string assetId,
         const assets::GltfMeshData& meshData,
-        MeshResourceUsage usage) {
+        MeshResourceUsage usage,
+        const std::shared_ptr<const assets::GltfMeshData>& shared = {}) {
         if (assetId.empty() || meshData.primitives.empty()) {
             return {};
         }
@@ -147,24 +163,32 @@ struct MeshResourceRegistry final {
             return existing;
         }
 
-        std::uint32_t slotIndex = 0;
-        if (!freeList.empty()) {
-            slotIndex = freeList.back();
+        auto storage = shared ? shared : std::make_shared<assets::GltfMeshData>(meshData);
+        const bool reuse = !freeList.empty();
+        const auto index = reuse ? freeList.back() : static_cast<std::uint32_t>(slots.size());
+        const std::uint32_t next = reuse ? slots[index].handle.generation + 1 : 1;
+        const MeshResourceHandle handle{index, next == 0 ? 1U : next};
+        const auto sharedBytes = shared && usage == MeshResourceUsage::Static ? geometryBytes(meshData) : 0;
+        MeshResourceSlot slot{handle, std::move(assetId), std::move(storage), usage, true, sharedBytes};
+        const auto entry = handlesByAssetId.emplace(slot.assetId, handle).first;
+        if (reuse) {
+            slots[index] = std::move(slot);
             freeList.pop_back();
         } else {
-            slotIndex = static_cast<std::uint32_t>(slots.size());
-            slots.push_back({});
+            try {
+                slots.push_back(std::move(slot));
+            } catch (...) {
+                handlesByAssetId.erase(entry);
+                throw;
+            }
         }
-
-        auto& slot = slots[slotIndex];
-        const std::uint32_t nextGeneration = slot.handle.generation == 0 ? 1 : slot.handle.generation + 1;
-        slot.handle = MeshResourceHandle{slotIndex, nextGeneration};
-        slot.assetId = std::move(assetId);
-        slot.meshData = std::make_shared<assets::GltfMeshData>(meshData);
-        slot.usage = usage;
-        slot.alive = true;
-        handlesByAssetId.emplace(slot.assetId, slot.handle);
-        return slot.handle;
+        ++totals.registeredResources;
+        totals.dynamicVertexResources += usage == MeshResourceUsage::DynamicVertices;
+        totals.totalPrimitives += meshData.primitiveCount();
+        totals.totalVertices += meshData.vertexCount();
+        totals.totalIndices += meshData.indexCount();
+        totals.sharedStaticGeometryBytes += sharedBytes;
+        return handle;
     }
 
     [[nodiscard]] bool canUpdateVertices(
@@ -194,12 +218,18 @@ struct MeshResourceRegistry final {
             return;
         }
 
+        freeList.push_back(handle.index);
+        --totals.registeredResources;
+        totals.dynamicVertexResources -= slot->usage == MeshResourceUsage::DynamicVertices;
+        totals.totalPrimitives -= slot->meshData->primitiveCount();
+        totals.totalVertices -= slot->meshData->vertexCount();
+        totals.totalIndices -= slot->meshData->indexCount();
+        totals.sharedStaticGeometryBytes -= slot->sharedGeometryBytes;
         handlesByAssetId.erase(slot->assetId);
         slot->assetId.clear();
         slot->meshData.reset();
         slot->usage = MeshResourceUsage::Static;
         slot->alive = false;
-        freeList.push_back(handle.index);
     }
 
     [[nodiscard]] MeshResourceHandle find(std::string_view assetId) const {
@@ -207,7 +237,7 @@ struct MeshResourceRegistry final {
         if (it == handlesByAssetId.end()) {
             return {};
         }
-        return view(it->second).has_value() ? it->second : MeshResourceHandle{};
+        return it->second;
     }
 
     [[nodiscard]] std::optional<MeshResourceView> view(MeshResourceHandle handle) const {
@@ -231,21 +261,7 @@ struct MeshResourceRegistry final {
     }
 
     [[nodiscard]] MeshResourceStats stats() const {
-        MeshResourceStats result{};
-        for (const auto& slot : slots) {
-            if (!slot.alive || slot.meshData == nullptr) {
-                continue;
-            }
-
-            ++result.registeredResources;
-            if (slot.usage == MeshResourceUsage::DynamicVertices) {
-                ++result.dynamicVertexResources;
-            }
-            result.totalPrimitives += slot.meshData->primitiveCount();
-            result.totalVertices += slot.meshData->vertexCount();
-            result.totalIndices += slot.meshData->indexCount();
-        }
-        return result;
+        return totals;
     }
 
 private:
@@ -272,6 +288,7 @@ private:
     }
 
     std::vector<MeshResourceSlot> slots;
+    MeshResourceStats totals;
     std::vector<std::uint32_t> freeList;
     std::unordered_map<std::string, MeshResourceHandle> handlesByAssetId;
 };
@@ -397,7 +414,23 @@ MeshResourceHandle Renderer::registerMeshResource(
     std::string assetId,
     const assets::GltfMeshData& meshData,
     MeshResourceUsage usage) {
-    const auto handle = meshResources_->registerResource(std::move(assetId), meshData, usage);
+    return queueRegisteredMesh(meshResources_->registerResource(std::move(assetId), meshData, usage));
+}
+
+MeshResourceHandle Renderer::registerSharedStaticMesh(
+    std::string assetId, const std::shared_ptr<const assets::GltfMeshData>& meshData) {
+    return registerSharedMeshResource(std::move(assetId), meshData, MeshResourceUsage::Static);
+}
+
+MeshResourceHandle Renderer::registerSharedMeshResource(
+    std::string assetId, const std::shared_ptr<const assets::GltfMeshData>& meshData, MeshResourceUsage usage) {
+    const auto handle = meshData
+        ? meshResources_->registerResource(std::move(assetId), *meshData, usage, meshData)
+        : MeshResourceHandle{};
+    return queueRegisteredMesh(handle);
+}
+
+MeshResourceHandle Renderer::queueRegisteredMesh(MeshResourceHandle handle) {
     if (!handle.isValid()) {
         core::logWarning("render", "Mesh resource registration rejected invalid mesh data");
         return {};
@@ -437,6 +470,15 @@ void Renderer::releaseMeshResource(MeshResourceHandle handle) {
     meshResources_->release(handle);
 }
 
+bool Renderer::supportsGpuSkinning() const {
+    return vulkanBackend_ != nullptr && vulkanBackend_->supportsGpuSkinning();
+}
+
+bool Renderer::updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
+                                         std::span<const animation::Mat4> palette) {
+    return vulkanBackend_ != nullptr && vulkanBackend_->updateSkinnedMeshResource(handle, skinIndex, palette);
+}
+
 MeshResourceHandle Renderer::findMeshResource(std::string_view assetId) const {
     return meshResources_->find(assetId);
 }
@@ -464,7 +506,7 @@ MeshResourceStats Renderer::meshResourceStats() const {
 }
 
 RenderBackendFrameStats Renderer::backendFrameStats() const {
-    if (vulkanBackend_ != nullptr && vulkanBackend_->ready()) {
+    if (vulkanBackend_ != nullptr) {
         return vulkanBackend_->frameStats();
     }
     return {};

@@ -48,8 +48,10 @@ std::vector<std::string> validateRenderableAssetRecord(const assets::AssetRecord
 
 void MeshCatalog::clear() {
     meshes_.clear();
-    generations_.clear();
     handlesByAssetId_.clear();
+    if (++generation_ == 0) {
+        generation_ = 1;
+    }
 }
 
 MeshHandle MeshCatalog::registerAsset(const assets::AssetRecord& record) {
@@ -82,13 +84,10 @@ MeshHandle MeshCatalog::registerImportedGltfAsset(
 }
 
 const MeshAssetSource* MeshCatalog::find(MeshHandle handle) const {
-    if (!handle.isValid() || handle.index >= meshes_.size()) {
+    if (!handle.isValid() || handle.index >= meshes_.size() || handle.generation != generation_) {
         return nullptr;
     }
-    if (handle.index >= generations_.size() || generations_[handle.index] != handle.generation) {
-        return nullptr;
-    }
-    return &meshes_[handle.index];
+    return meshes_[handle.index].get();
 }
 
 const MeshAssetSource* MeshCatalog::findByAssetId(std::string_view assetId) const {
@@ -101,6 +100,14 @@ const MeshAssetSource* MeshCatalog::findByAssetId(std::string_view assetId) cons
 
 bool MeshCatalog::contains(std::string_view assetId) const {
     return findByAssetId(assetId) != nullptr;
+}
+
+std::shared_ptr<const assets::GltfMeshData> MeshCatalog::sharedMeshData(std::string_view assetId) const {
+    const auto* source = findByAssetId(assetId);
+    if (!source || !source->meshData) {
+        return {};
+    }
+    return {meshes_[source->handle.index], &*source->meshData};
 }
 
 std::size_t MeshCatalog::meshCount() const {
@@ -122,10 +129,9 @@ MeshHandle MeshCatalog::registerAssetInternal(
     }
 
     const auto index = static_cast<std::uint32_t>(meshes_.size());
-    constexpr std::uint32_t kInitialGeneration = 1;
-    MeshHandle handle{index, kInitialGeneration};
+    MeshHandle handle{index, generation_};
 
-    meshes_.push_back(MeshAssetSource{
+    auto source = std::make_shared<const MeshAssetSource>(MeshAssetSource{
         handle,
         record.id,
         record.kind,
@@ -137,8 +143,13 @@ MeshHandle MeshCatalog::registerAssetInternal(
         std::move(sceneInfo),
         std::move(meshData),
     });
-    generations_.push_back(kInitialGeneration);
-    handlesByAssetId_.emplace(record.id, handle);
+    const auto entry = handlesByAssetId_.emplace(record.id, handle).first;
+    try {
+        meshes_.push_back(std::move(source));
+    } catch (...) {
+        handlesByAssetId_.erase(entry);
+        throw;
+    }
     return handle;
 }
 

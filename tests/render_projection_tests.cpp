@@ -1,4 +1,7 @@
 #include "../engine/src/render/CameraMath.hpp"
+#include "../engine/src/render/CameraCulling.hpp"
+#include "../engine/src/render/MaterialTextureMath.hpp"
+#include "../engine/src/render/SpatialIndexRanges.hpp"
 
 #include <array>
 #include <cmath>
@@ -33,6 +36,154 @@ std::array<float, 3> project(const Mat4& matrix, Vec3 point) {
         }
     }
     return {clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]};
+}
+
+void testSpatialIndexRanges() {
+    namespace detail = novacore::render::detail;
+    using detail::BoundedMeshIndexRange;
+    using detail::CameraBounds;
+    const std::array<Vec3, 6> vertices{{{-81,0,10}, {-80,1,10}, {-79,0,10}, {-1,0,10}, {0,1,10}, {1,0,10}}};
+    detail::MeshBounds bounds;
+    for (const auto vertex : vertices) bounds.include(vertex);
+    std::vector<std::uint32_t> indices(6144);
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        const auto base = i >= 1536 && i < 3072 ? 3U : 0U;
+        indices[i] = base + static_cast<std::uint32_t>(i % 3);
+    }
+    const auto ranges = detail::buildSpatialIndexRanges(vertices, indices, bounds);
+    expect(ranges.size() == 8, "large coherent primitive gets capped, triangle-aligned index ranges");
+    std::size_t nextFirst = 0;
+    for (const auto& range : ranges) {
+        expect(range.indices.firstIndex == nextFirst && range.indices.indexCount % 3 == 0,
+               "range partition preserves original triangle order and coverage");
+        nextFirst = range.indices.end();
+    }
+    expect(nextFirst == indices.size(), "range partition covers the final triangle");
+
+    RenderCamera3D camera{};
+    camera.verticalFovDegrees = 90;
+    const auto frustum = detail::cameraFrustum(detail::cameraViewProjection(camera, 512, 512));
+    const auto visible = detail::selectVisibleIndexRanges(ranges, frustum);
+    expect(visible.drawCount == 1 && visible.submittedIndices == 1536 && visible.ranges[0].firstIndex == 1536,
+           "adjacent visible ranges merge into one draw with a nonzero first index");
+    camera.yawDegrees = 180;
+    const auto behind = detail::cameraFrustum(detail::cameraViewProjection(camera, 512, 512));
+    expect(detail::selectVisibleIndexRanges(ranges, behind).drawCount == 0, "wholly offscreen ranges emit no draw");
+    auto invalidFrustum = frustum;
+    invalidFrustum.valid = false;
+    expect(detail::selectVisibleIndexRanges(ranges, invalidFrustum).submittedIndices == indices.size(),
+           "invalid frustum conservatively keeps all indices");
+    expect(detail::buildSpatialIndexRanges(vertices, std::span(indices).first(100), bounds).empty(),
+           "small primitives keep the original draw path");
+    indices.back() = static_cast<std::uint32_t>(vertices.size());
+    expect(detail::buildSpatialIndexRanges(vertices, indices, bounds).empty(),
+           "out-of-bounds indices abort range construction");
+
+    const CameraBounds inside{{0,0,10}, {}, true};
+    const CameraBounds outside{{-80,0,10}, {}, true};
+    const std::array<BoundedMeshIndexRange, 9> disjoint{{
+        {{0,768}, outside}, {{768,768}, inside}, {{1536,3072}, outside}, {{4608,768}, inside},
+        {{5376,2304}, outside}, {{7680,768}, inside}, {{8448,3840}, outside},
+        {{12288,768}, inside}, {{13056,768}, outside},
+    }};
+    const auto budgeted = detail::selectVisibleIndexRanges(disjoint, frustum);
+    expect(budgeted.drawCount == 3 && budgeted.submittedIndices == 5376 &&
+           budgeted.ranges[0].firstIndex == 768 && budgeted.ranges[0].end() == 1536 &&
+           budgeted.ranges[1].firstIndex == 4608 && budgeted.ranges[1].end() == 8448 &&
+           budgeted.ranges[2].firstIndex == 12288 && budgeted.ranges[2].end() == 13056,
+           "largest gaps earn at most two extra draws while both outside ends trim for free");
+}
+
+void testCameraFrustumBounds() {
+    namespace detail = novacore::render::detail;
+    using detail::CameraBounds;
+    using detail::FrustumRelation;
+    RenderCamera3D camera{};
+    camera.position = {};
+    camera.nearPlane = 1;
+    camera.farPlane = 40;
+    camera.verticalFovDegrees = 90;
+    const auto vp = detail::cameraViewProjection(camera, 512, 512);
+    const auto frustum = detail::cameraFrustum(vp);
+    const Vec3 radius{.25F, .25F, .25F};
+    for (const auto center : {Vec3{-12,0,10}, Vec3{12,0,10}, Vec3{0,-12,10}, Vec3{0,12,10},
+                              Vec3{0,0,-10}, Vec3{0,0,.5F}, Vec3{0,0,41}}) {
+        expect(frustum.classify({center, radius, true}) == FrustumRelation::Outside,
+            "offscreen prop is culled on each Vulkan clip plane");
+    }
+    expect(frustum.classify({{0,0,10}, radius, true}) == FrustumRelation::Inside,
+        "onscreen prop can submit all its primitives without another test");
+    for (const auto z : {1.F, 40.F}) {
+        expect(frustum.classify({{0,0,z}, {}, true}) == FrustumRelation::Intersecting,
+            "point tangent to a depth boundary stays visible");
+    }
+    expect(frustum.classify({{0,0,5}, {100,100,100}, true}) == FrustumRelation::Intersecting,
+        "a building enclosing the camera survives even when every corner projects offscreen");
+    expect(frustum.classify({}) == FrustumRelation::Intersecting, "missing bounds fail open");
+    auto invalid = vp;
+    invalid.at(0,0) = std::numeric_limits<float>::quiet_NaN();
+    expect(detail::cameraFrustum(invalid).classify({{0,0,-100}, radius, true}) == FrustumRelation::Intersecting,
+        "invalid projection cannot accidentally hide geometry");
+
+    // Coarse world AABB and fine local planes must preserve any corner
+    // within the actual clip matrix, even for a mirrored, rotated instance.
+    const CameraBounds local{{.5F,-.3F,.7F}, {.9F,.7F,1.1F}, true};
+    camera.position = {7,-2,11};
+    camera.yawDegrees = 32;
+    camera.pitchDegrees = 12;
+    camera.rollDegrees = -24;
+    const auto movedVp = detail::cameraViewProjection(camera, 1920, 1080);
+    const auto movedFrustum = detail::cameraFrustum(movedVp);
+    int observedVisible = 0, observedOutside = 0;
+    auto model = detail::identity();
+    model.at(0,0) = -1.6F; model.at(2,0) = 1.2F;
+    model.at(1,1) = .3F; model.at(0,2) = .6F; model.at(2,2) = .8F;
+    for (int x = -30; x <= 30; x += 3) {
+        for (int z = -20; z <= 60; z += 3) {
+            model.at(0,3) = static_cast<float>(x);
+            model.at(2,3) = static_cast<float>(z);
+            const auto clip = detail::multiply(movedVp, model);
+            const auto coarse = movedFrustum.classify(detail::worldCameraBounds(local, model));
+            const auto fine = detail::cameraFrustum(clip).classify(local);
+            bool anyCornerVisible = false;
+            for (int mask = 0; mask < 8; ++mask) {
+                const auto corner = local.center + Vec3{mask & 1 ? local.extent.x : -local.extent.x,
+                    mask & 2 ? local.extent.y : -local.extent.y, mask & 4 ? local.extent.z : -local.extent.z};
+                const auto ndc = project(clip, corner);
+                anyCornerVisible |= std::abs(ndc[0]) <= 1 && std::abs(ndc[1]) <= 1 && ndc[2] >= 0 && ndc[2] <= 1;
+            }
+            if (anyCornerVisible) {
+                ++observedVisible;
+                expect(coarse != FrustumRelation::Outside && fine != FrustumRelation::Outside,
+                    "coarse and fine culling preserve signed-scale meshes with a visible corner");
+            }
+            observedOutside += coarse == FrustumRelation::Outside && fine == FrustumRelation::Outside;
+        }
+    }
+    expect(observedOutside > 50 && observedVisible > 50, "sweep exercises both rejected and retained instances");
+}
+
+void testViewModelMaterialProjection() {
+    namespace detail = novacore::render::detail;
+    RenderCamera3D world{};
+    world.position = {5, 2, -8};
+    world.yawDegrees = 32;
+    world.pitchDegrees = -14;
+    world.rollDegrees = 7;
+    const auto xyz = [](const std::array<float, 4>& value) { return Vec3{value[0], value[1], value[2]}; };
+    for (const auto worldFov : {55.0F, 74.0F, 105.0F}) {
+        world.verticalFovDegrees = worldFov;
+        const auto weapon = detail::viewModelCamera(world);
+        const auto basis = detail::cameraFrame(world);
+        const auto vertex = world.position + basis.forward * .7F + basis.right * .16F + basis.up * .08F;
+        const auto pixel = project(detail::cameraViewProjection(weapon, 1920, 1080), vertex);
+        const auto frame = detail::materialFrameUniforms(weapon, 1920, 1080, false);
+        const auto position = xyz(frame.eye) +
+            (xyz(frame.forward) + xyz(frame.right) * pixel[0] + xyz(frame.down) * pixel[1]) * .7F;
+        expect(near(position, vertex), "viewmodel material reconstructs the same off-axis world point as its draw");
+        expect(near(weapon.nearPlane, .004F) && near(weapon.farPlane, 8) && pixel[2] > 0 && pixel[2] < 1,
+               "textured viewmodels retain the dedicated weapon depth range");
+    }
 }
 
 void testSkyWorldProjectionAgreement() {
@@ -222,6 +373,9 @@ void testAnatomicalHandAndFingerChiralityAgainstGltfCamera() {
 } // namespace
 
 int main() {
+    testCameraFrustumBounds();
+    testSpatialIndexRanges();
+    testViewModelMaterialProjection();
     testSkyWorldProjectionAgreement();
     testCameraAxesAndDepth();
     testWorldSunAndLowElevation();

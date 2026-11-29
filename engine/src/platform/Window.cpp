@@ -25,6 +25,8 @@ namespace {
         return 32;
     case SDLK_F1:
         return 112;
+    case SDLK_F2:
+        return 113;
     case SDLK_UP:
         return 1000;
     case SDLK_DOWN:
@@ -201,6 +203,14 @@ void Window::pollEvents(InputSystem& input) {
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             width_ = std::max(1, event.window.data1);
             height_ = std::max(1, event.window.data2);
+            ++drawableRevision_;
+            break;
+        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+        case SDL_EVENT_WINDOW_MAXIMIZED:
+        case SDL_EVENT_WINDOW_MINIMIZED:
+        case SDL_EVENT_WINDOW_RESTORED:
+            ++drawableRevision_;
             break;
         default:
             break;

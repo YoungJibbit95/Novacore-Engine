@@ -57,6 +57,14 @@ std::size_t ConfigRegistry::watchedCount() const {
     return entries_.size();
 }
 
+std::vector<ConfigReloadEvent> ConfigRegistry::pollReloadsIfDue(std::chrono::steady_clock::time_point now) {
+    if (nextPoll_ && now < *nextPoll_) {
+        return {};
+    }
+    nextPoll_ = now + std::chrono::milliseconds(250);
+    return pollReloads();
+}
+
 ConfigReloadEvent ConfigRegistry::reload(Entry& entry) {
     ConfigReloadEvent event{};
     event.name = entry.name;

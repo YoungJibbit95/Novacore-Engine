@@ -4,9 +4,34 @@ layout(set = 1, binding = 0, std140) uniform MaterialFrame {
     vec4 forward;
     vec4 eye;
     vec4 parameters;
+    vec4 key_radiance;
+    vec4 fill_radiance;
+    vec4 ambient_radiance;
+    vec4 position_radius[8];
+    vec4 point_radiance[8];
+    vec4 fog_color_density;
+    vec4 fog_height_start_phase;
+    vec4 panorama;
+    uvec4 inspection;
 } material_frame;
 
 vec3 materialWorldPosition(vec4 camera_clip) {
     return material_frame.eye.xyz + material_frame.right.xyz * camera_clip.x
         + material_frame.down.xyz * camera_clip.y + material_frame.forward.xyz * camera_clip.w;
+}
+
+vec3 materialEncodeSrgb(vec3 linear_color) {
+    return mix(1.055 * pow(linear_color, vec3(1.0 / 2.4)) - 0.055,
+               12.92 * linear_color, lessThanEqual(linear_color, vec3(0.0031308)));
+}
+
+const uint debugWorldNormals = 1u;
+const uint debugBaseColor = 2u;
+
+// Capture the surface signal before illumination, tone mapping, atmosphere and bloom.
+vec3 inspectionColor(vec3 worldNormal, vec3 baseColor) {
+    vec3 color = material_frame.inspection.x == debugWorldNormals
+        ? 0.5 * worldNormal + 0.5 : baseColor;
+    color = clamp(color, vec3(0.0), vec3(1.0));
+    return material_frame.parameters.x > 0.5 ? materialEncodeSrgb(color) : color;
 }

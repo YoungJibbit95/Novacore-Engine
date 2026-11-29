@@ -511,15 +511,18 @@ void VulkanDirectionalShadowMap::begin(VkCommandBuffer command, std::uint32_t sl
     vkCmdSetScissor(command, 0, 1, &scissor);
 }
 
-void VulkanDirectionalShadowMap::drawMesh(VkCommandBuffer command, const detail::Mat4& model, VkBuffer vertices,
-                                          VkBuffer indices, std::uint32_t indexCount) {
-    const auto transform = detail::multiply(impl_->light.viewProjection, model);
+void VulkanDirectionalShadowMap::drawMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices,
+                                          VkBuffer indices, const detail::VisibleMeshIndexRanges& visible) {
     vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, impl_->meshPipeline);
-    vkCmdPushConstants(command, impl_->casterLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(transform), &transform);
+    vkCmdPushConstants(command, impl_->casterLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(lightFromLocal),
+                       &lightFromLocal);
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(command, 0, 1, &vertices, &offset);
     vkCmdBindIndexBuffer(command, indices, 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(command, indexCount, 1, 0, 0, 0);
+    for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
+        const auto& range = visible.ranges[draw];
+        vkCmdDrawIndexed(command, range.indexCount, 1, range.firstIndex, 0, 0);
+    }
 }
 
 void VulkanDirectionalShadowMap::drawBox(VkCommandBuffer command, const RenderBox3D& box) {

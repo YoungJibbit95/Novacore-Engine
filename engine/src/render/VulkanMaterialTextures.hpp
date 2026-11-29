@@ -13,21 +13,26 @@ class VulkanMaterialTextures final {
     struct Asset;
     VulkanMaterialTextures();
     ~VulkanMaterialTextures();
-    void create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots);
+    [[nodiscard]] bool create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots,
+                              bool samplerAnisotropyEnabled);
     // Call before backend teardown/recreation destroys any Vulkan resources.
     // Unconfirmed completion after bounded retries is terminal, never cleanup.
     void finishPendingUpload();
     void shutdown(); // after device idle and every mesh/deferred Asset release
-    bool prepare(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent, VkFormat outputFormat,
+    bool prepare(const RenderFrameInfo& frame, VkFormat outputFormat,
                  VkCommandPool pool, VkQueue queue, bool skyAvailable);
+    void updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent, VkFormat outputFormat);
     [[nodiscard]] std::shared_ptr<Asset> upload(const assets::GltfMeshData& mesh, VkCommandPool pool, VkQueue queue);
     [[nodiscard]] VkDescriptorSetLayout layout() const;
     [[nodiscard]] VkDescriptorSetLayout emptyLayout() const;
+    [[nodiscard]] VkDescriptorSetLayout frameLayout() const;
     [[nodiscard]] VkDescriptorSetLayout environmentLayout() const;
     [[nodiscard]] bool environmentReady() const;
     void bindEnvironment(VkCommandBuffer command, VkPipelineLayout pipeline) const;
+    void bindFrame(VkCommandBuffer command, VkPipelineLayout pipeline, std::uint32_t slot,
+                   RenderMeshLayer layer, bool skyPanorama = false) const;
     void bind(VkCommandBuffer command, VkPipelineLayout pipeline, const Asset& asset, int material,
-              std::uint32_t slot) const;
+              std::uint32_t slot, RenderMeshLayer layer, bool skyPanorama) const;
     [[nodiscard]] bool hasTextures(const Asset& asset, int material) const;
     [[nodiscard]] bool usesFallback(const Asset& asset, int material) const;
     [[nodiscard]] std::size_t residentImageCount() const;
