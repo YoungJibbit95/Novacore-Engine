@@ -4017,8 +4017,7 @@ struct VulkanBackend::Impl final {
     }
 
     void recordContactShadows(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
-        if (!contactShadowPipeline || !frame.camera3D.enabled ||
-            !frame.lighting.contactShadowsEnabled || frame.contactShadows.empty()) return;
+        if (lastContactShadowCount == 0) return;
         if (!loggedContactShadowSubmission) {
             core::logInfo(
                 "render",
@@ -4036,7 +4035,8 @@ struct VulkanBackend::Impl final {
 
     void recordLightImpulses(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame,
                              const RenderCamera3D& camera, RenderMeshLayer layer) {
-        if (!contactShadowPipeline || !camera.enabled || frame.lightImpulses.empty()) return;
+        if (frame.debugView != RenderDebugView::Lit || !contactShadowPipeline || !camera.enabled ||
+            frame.lightImpulses.empty()) return;
         const auto first = std::ranges::find(frame.lightImpulses, layer, &RenderLightImpulse3D::layer);
         if (first == frame.lightImpulses.end()) return;
         const auto basis = detail::cameraFrame(camera);
@@ -4103,7 +4103,8 @@ struct VulkanBackend::Impl final {
         lastMaterialFallbackDrawCount = 0;
         materialTexturesReady = false;
         lastSkyDrawCount = (skyPipeline != VK_NULL_HANDLE && frame.sky.enabled) ? 1U : 0U;
-        lastContactShadowCount = contactShadowPipeline != VK_NULL_HANDLE && frame.lighting.contactShadowsEnabled
+        lastContactShadowCount = frame.debugView == RenderDebugView::Lit && contactShadowPipeline &&
+            frame.camera3D.enabled && frame.lighting.contactShadowsEnabled
             ? frame.contactShadows.size()
             : 0U;
         lastWorldBoxCount = frame.worldBoxes.size();

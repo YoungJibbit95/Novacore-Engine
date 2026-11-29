@@ -21,6 +21,8 @@ option(NOVACORE_FETCH_SDL3 "Fetch and build SDL3 when no installed SDL3 package 
 option(NOVACORE_ENABLE_VULKAN "Enable Vulkan renderer backend when available" ON)
 option(NOVACORE_BUILD_SERVER "Build the NovaCore dedicated server executable" ON)
 option(NOVACORE_BUILD_SANDBOX "Build the standalone NovaCore engine sandbox executable" ON)
+option(NOVACORE_BUILD_WORLD_EDITOR "Build the optional native World Editor candidate" OFF)
+option(NOVACORE_REQUIRE_EDITOR_NATIVE "Fail editor configuration unless SDL3, Vulkan and glslc are available" OFF)
 option(NOVACORE_BUILD_TESTS "Build NovaCore contract and integration test suites" ON)
 option(NOVACORE_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 set(NOVACORE_SDL3_FETCH_TAG "release-3.2.22" CACHE STRING "SDL3 git tag used by the CMake FetchContent fallback")
@@ -64,6 +66,8 @@ add_library(novacore_engine
     engine/src/assets/AssetRegistry.cpp
     engine/src/assets/AssetStreamer.cpp
     engine/src/assets/AssetTypes.cpp
+    engine/src/world/WorldDocument.cpp
+    engine/src/world/WorldJson.cpp
     engine/src/core/Application.cpp
     engine/src/core/Config.cpp
     engine/src/core/ConfigDocument.cpp
@@ -219,6 +223,7 @@ if(NOVACORE_ENABLE_VULKAN)
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_frame.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_filter.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/height_fog.glsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/surface_inspection.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_textures.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_direct_light.glsl"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_environment.glsl"
@@ -265,11 +270,28 @@ if(PROJECT_IS_TOP_LEVEL)
     novacore_copy_mingw_runtime(novacore_asset_inspect)
 endif()
 
+if(NOVACORE_BUILD_WORLD_EDITOR)
+    if(NOVACORE_REQUIRE_EDITOR_NATIVE AND (NOT NOVACORE_HAS_SDL3 OR NOT NOVACORE_HAS_VULKAN OR NOT Vulkan_GLSLC_EXECUTABLE))
+        message(FATAL_ERROR "Native editor requires SDL3, Vulkan and glslc")
+    endif()
+    add_executable(novacore_world_editor tools/world_editor/main.cpp)
+    target_link_libraries(novacore_world_editor PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_world_editor)
+endif()
+
 enable_testing()
+if(NOVACORE_BUILD_WORLD_EDITOR AND NOVACORE_BUILD_TESTS)
+    add_test(NAME novacore_world_editor_cpu COMMAND novacore_world_editor --self-test)
+    add_test(NAME novacore_world_editor_help COMMAND novacore_world_editor --help)
+endif()
 
 include(cmake/Physics.cmake)
 
 if(NOVACORE_BUILD_TESTS)
+    add_executable(novacore_surface_inspection_probe EXCLUDE_FROM_ALL tests/surface_inspection_probe.cpp)
+    target_link_libraries(novacore_surface_inspection_probe PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_surface_inspection_probe)
+
     add_executable(novacore_render_normal_tests tests/render_normal_tests.cpp)
     target_link_libraries(novacore_render_normal_tests PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_render_normal_tests)
@@ -306,6 +328,15 @@ if(NOVACORE_BUILD_TESTS)
         add_dependencies(novacore_vulkan_skinning_parity_tests novacore_shaders)
         novacore_copy_mingw_runtime(novacore_vulkan_skinning_parity_tests)
     endif()
+    add_executable(novacore_world_document_tests tests/world_document_tests.cpp)
+    target_link_libraries(novacore_world_document_tests PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_world_document_tests)
+    add_test(NAME novacore_world_document_tests COMMAND novacore_world_document_tests)
+
+    add_executable(novacore_world_json_tests tests/world_json_tests.cpp)
+    target_link_libraries(novacore_world_json_tests PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_world_json_tests)
+    add_test(NAME novacore_world_json_tests COMMAND novacore_world_json_tests)
 
     add_executable(novacore_animation_runtime_tests tests/animation_runtime_tests.cpp)
     target_link_libraries(novacore_animation_runtime_tests PRIVATE novacore_engine)
