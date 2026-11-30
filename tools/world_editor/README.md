@@ -206,3 +206,9 @@ the real UI geometry submission and reports NOVACORE_STUDIO_READY. The
 native CI job runs both old and new smoke profiles plus the adapter contract.
 Physical-GPU visual acceptance, manual dock/HiDPI/IME tests and full new
 UI-to-game interaction are separate required gates.
+
+For automated native UI tests, explicit --studio-probe emits the actual visible
+widget rectangles in window-logical coordinates once they change, after a
+successful submitted frame. It never invokes a command or injects input.
+Ordinary launches do not produce these diagnostics. Tests drive real native
+pointer/keyboard events and verify saved authored data.

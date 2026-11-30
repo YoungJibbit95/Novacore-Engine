@@ -37,6 +37,7 @@ int main(int argc,char** argv) {
     for (int i=1;i<argc;++i) {
         const std::string_view arg=argv[i];
         if (arg=="--studio-ui") { studio.enabled=true; continue; }
+        if (arg=="--studio-probe") { studio.probe=true; continue; }
         if ((arg=="--map" || arg=="--save-as" || arg=="--game" || arg=="--keymap" || arg=="--studio-layout") && i+1<argc) {
             if (arg=="--map") map=argv[++i];
             else if (arg=="--game") editor.game=argv[++i];
@@ -45,7 +46,7 @@ int main(int argc,char** argv) {
             else editor.output=argv[++i];
         } else { std::cerr<<"Unknown or incomplete argument: "<<arg<<'\n'; return 2; }
     }
-    if (!studio.layoutFile.empty()&&!studio.enabled) { std::cerr<<"--studio-layout requires --studio-ui\n"; return 2; }
+    if ((!studio.layoutFile.empty()||studio.probe)&&!studio.enabled) { std::cerr<<"--studio-layout/--studio-probe require --studio-ui\n"; return 2; }
     if (!keymap.empty()) if (auto error=bindings.load(keymap)) {
         std::cerr<<*error<<'\n'; return 4;
     }

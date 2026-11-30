@@ -5,6 +5,7 @@ struct EditorSession;
 class EditorKeymap;
 struct StudioOptions {
     bool enabled=false;
+    bool probe=false;
     std::filesystem::path layoutFile;
 };
 int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke=false,const StudioOptions& studio={});

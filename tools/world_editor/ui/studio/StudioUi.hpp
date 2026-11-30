@@ -1,7 +1,7 @@
 #pragma once
 
 #include "novacore/render/UiDrawData.hpp"
-#include "ui/EditorPanels.hpp"
+#include "ui/studio/StudioPanels.hpp"
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -18,6 +18,7 @@ struct StudioFrame {
     bool pointerBlocked=true;
     bool keyboardBlocked=true;
     bool help=false;
+    std::vector<StudioWidgetProbe> probes;
 };
 
 class StudioUi final {
@@ -26,7 +27,7 @@ public:
     ~StudioUi();
     StudioUi(const StudioUi&)=delete;
     StudioUi& operator=(const StudioUi&)=delete;
-    bool initialize(platform::Window& window,const std::filesystem::path& layoutFile,std::string& error);
+    bool initialize(platform::Window& window,const std::filesystem::path& layoutFile,bool probe,std::string& error);
     bool build(EditorSession& editor,const EditorKeymap& keys,const NativeInput& native,
                bool navigating,bool help,StudioFrame& frame,std::string& error);
     void discardInput();

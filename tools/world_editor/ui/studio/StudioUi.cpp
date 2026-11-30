@@ -30,7 +30,7 @@ struct StudioUi::Impl {
 };
 StudioUi::StudioUi():impl_(std::make_unique<Impl>()) {}
 StudioUi::~StudioUi()=default;
-bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& layoutFile,std::string& error) {
+bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& layoutFile,bool probe,std::string& error) {
     auto& p=*impl_;
     if (p.context) { error="Studio UI already initialized"; return false; }
     if (!window.nativeHandle()) { error="Studio UI needs a native SDL window"; return false; }
@@ -45,6 +45,7 @@ bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& 
     IMGUI_CHECKVERSION();
     p.context=ImGui::CreateContext();
     if (!p.context) { error="Could not create Studio UI context"; return false; }
+    p.panels.probe=probe;
     auto& io=ImGui::GetIO();
     io.ConfigFlags|=ImGuiConfigFlags_DockingEnable;
     io.ConfigWindowsMoveFromTitleBarOnly=true;
@@ -67,11 +68,13 @@ void StudioUi::discardInput() {
     auto& p=*impl_;
     if (!p.context) return;
     ImGui::SetCurrentContext(p.context);
-    p.events->discard();
     auto& io=ImGui::GetIO();
+    // Let the backend see button-up/focus events while rejecting the UI
+    // actions themselves, so a modal cannot leave a stuck platform button.
+    io.SetAppAcceptingEvents(false);
+    (void)p.events->drain(false);
     io.ClearEventsQueue(); io.ClearInputKeys(); io.ClearInputMouse();
     p.accepting=false;
-    io.SetAppAcceptingEvents(false);
 }
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error) {
@@ -90,12 +93,14 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     p.panels.help=help;
+    p.panels.probes.clear();
     drawStudioMenu(e,keys,p.panels,accept);
     const auto region=drawStudioDock(p.panels.resetLayout);
     p.panels.resetLayout=false;
     drawStudioPanels(e,keys,p.panels,accept,navigating);
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
+    frame.probes=std::move(p.panels.probes);
     frame.pointerBlocked=frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
     frame.keyboardBlocked=!frame.help&&!navigating&&!e.drag&&
         (popup||io.WantTextInput||io.WantCaptureKeyboard||ImGui::IsAnyItemActive());

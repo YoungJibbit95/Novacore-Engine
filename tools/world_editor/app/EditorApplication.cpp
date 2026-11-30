@@ -5,6 +5,9 @@
 #include "ui/InputHints.hpp"
 #if NOVACORE_EDITOR_IMGUI
 #include "ui/studio/StudioUi.hpp"
+#include <sstream>
+#include <iomanip>
+#include <locale>
 #endif
 #include "platform/EditorPlatform.hpp"
 #include "ui/EditorPanels.hpp"
@@ -35,10 +38,10 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     NativeServices services(window);
 #if NOVACORE_EDITOR_IMGUI
     std::unique_ptr<StudioUi> studio;
-    std::string uiError;
+    std::string uiError,lastProbeReport;
     if (options.enabled) {
         studio=std::make_unique<StudioUi>();
-        if (!studio->initialize(window,options.layoutFile,uiError)) {
+        if (!studio->initialize(window,options.layoutFile,options.probe,uiError)) {
             std::cerr<<uiError<<'\n'; return 6;
         }
     }
@@ -127,6 +130,23 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             stats.lastWorldBoxCount==frame.worldBoxes.size() &&
             stats.lastWorldLineCount==frame.worldLines.size() && stats.lastWorldLineCount>0 &&
             uiReady && !stats.pipelineCreateFailureCount;
+#if NOVACORE_EDITOR_IMGUI
+        if (frameReady&&studio&&options.probe) {
+            std::ostringstream report;
+            report.imbue(std::locale::classic());
+            report<<std::fixed<<std::setprecision(1);
+            report<<"NOVACORE_STUDIO_WIDGETS";
+            for (const auto& widget:studioFrame.probes) {
+                const auto r=widget.logicalRect;
+                report<<' '<<widget.id<<'='<<r.x<<','<<r.y<<','<<r.w<<','<<r.h;
+            }
+            const auto line=report.str();
+            if (line!=lastProbeReport) {
+                std::cout<<line<<'\n'<<std::flush;
+                lastProbeReport=line;
+            }
+        }
+#endif
         if (frameReady && !readyAnnounced) {
             std::cout<<"NOVACORE_EDITOR_READY backend=vulkan-world frames="<<stats.submittedFrames
                      <<" boxes="<<stats.lastWorldBoxCount<<" lines="<<stats.lastWorldLineCount
