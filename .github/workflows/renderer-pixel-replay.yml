@@ -1,0 +1,90 @@
+name: Matched renderer pixel replay
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: 'Compatible renderer baseline commit or ref'
+        required: true
+        type: string
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - 'engine/src/render/**'
+      - 'engine/include/novacore/render/**'
+      - 'shaders/**'
+      - 'tests/studio_pipeline_probe.cpp'
+      - 'tests/surface_inspection_probe.cpp'
+      - 'tests/check_renderer_replay.py'
+      - '.github/workflows/renderer-pixel-replay.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    # Mechanical changes opt in; intentional rendering changes use their own acceptance.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.body, '[renderer-pixel-parity]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref }}
+          path: baseline
+      - name: Install one common Vulkan and SDL3 build environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev glslc mesa-vulkan-drivers vulkan-validationlayers xvfb xauth openbox libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libudev-dev libasound2-dev
+      - name: Build and capture identical fixtures on one runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp candidate/tests/studio_pipeline_probe.cpp baseline/tests/studio_pipeline_probe.cpp
+          cp candidate/tests/surface_inspection_probe.cpp baseline/tests/surface_inspection_probe.cpp
+          export VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$VK_ICD_FILENAMES"
+          export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          export SDL_VIDEODRIVER=x11
+          mkdir -p captures
+          for tree in baseline candidate; do
+            (
+              cd "$tree"
+              git rev-parse HEAD
+              cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON -DNOVACORE_BUILD_TESTS=ON
+              cmake --build --preset linux-clang-debug --target novacore_surface_inspection_probe novacore_studio_pipeline_probe --parallel 2
+              for fixture in surface pipeline; do
+                case "$fixture" in
+                  surface) target=novacore_surface_inspection_probe; count=32;;
+                  pipeline) target=novacore_studio_pipeline_probe; count=33;;
+                esac
+                export NOVACORE_CAPTURE_BGRA="$PWD/../captures/$tree-$fixture.bgra"
+                export NOVACORE_CAPTURE_FRAMES="$count"
+                timeout 90s xvfb-run -a -s '-screen 0 1280x800x24' "build/linux-clang-debug/$target" 2>&1 | tee "../captures/$tree-$fixture.log"
+                grep -q "capture_complete frames=$count width=640 height=360 format=bgra8" "../captures/$tree-$fixture.log"
+                if grep -Ei 'Validation Error|ERROR / SPEC|VUID-|capture_failed' "../captures/$tree-$fixture.log"; then exit 1; fi
+              done
+            )
+          done
+      - name: Compare stabilized frame pixels in both fixtures
+        shell: bash
+        run: |
+          set -o pipefail
+          result=0
+          python3 candidate/tests/check_renderer_replay.py captures/baseline-surface.bgra captures/candidate-surface.bgra --frames 32 --indices 7 11 15 19 23 27 31 | tee captures/surface-comparison.log || result=1
+          python3 candidate/tests/check_renderer_replay.py captures/baseline-pipeline.bgra captures/candidate-pipeline.bgra --frames 33 --indices 8 12 16 20 24 28 32 | tee captures/pipeline-comparison.log || result=1
+          exit "$result"
+      - name: Publish exact matched capture evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: matched-renderer-captures
+          path: captures/
+          retention-days: 7
+          if-no-files-found: warn
