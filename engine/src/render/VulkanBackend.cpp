@@ -12,6 +12,9 @@
 #include "vulkan/passes/DebugOverlayPass.hpp"
 #include "vulkan/passes/environment/EnvironmentPass.hpp"
 #include "vulkan/passes/mesh/MeshPass.hpp"
+#include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
+#include "vulkan/passes/compute/SkinningPass.hpp"
+#include "vulkan/passes/postprocessing/BloomPass.hpp"
 #include "vulkan/passes/mesh/MeshDrawMath.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
@@ -930,47 +933,6 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    void recordGpuSkinning(VkCommandBuffer command) {
-        lastGpuSkinningDispatchCount = 0;
-        lastGpuSkinnedVertexCount = 0;
-        if (pendingGpuSkinning.empty()) return;
-
-        const auto slotBit = 1U << currentFrame;
-        std::erase_if(pendingGpuSkinning, [&](MeshResourceHandle handle) {
-            const auto found = gpuMeshes.find(resourceKey(handle));
-            if (found == gpuMeshes.end() || !found->second.skinning) return true;
-            auto& skin = *found->second.skinning;
-            if (!(skin.pendingSlots & slotBit)) return false;
-            const auto& target = skin.paletteBuffers[currentFrame];
-            std::memcpy(target.persistentMapping, skin.palette.data(), static_cast<std::size_t>(target.size));
-            if (!lastGpuSkinningDispatchCount) {
-                deviceContext.beginDebugRegion(command, "Mesh Skinning", {0.32F, 0.65F, 0.40F, 1.0F});
-                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.pipeline());
-            }
-            for (const auto& primitive : skin.primitives) {
-                if (!primitive.vertexCount) continue;
-                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.layout(), 0, 1,
-                                        &primitive.descriptors[currentFrame], 0, nullptr);
-                vkCmdPushConstants(command, skinning.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                                   sizeof(primitive.vertexCount), &primitive.vertexCount);
-                constexpr auto group = detail::kSkinningWorkgroupSize;
-                vkCmdDispatch(command, (primitive.vertexCount + group - 1) / group, 1, 1);
-                ++lastGpuSkinningDispatchCount;
-                lastGpuSkinnedVertexCount += primitive.vertexCount;
-            }
-            skin.computedSlots[currentFrame] = true;
-            skin.pendingSlots &= ~slotBit;
-            return !skin.pendingSlots;
-        });
-        if (lastGpuSkinningDispatchCount) {
-            const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-                                          VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT};
-            vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                                 0, 1, &barrier, 0, nullptr, 0, nullptr);
-            deviceContext.endDebugRegion(command);
-        }
-    }
-
     void processDynamicMeshUpdates() {
         if (pendingDynamicMeshUpdates.empty()) {
             return;
@@ -1207,72 +1169,6 @@ struct VulkanBackend::Impl final {
         }
     }
 
-    void recordDirectionalShadows(VkCommandBuffer command, const RenderFrameInfo& frame) {
-        directionalShadowsReady = false;
-        lastDirectionalShadowCasterDrawCount = 0;
-        lastDirectionalShadowDynamicCasterDrawCount = 0;
-        lastDirectionalShadowMeshIndexCount = 0;
-        lastDirectionalShadowLodReducedIndices = 0;
-        if (!directionalShadowsPrepared) {
-            return;
-        }
-        const auto& lightFromWorld = directionalShadowMap.lightCamera().viewProjection;
-        deviceContext.beginDebugRegion(command, "Directional Shadow Depth", {0.40F, 0.36F, 0.18F, 1.0F});
-        directionalShadowMap.begin(command, currentFrame);
-        for (const auto& box : frame.worldBoxes) {
-            if (!box.castsShadow || !detail::shadowCasterBoxVisible(lightFromWorld, box.center, box.halfExtents)) {
-                continue;
-            }
-            directionalShadowMap.drawBox(command, box);
-            ++lastDirectionalShadowCasterDrawCount;
-        }
-        float lodPixelsAtOneMeter = 0.0F;
-        for (const auto& mesh : frame.worldMeshes) {
-            if (!mesh.castsShadow || mesh.layer != RenderMeshLayer::World || !mesh.mesh.isValid() ||
-                !detail::finiteVec3(mesh.position) || !detail::meshNormalTransform(mesh)) {
-                continue;
-            }
-            const auto uploaded = gpuMeshes.find(resourceKey(mesh.mesh));
-            if (uploaded == gpuMeshes.end() || uploaded->second.state != GpuMeshState::Resident) {
-                continue;
-            }
-            const auto lightFromLocal = detail::multiply(lightFromWorld, modelMatrixForMesh(mesh));
-            const auto& asset = uploaded->second;
-            const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
-            const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
-            const auto lod = geometryLodForMesh(mesh, frame.camera3D, swapchainResources.extent(), true, lodPixelsAtOneMeter);
-            for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
-                const auto& primitive = asset.primitives[index];
-                const auto& vertices = asset.drawVertices(index, currentFrame);
-                const auto indices = primitive.drawIndices(lod);
-                if (vertices.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0 ||
-                    (!asset.hasGpuPrimitive(index, currentFrame) &&
-                     !detail::shadowCasterBoundsVisible(lightFromLocal, primitive.bounds[currentFrame]))) {
-                    continue;
-                }
-                auto visible = detail::VisibleMeshIndexRanges::full(indices.count);
-                // Upload creates these bounds only for static, opaque full-detail index streams.
-                // Evaluate the caster in light clip space, independently of the viewing direction.
-                if (useRanges && indices.count == primitive.indexCount && !primitive.spatialIndexRanges.empty() &&
-                    lightFrustum.classify(detail::cameraBounds(primitive.bounds[currentFrame])) == detail::FrustumRelation::Intersecting) {
-                    visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, lightFrustum);
-                    if (visible.drawCount == 0) continue;
-                }
-                directionalShadowMap.drawMesh(command, lightFromLocal, vertices.buffer, indices.buffer, visible);
-                lastDirectionalShadowMeshIndexCount += visible.submittedIndices;
-                lastDirectionalShadowLodReducedIndices += primitive.indexCount - indices.count;
-                uploaded->second.lastTouchedFrame = frameSerial;
-                lastDirectionalShadowCasterDrawCount += visible.drawCount;
-                if (primitive.dynamicVertices) {
-                    lastDirectionalShadowDynamicCasterDrawCount += visible.drawCount;
-                }
-            }
-        }
-        directionalShadowMap.end(command);
-        deviceContext.endDebugRegion(command);
-        directionalShadowsReady = true;
-    }
-
     void recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, const RenderFrameInfo& frame) {
         lastSkyEnvironmentDrawCount = 0;
         skyEnvironmentReflectionsReady = false;
@@ -1296,9 +1192,13 @@ struct VulkanBackend::Impl final {
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(commandBuffer, &beginInfo);
         gpuTimers.begin(commandBuffer, currentFrame, frame.gpuTimingEnabled);
-        recordGpuSkinning(commandBuffer);
+        detail::recordGpuSkinning(deviceContext, commandBuffer, skinning, gpuMeshes,
+            pendingGpuSkinning, currentFrame, lastGpuSkinningDispatchCount, lastGpuSkinnedVertexCount);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterSkinning);
-        recordDirectionalShadows(commandBuffer, frame);
+        detail::recordDirectionalShadows(deviceContext, commandBuffer, directionalShadowMap, gpuMeshes,
+            frame, swapchainResources.extent(), currentFrame, frameSerial, directionalShadowsPrepared,
+            {directionalShadowsReady, lastDirectionalShadowCasterDrawCount, lastDirectionalShadowDynamicCasterDrawCount,
+             lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices});
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterShadow);
 
         std::array<VkClearValue, 2> clearValues{};
@@ -1409,17 +1309,8 @@ struct VulkanBackend::Impl final {
         }
 
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
-        if (bloomPipeline && frame.debugView == RenderDebugView::Lit && frame.camera3D.enabled && std::isfinite(frame.bloomStrength) &&
-            frame.bloomStrength > 0.0F && std::isfinite(frame.bloomThreshold)) {
-            vkCmdEndRenderPass(commandBuffer);
-            bloom.downsample(commandBuffer, currentFrame, swapchainResources.image(imageIndex), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-            renderPassInfo.renderPass = renderTargets.hudPass();
-            renderPassInfo.clearValueCount = 0;
-            renderPassInfo.pClearValues = nullptr;
-            vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-            bloom.composite(commandBuffer, currentFrame, bloomPipeline, bloomPipelineLayout,
-                           std::clamp(frame.bloomStrength, 0.0F, 1.0F), std::clamp(frame.bloomThreshold, 0.0F, 0.99F));
-        }
+        detail::recordBloom(commandBuffer, bloom, bloomPipeline, bloomPipelineLayout,
+            currentFrame, swapchainResources.image(imageIndex), renderTargets.hudPass(), renderPassInfo, frame);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
         detail::recordDebugOverlay(deviceContext, commandBuffer, swapchainResources.extent(),
             {uiRectPipeline, uiRectPipelineLayout, uiLinePipeline, uiLinePipelineLayout},
