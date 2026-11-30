@@ -93,6 +93,10 @@ hardware-supported paths with explicit fallbacks and measure representative
 quality tiers. Define authority, ownership, data contracts and dependency
 direction across ECS, physics, animation, rendering, assets, network and editor.
 
+### Continuous structural modernization
+
+Continuous structural modernization is part of every significant engineering package, not a separate cleanup phase. At entry and exit inspect affected responsibilities, source/public/private headers, dependencies, CMake registration and directory organization. Extract cohesive responsibilities and group related implementations into subsystem-owned subdirectories where justified; apply the same rule to shaders, tests, tools and build files. Use 300–800 lines as advisory and investigate files above approximately 1,000 lines without fragmenting cohesive algorithms. Preserve efficient borrowed views, stable handles, contiguous storage, immutable resource sharing, batching and appropriate inline/templates; do not add copying, allocations, virtual dispatch or synchronization merely for appearance. Keep mechanical moves and semantic changes separately reviewable. Record deferred decomposition and actual tests/measurements; continue the technical roadmap rather than spending entire sessions on cleanup.
+
 ### Feature development rule
 
 Before implementing a significant new engine feature:

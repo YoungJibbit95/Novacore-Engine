@@ -13,6 +13,10 @@ before resuming; never repeat completed work or merge without approval.
 | 4 Consolidation | Extract renderer/importer/KCC responsibilities individually behind stable APIs, with lifetime and behavioral validation. No render graph or rewrite. |
 | 5 Hygiene | Remove proven obsolete paths/artifacts; keep source assets recoverable and revalidate compatibility. |
 
+## Continuous structural modernization
+
+Continuous structural modernization is part of every significant engineering package, not a separate cleanup phase. At entry and exit inspect affected responsibilities, source/public/private headers, dependencies, CMake registration and directory organization. Extract cohesive responsibilities and group related implementations into subsystem-owned subdirectories where justified; apply the same rule to shaders, tests, tools and build files. Use 300–800 lines as advisory and investigate files above approximately 1,000 lines without fragmenting cohesive algorithms. Preserve efficient borrowed views, stable handles, contiguous storage, immutable resource sharing, batching and appropriate inline/templates; do not add copying, allocations, virtual dispatch or synchronization merely for appearance. Keep mechanical moves and semantic changes separately reviewable. Record deferred decomposition and actual tests/measurements; continue the technical roadmap rather than spending entire sessions on cleanup.
+
 ## Executable modernization backlog
 
 Use PROGRESS.md for actual states and exact revisions; the following are ordered
