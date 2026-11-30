@@ -1,4 +1,5 @@
 #include "../engine/src/render/DirectionalShadowMath.hpp"
+#include "../engine/src/render/SpatialIndexRanges.hpp"
 
 #include <array>
 #include <cmath>
@@ -23,6 +24,77 @@ void expect(bool condition, std::string_view message) {
 bool near(float a, float b, float tolerance = 0.00005F) { return std::abs(a - b) < tolerance; }
 bool near(Vec3 a, Vec3 b, float tolerance = 0.00005F) {
     return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance) && near(a.z, b.z, tolerance);
+}
+
+template <typename Sample>
+float boxVisibility(Sample sample, int x, int y) {
+    float visibility = 0;
+    for (int row = -1; row <= 1; ++row) {
+        for (int column = -1; column <= 1; ++column) visibility += sample(x + column, y + row);
+    }
+    return visibility / 9.0F;
+}
+
+template <typename Sample>
+float gatheredVisibility(Sample sample, float x, float y) {
+    const int ix = static_cast<int>(std::floor(x));
+    const int iy = static_cast<int>(std::floor(y));
+    const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
+    const float dx = 1 - fx, dy = 1 - fy;
+    const auto gather = [sample](int u, int v, std::array<float, 4> weights) {
+        return sample(u, v + 1) * weights[0] + sample(u + 1, v + 1) * weights[1]
+            + sample(u + 1, v) * weights[2] + sample(u, v) * weights[3];
+    };
+    return (gather(ix - 1, iy - 1, {dx, 1, dy, dx * dy})
+        + gather(ix + 1, iy - 1, {1, fx, fx * dy, dy})
+        + gather(ix - 1, iy + 1, {dx * fy, fy, 1, dx})
+        + gather(ix + 1, iy + 1, {fy, fx * fy, fx, 1})) / 9.0F;
+}
+
+void testBilinearShadowFilter() {
+    // Independently blend four original 3x3 box results. The asymmetric map
+    // and white border exercise the component ordering of all four gathers.
+    const auto asymmetric = [](int x, int y) {
+        return x < 0 || x > 7 || y < 0 || y > 7 || ((x + 3 * y + x * y) % 7) < 2 ? 1.0F : 0.0F;
+    };
+    for (int y = -1; y <= 8; ++y) {
+        for (int x = -1; x <= 8; ++x) {
+            for (float fy : {0.0F, 0.125F, 0.45F, 0.875F}) {
+                for (float fx : {0.0F, 0.25F, 0.55F, 0.9375F}) {
+                    const auto left = std::lerp(boxVisibility(asymmetric, x, y), boxVisibility(asymmetric, x, y + 1), fy);
+                    const auto right = std::lerp(boxVisibility(asymmetric, x + 1, y),
+                                                 boxVisibility(asymmetric, x + 1, y + 1), fy);
+                    expect(near(gatheredVisibility(asymmetric, x + fx, y + fy), std::lerp(left, right, fx), 1e-6F),
+                           "four gathers exactly blend the original 3x3 PCF, including texture borders");
+                }
+            }
+        }
+    }
+
+    constexpr int resolution = 1024;
+    const auto light = detail::directionalShadowCamera({}, {0, 1, 0}, 35, resolution);
+    expect(light.has_value(), "light camera initializes for thin-occluder sweep");
+    if (!light) return;
+    expect(light->viewProjection.at(3, 0) == 0 && light->viewProjection.at(3, 1) == 0 &&
+           light->viewProjection.at(3, 2) == 0 && light->viewProjection.at(3, 3) == 1,
+           "directional light matrix has homogeneous W=1 and needs no perspective divide");
+    const auto thinOccluder = [](int x, int) { return x == resolution / 2 ? 0.0F : 1.0F; };
+    float nearestStep = 0, smoothStep = 0, lastNearest = 1, lastSmooth = 1, minimum = 1;
+    for (int i = -256; i <= 256; ++i) {
+        const auto world = light->right * (i * light->texelWorldSize / 64.0F);
+        const auto position = detail::transformAffinePoint(light->viewProjection, world);
+        const float texel = (position.x * 0.5F + 0.5F) * resolution - 0.5F;
+        const auto nearest = boxVisibility(thinOccluder, static_cast<int>(std::floor(texel + 0.5F)), resolution / 2);
+        const auto smooth = gatheredVisibility(thinOccluder, texel, resolution * 0.5F - 0.5F);
+        nearestStep = std::max(nearestStep, std::abs(nearest - lastNearest));
+        smoothStep = std::max(smoothStep, std::abs(smooth - lastSmooth));
+        lastNearest = nearest;
+        lastSmooth = smooth;
+        minimum = std::min(minimum, smooth);
+    }
+    expect(near(nearestStep, 1.0F / 3) && smoothStep <= 1.0F / (3 * 64) + 0.0001F,
+           "fractional camera samples trade the one-texel stair step for continuous coverage");
+    expect(near(minimum, 2.0F / 3), "a one-texel caster still reaches the original maximum shadow coverage");
 }
 
 void testSettingsAndInvalidInputs() {
@@ -57,7 +129,7 @@ void testSettingsAndInvalidInputs() {
 }
 
 void testInstanceBoundsAndIndependentOcclusion() {
-    detail::ShadowMeshBounds bounds{};
+    detail::MeshBounds bounds{};
     bounds.include({-2, -1, -3});
     bounds.include({4, 5, 7});
     // Independently written affine instance: Y +90 degrees, scale (2,.5,-3),
@@ -71,32 +143,37 @@ void testInstanceBoundsAndIndependentOcclusion() {
     instance.at(0, 3) = 10;
     instance.at(1, 3) = 20;
     instance.at(2, 3) = 30;
-    const auto sphere = detail::transformedShadowBounds(bounds, instance);
-    expect(sphere && near(sphere->center, {4, 21, 28}) && near(sphere->radius, std::sqrt(263.25F)),
-           "caster bounds transform cooked positions once with rotation, signed/nonuniform scale and translation");
-    expect(!detail::transformedShadowBounds({}, instance), "empty primitives produce no phantom caster bounds");
+    auto clipFromWorld = detail::identity();
+    clipFromWorld.at(0, 0) = 0.01F;
+    clipFromWorld.at(1, 1) = 0.25F;
+    clipFromWorld.at(1, 3) = -7.0F; // lower Y plane at world height 24
+    clipFromWorld.at(2, 2) = 0.01F;
+    const auto lightFromLocal = detail::multiply(clipFromWorld, instance);
+    expect(!detail::shadowCasterBoundsVisible(lightFromLocal, bounds),
+           "signed nonuniform scale, rotation and translation place the entire bind pose below the light volume");
+    expect(!detail::shadowCasterBoundsVisible(lightFromLocal, {}), "empty primitives produce no phantom caster bounds");
     // A moving CPU-skinned surface must move its conservative bound, rather
     // than retaining the bind-pose AABB. The backend updates each safe slot
     // together with the corresponding successful vertex-buffer write.
-    detail::ShadowMeshBounds animated{};
+    detail::MeshBounds animated{};
     animated.include({-2, -1, -3});
     animated.include({4, 15, 7});
-    const auto moved = detail::transformedShadowBounds(animated, instance);
-    expect(moved && sphere && moved->center.y > sphere->center.y && moved->radius > sphere->radius,
-           "animated current positions expand and move the caster bound");
-    instance.at(0, 0) = std::numeric_limits<float>::infinity();
-    expect(!detail::transformedShadowBounds(bounds, instance), "invalid affine transforms cannot enter caster culling");
+    expect(detail::shadowCasterBoundsVisible(lightFromLocal, animated),
+           "a limb added by the current skinned pose reaches above the lower light plane");
+    auto invalid = lightFromLocal;
+    invalid.at(0, 0) = std::numeric_limits<float>::infinity();
+    expect(!detail::shadowCasterBoundsVisible(invalid, animated), "non-finite affine transforms are rejected");
 
     // Sun at +Y: the horizontal occluder y=4 is closer to the light than the
     // receiver y=0. Verify numeric depth independently of the helper's basis.
     const auto light = detail::directionalShadowCamera({}, {0, 1, 0}, 35, 1024);
     expect(light.has_value(), "independent planar occlusion fixture has a valid light camera");
     if (light) {
-        const auto receiver = detail::shadowProjectPoint(light->viewProjection, {0, 0, 0});
-        const auto occluder = detail::shadowProjectPoint(light->viewProjection, {0, 4, 0});
+        const auto receiver = detail::transformAffinePoint(light->viewProjection, {0, 0, 0});
+        const auto occluder = detail::transformAffinePoint(light->viewProjection, {0, 4, 0});
         expect(near(receiver.z, 0.5F) && near(occluder.z, 0.5F - 4 / (4 * light->radius)),
                "light depth follows world sun elevation with a known four-metre blocker");
-        const auto frontReceiver = detail::shadowProjectPoint(light->viewProjection, {0, 5, 0});
+        const auto frontReceiver = detail::transformAffinePoint(light->viewProjection, {0, 5, 0});
         expect(occluder.z < receiver.z - 0.0007F && frontReceiver.z - 0.0007F <= occluder.z,
                "LESS_OR_EQUAL comparison shadows behind the blocker and keeps the front surface lit");
     }
@@ -111,22 +188,22 @@ void testWorldLightProjectionAndCoverage() {
             continue;
         }
         expect(near(light->towardSun.lengthSquared(), 1), "world toward-sun direction is normalized");
-        expect(near(detail::shadowDot(light->right, light->up), 0) &&
-                   near(detail::shadowDot(light->up, light->forward), 0),
+        expect(near(detail::dotVec3(light->right, light->up), 0) &&
+                   near(detail::dotVec3(light->up, light->forward), 0),
                "light frame is orthogonal");
-        const auto center = detail::shadowProjectPoint(light->viewProjection, light->center);
-        const auto nearSun = detail::shadowProjectPoint(light->viewProjection, light->center + light->towardSun * 5);
+        const auto center = detail::transformAffinePoint(light->viewProjection, light->center);
+        const auto nearSun = detail::transformAffinePoint(light->viewProjection, light->center + light->towardSun * 5);
         expect(near(center.x, 0) && near(center.y, 0) && near(center.z, 0.5F), "light center projects to mid depth");
         expect(near(nearSun.x, center.x) && near(nearSun.y, center.y) && nearSun.z < center.z,
                "surface toward the world sun occludes a receiver behind it");
-        const auto upper = detail::shadowProjectPoint(light->viewProjection, light->center + light->up * 1);
+        const auto upper = detail::transformAffinePoint(light->viewProjection, light->center + light->up * 1);
         expect(upper.y < 0, "light projection uses Vulkan's downward framebuffer Y");
         for (int i = 0; i <= 20; ++i) {
             for (int j = 0; j <= 20; ++j) {
                 const float theta = static_cast<float>(i) * 3.14159265358979323846F / 20;
                 const float phi = static_cast<float>(j) * 6.28318530717958647692F / 20;
                 const Vec3 direction{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
-                const auto edge = detail::shadowProjectPoint(light->viewProjection, camera + direction * 35);
+                const auto edge = detail::transformAffinePoint(light->viewProjection, camera + direction * 35);
                 expect(std::abs(edge.x) <= 1.00001F && std::abs(edge.y) <= 1.00001F && edge.z >= 0 && edge.z <= 1,
                        "texel-snapped map contains the entire configured camera-centred receiver sphere");
             }
@@ -150,24 +227,45 @@ void testTexelStabilityAndConservativeCasterCulling() {
                    "sub-texel camera movement leaves the snapped shadow footprint unchanged");
         }
     }
-    expect(detail::shadowCasterSphereVisible(*light, {}, 0), "receiver center is a visible caster candidate");
-    expect(detail::shadowCasterSphereVisible(*light, light->towardSun * 50, 1),
+    const auto& lightFromWorld = light->viewProjection;
+    expect(detail::shadowCasterBoxVisible(lightFromWorld, {}, {}), "receiver center is a visible caster candidate");
+    expect(detail::shadowCasterBoxVisible(lightFromWorld, light->towardSun * 50, {1, 1, 1}),
            "off-camera caster toward sun remains eligible to shadow the receiver sphere");
-    const float radius = 0.5F;
+    const Vec3 halfExtents{0.5F, 0.5F, 0.5F};
+    const auto projectedHalf = [halfExtents](Vec3 axis) {
+        return std::abs(axis.x) * halfExtents.x + std::abs(axis.y) * halfExtents.y + std::abs(axis.z) * halfExtents.z;
+    };
     for (const Vec3 axis : {light->right, light->up}) {
         for (const float sign : {-1.0F, 1.0F}) {
-            expect(detail::shadowCasterSphereVisible(*light, axis * ((light->radius + radius - 0.01F) * sign), radius),
-                   "caster sphere overlapping a light XY plane is conservatively retained");
-            expect(!detail::shadowCasterSphereVisible(*light, axis * ((light->radius + radius + 0.01F) * sign), radius),
+            const float tangent = light->radius + projectedHalf(axis);
+            expect(detail::shadowCasterBoxVisible(lightFromWorld, axis * (tangent * sign), halfExtents),
+                   "caster tangent to a light XY plane is conservatively retained");
+            expect(!detail::shadowCasterBoxVisible(lightFromWorld, axis * ((tangent + 0.01F) * sign), halfExtents),
                    "caster wholly beyond a light XY plane is culled");
         }
     }
     for (const float sign : {-1.0F, 1.0F}) {
-        expect(!detail::shadowCasterSphereVisible(
-                   *light, light->forward * ((2 * light->radius + radius + 0.01F) * sign), radius),
+        const float tangent = 2 * light->radius + projectedHalf(light->forward);
+        expect(!detail::shadowCasterBoxVisible(lightFromWorld, light->forward * ((tangent + 0.01F) * sign), halfExtents),
                "caster beyond the finite light-depth extrusion is culled");
     }
-    expect(!detail::shadowCasterSphereVisible(*light, {}, -1), "negative sphere radius is rejected");
+    expect(!detail::shadowCasterBoxVisible(lightFromWorld, {}, {0, 0, std::numeric_limits<float>::infinity()}),
+           "invalid box extents are rejected");
+}
+
+void testLongThinCastersOutsideTheLightVolume() {
+    const auto light = detail::directionalShadowCamera({}, {0, 1, 0}, 35, 1024);
+    if (!light) {
+        expect(false, "overhead light for the narrow wall fixture initializes");
+        return;
+    }
+    const Vec3 halfExtents{0.15F, 0.55F, 22.0F};
+    const auto outside = light->center + light->right * (light->radius + 0.25F);
+    const auto inside = light->center + light->right * (light->radius + 0.10F);
+    expect(!detail::shadowCasterBoxVisible(light->viewProjection, outside, halfExtents),
+           "the narrow wall outside the light volume is culled even though its 22 m bounding sphere intersects");
+    expect(detail::shadowCasterBoxVisible(light->viewProjection, inside, halfExtents),
+           "an edge of the long wall touching the light volume still casts a shadow");
 }
 
 void testWorldReconstructionAndUniformContract() {
@@ -212,26 +310,43 @@ void testWorldReconstructionAndUniformContract() {
                 expect(near(world, reconstructed, 0.0003F),
                        "shadow receiver reconstructs actual world geometry under FOV/aspect/yaw/pitch/roll without "
                        "reapplying a node/model transform");
-                expect(near(detail::shadowProjectPoint(light->viewProjection, world),
-                            detail::shadowProjectPoint(light->viewProjection, reconstructed)),
+                expect(near(detail::transformAffinePoint(light->viewProjection, world),
+                            detail::transformAffinePoint(light->viewProjection, reconstructed)),
                        "caster and receiver use the same light projection");
             }
         }
     }
-    detail::ShadowMeshBounds bounds{};
+    detail::MeshBounds bounds{};
     expect(!bounds.valid, "empty mesh has no caster bounds");
     bounds.include({2, -1, 3});
     bounds.include({-3, 2, 1});
     expect(bounds.valid && near(bounds.minimum, {-3, -1, 1}) && near(bounds.maximum, {2, 2, 3}),
            "caster bounds preserve actual cooked/current skinned vertex positions");
 }
+void testDirectionalCasterIndexRanges() {
+    // A vertical sun can see a blocker behind a forward-looking player's eye.
+    const auto light = detail::directionalShadowCamera({}, {0, 1, 0}, 12.0F, 512);
+    const auto clip = detail::cameraFrustum(light->viewProjection);
+    const detail::CameraBounds behindEye{{0, 1, -3}, {.5F,.5F,.5F}, true};
+    const detail::CameraBounds outsideLight{{30, 1, -3}, {.5F,.5F,.5F}, true};
+    const detail::CameraBounds crossingEdge{{light->radius, 1, -3}, {1,.5F,.5F}, true};
+    const std::array<detail::BoundedMeshIndexRange, 4> ranges{{
+        {{0,768}, outsideLight}, {{768,768}, behindEye}, {{1536,768}, crossingEdge}, {{2304,768}, outsideLight}
+    }};
+    const auto selected = detail::selectVisibleIndexRanges(ranges, clip);
+    expect(selected.drawCount == 1 && selected.ranges[0].firstIndex == 768 && selected.submittedIndices == 1536,
+           "light-volume index trimming preserves off-camera casters and boundary-crossing triangles");
+}
 } // namespace
 
 int main() {
+    testBilinearShadowFilter();
     testSettingsAndInvalidInputs();
     testWorldLightProjectionAndCoverage();
     testTexelStabilityAndConservativeCasterCulling();
+    testLongThinCastersOutsideTheLightVolume();
     testWorldReconstructionAndUniformContract();
     testInstanceBoundsAndIndependentOcclusion();
+    testDirectionalCasterIndexRanges();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

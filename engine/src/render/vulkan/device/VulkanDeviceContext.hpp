@@ -4,6 +4,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include "../../VulkanPresentTiming.hpp"
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -38,6 +40,11 @@ public:
     [[nodiscard]] std::uint32_t presentFamily() const { return presentFamily_; }
     [[nodiscard]] std::string_view deviceName() const { return selectedDeviceName_; }
 
+    [[nodiscard]] bool samplerAnisotropyEnabled() const { return samplerAnisotropyEnabled_; }
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    [[nodiscard]] VulkanPresentTiming& presentTiming() { return presentTiming_; }
+#endif
+
     [[nodiscard]] bool debugLabelsAvailable() const { return debugLabelsAvailable_; }
     [[nodiscard]] std::uint64_t debugObjectNameCount() const { return debugObjectNameCount_; }
     [[nodiscard]] std::uint64_t debugRegionCount() const { return debugRegionCount_; }
@@ -60,6 +67,10 @@ private:
     VkQueue presentQueue_ = VK_NULL_HANDLE;
     std::uint32_t graphicsFamily_ = 0;
     std::uint32_t presentFamily_ = 0;
+    bool samplerAnisotropyEnabled_ = false;
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    VulkanPresentTiming presentTiming_;
+#endif
     bool debugUtilsRequested_ = false;
     bool debugLabelsAvailable_ = false;
     PFN_vkSetDebugUtilsObjectNameEXT setDebugUtilsObjectName_ = nullptr;

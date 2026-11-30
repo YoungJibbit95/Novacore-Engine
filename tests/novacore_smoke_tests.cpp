@@ -1,5 +1,7 @@
 #include "novacore/Novacore.hpp"
 #include "../engine/src/render/DynamicMeshUpdates.hpp"
+#include "../engine/src/render/GeometryLod.hpp"
+#include "../engine/src/render/GpuMeshResidency.hpp"
 #include "../engine/src/render/SwapchainPresentSemaphores.hpp"
 
 #include <algorithm>
@@ -436,13 +438,17 @@ void testConfigRegistry() {
     const auto* document = registry.find("smoke");
     expect(document != nullptr, "watched config is available");
     expect(document != nullptr && document->intOr("value", 0) == 1, "watched config value can be read");
+    const auto now = std::chrono::steady_clock::now();
+    expect(registry.pollReloadsIfDue(now).empty(), "unchanged config is quiet");
 
     {
         std::ofstream file(path);
         file << R"({ "value": 22 })";
     }
 
-    const auto events = registry.pollReloads();
+    expect(registry.pollReloadsIfDue(now + std::chrono::milliseconds(200)).empty(),
+        "render loop can skip filesystem scans until the next poll");
+    const auto events = registry.pollReloadsIfDue(now + std::chrono::milliseconds(250));
     expect(!events.empty(), "registry emits reload event after file change");
     document = registry.find("smoke");
     expect(document != nullptr && document->intOr("value", 0) == 22, "registry reload updates document");
@@ -756,6 +762,42 @@ void testGltfMetadataAndMeshCatalog() {
     expect(!novacore::render::isRenderableAssetRecord(materialRecord), "material is not renderable as mesh");
     expect(!meshes.registerAsset(materialRecord).isValid(), "mesh catalog rejects non-renderable records");
 
+    auto shared = meshes.sharedMeshData(meshRecord.id);
+    expect(shared && mesh && mesh->meshData && shared.get() == &*mesh->meshData,
+        "renderer input aliases the exact import after catalog growth");
+    expect(!meshes.sharedMeshData(sceneRecord.id) && !meshes.sharedMeshData("absent"),
+        "metadata-only and missing assets have no shared geometry");
+    novacore::render::Renderer renderer;
+    expect(!renderer.registerSharedStaticMesh("empty", {}).isValid(), "shared static registration rejects null");
+    const auto resource = renderer.registerSharedStaticMesh(meshRecord.id, shared);
+    const std::weak_ptr<const novacore::assets::GltfMeshData> lifetime(shared);
+    const auto sharedBytes = renderer.meshResourceStats().sharedStaticGeometryBytes;
+    expect(resource.isValid() && sharedBytes == 3 * (sizeof(novacore::math::Vec3) + sizeof(std::uint32_t)),
+        "single position/index triangle reports its shared CPU payload in bytes");
+    expect(renderer.registerMeshResource(meshRecord.id, meshData) == resource &&
+        renderer.meshResourceStats().sharedStaticGeometryBytes == sharedBytes,
+        "duplicate registration keeps initial storage and accounts for geometry once");
+    expect(!renderer.updateMeshResourceVertices(resource, meshData), "shared catalog mesh rejects animated updates");
+    const auto actor = renderer.registerSharedMeshResource("observer", shared,
+        novacore::render::MeshResourceUsage::DynamicVertices);
+    expect(actor.isValid() && actor != resource && renderer.updateMeshResourceVertices(actor, meshData) &&
+        renderer.meshResourceStats().sharedStaticGeometryBytes == sharedBytes,
+        "an actor can animate its own handle over the same immutable bind mesh");
+    renderer.releaseMeshResource(actor);
+    shared.reset();
+    meshes.clear();
+    const auto replacement = meshes.registerAsset(sceneRecord);
+    expect(replacement.index == meshHandle.index && meshes.find(meshHandle) == nullptr,
+        "a stale import handle cannot resolve to a replacement after clear");
+    {
+        const auto retained = lifetime.lock();
+        expect(retained && retained->indexCount() == 3 && renderer.meshResourceStats().totalVertices == 3,
+            "renderer retains original CPU vertices after catalog clear");
+    }
+    renderer.releaseMeshResource(resource);
+    expect(lifetime.expired() && renderer.meshResourceStats().sharedStaticGeometryBytes == 0,
+        "releasing the renderer drops its last CPU geometry reference and byte count");
+
     std::filesystem::remove(path);
     std::filesystem::remove(glbPath);
 }
@@ -795,12 +837,81 @@ novacore::assets::GltfMeshData makeSmokeMeshData(std::string_view pathSuffix) {
     return meshData;
 }
 
+void testGpuMeshResidencyTransitions() {
+    using namespace novacore::render::detail;
+    GpuMeshResidency inventory;
+    constexpr GpuMeshShape dynamic{2, 37, 48, true};
+    constexpr GpuMeshShape fixed{1, 9, 21, false};
+    inventory.queued(false);
+    inventory.queued(false);
+    inventory.uploaded(dynamic);
+    inventory.uploadFailed();
+    auto stats = inventory.stats();
+    expect(stats.pendingUploadResources == 0 && stats.failedResources == 1 && stats.residentResources == 1,
+           "mesh upload failure removes just its pending entry");
+    expect(stats.dynamicVertexResources == 1 && stats.totalPrimitives == 2 &&
+           stats.totalVertices == 37 && stats.totalIndices == 48,
+           "only resident mesh geometry contributes to GPU totals");
+    inventory.queued(true);
+    expect(inventory.stats().failedResources == 0 && inventory.stats().pendingUploadResources == 1,
+           "retry replaces a failed entry with a pending entry");
+    inventory.removed(GpuMeshState::PendingUpload, {});
+    expect(inventory.stats().pendingUploadResources == 0, "cancellation removes the retried pending upload");
+    inventory.queued(false);
+    inventory.uploaded(fixed);
+    inventory.removed(GpuMeshState::Resident, dynamic);
+    stats = inventory.stats();
+    expect(stats.residentResources == 1 && stats.dynamicVertexResources == 0 && stats.totalPrimitives == 1 &&
+           stats.totalVertices == 9 && stats.totalIndices == 21,
+           "retirement drops just the removed mesh while the deferred queue still owns its buffers");
+    inventory.queued(false);
+    inventory.uploadFailed();
+    inventory.removed(GpuMeshState::Failed, {});
+    expect(inventory.stats().failedResources == 0, "removing a failed entry leaves resident geometry intact");
+    inventory = {};
+    stats = inventory.stats();
+    expect(stats.residentResources == 0 && stats.failedResources == 0 && stats.pendingUploadResources == 0 &&
+           stats.totalPrimitives == 0 && stats.totalVertices == 0 && stats.totalIndices == 0,
+           "renderer teardown clears every GPU inventory count");
+}
+
+void testProjectedMeshLod() {
+    using enum novacore::render::detail::GeometryLod;
+    using novacore::render::detail::geometryLodForCoverage;
+    expect(geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, false) == Full &&
+           geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, true) == Full,
+           "close actors keep full detail in both passes");
+    expect(geometryLodForCoverage({0, 0, 7}, 1.8F, 720.0F, false) == Full &&
+           geometryLodForCoverage({0, 0, 7}, 1.8F, 720.0F, true) == Medium,
+           "small shadows simplify independently before the lit character");
+    expect(geometryLodForCoverage({0, 0, 12}, 1.8F, 720.0F, false) == Medium &&
+           geometryLodForCoverage({0, 0, 20}, 1.8F, 720.0F, false) == Far,
+           "medium and distant character tiers follow their screen coverage");
+    expect(geometryLodForCoverage({0, 0, -7}, 1.8F, 720.0F, true) ==
+           geometryLodForCoverage({0, 0, 7}, 1.8F, 720.0F, true),
+           "off-camera casters keep the corresponding radial shadow tier");
+    expect(geometryLodForCoverage({0, 0, 20}, 1.8F, 1'440.0F, false) == Medium &&
+           geometryLodForCoverage({0, 0, 20}, 0.0F, 720.0F, false) == Full,
+           "zoom or resolution retains visible detail and geometry LOD is opt-in");
+}
+
 void testRendererMeshResourceRegistry() {
     novacore::render::Renderer renderer;
 
     const auto initialFrameStats = renderer.backendFrameStats();
     expect(!initialFrameStats.swapchainReady, "renderer backend frame stats start with no swapchain");
     expect(initialFrameStats.submittedFrames == 0, "renderer backend frame stats start with zero submitted frames");
+    novacore::render::RenderFrameInfo timingFrame{};
+    expect(!timingFrame.cpuTimingEnabled, "CPU frame timing is opt-in");
+    timingFrame.cpuTimingEnabled = true;
+    renderer.beginFrame(timingFrame);
+    renderer.endFrame();
+    const auto noBackendCpuTiming = renderer.backendFrameStats().cpuTimings;
+    expect(!noBackendCpuTiming.measured && noBackendCpuTiming.attemptedFrame == 0 &&
+           noBackendCpuTiming.submittedFrame == 0 && noBackendCpuTiming.backendMs == 0,
+           "profiling with no active Vulkan backend supplies no fabricated CPU measurement");
+    expect(!renderer.supportsGpuSkinning() && !renderer.updateSkinnedMeshResource({}, 0, {}),
+           "renderers without Vulkan compute leave palette updates to the CPU fallback");
     expect(initialFrameStats.swapchainRecreateCount == 0, "renderer backend frame stats start with zero recreates");
     expect(initialFrameStats.swapchainExtentMismatchCount == 0, "renderer backend frame stats start with zero extent mismatches");
     expect(initialFrameStats.debugObjectNameCount == 0, "renderer backend frame stats start with zero debug object names");
@@ -940,6 +1051,24 @@ void testSwapchainPresentSemaphores() {
     present.clear(destroy);
     expect(destroyed == std::vector<std::uint32_t>{1, 2, 3, 4, 5, 6, 7, 8, 9},
            "shutdown releases all replacement semaphores exactly once");
+}
+
+void testMappedDynamicVertexCopies() {
+    using novacore::render::detail::copyMappedDynamicVertices;
+    const std::array<float, 10> vertex{1, 2, 3, 0, 1, 0, .25F, .5F, .75F, 1};
+    const auto packed = std::as_bytes(std::span{vertex});
+    std::array<std::byte, sizeof(vertex) + 4> safeSlot{};
+    safeSlot.fill(std::byte{0xcd});
+    auto otherSlot = safeSlot;
+    expect(copyMappedDynamicVertices(safeSlot.data(), safeSlot.size(), packed), "valid mapped slot receives a pose");
+    expect(std::memcmp(safeSlot.data(), vertex.data(), sizeof(vertex)) == 0 &&
+               safeSlot.back() == std::byte{0xcd} && otherSlot.front() == std::byte{0xcd},
+           "copy preserves exact vertex bytes, spare capacity and the untouched slot");
+    const auto previous = safeSlot;
+    expect(!copyMappedDynamicVertices(safeSlot.data(), sizeof(vertex) - 1, packed) &&
+               !copyMappedDynamicVertices(nullptr, safeSlot.size(), packed) &&
+               !copyMappedDynamicVertices(safeSlot.data(), safeSlot.size(), {}) && safeSlot == previous,
+           "undersized, missing and empty mapped copies leave slot memory intact");
 }
 
 void testDynamicMeshPoseReachesEveryFrameSlot() {
@@ -1435,8 +1564,11 @@ int main() {
     testGltfMeshDataAppliesNodeTransforms();
     testGltfMeshAndMarkersShareNestedTransform();
     testGltfMetadataAndMeshCatalog();
+    testGpuMeshResidencyTransitions();
     testRendererMeshResourceRegistry();
+    testProjectedMeshLod();
     testSwapchainPresentSemaphores();
+    testMappedDynamicVertexCopies();
     testDynamicMeshPoseReachesEveryFrameSlot();
     testPhysicsCharacterControllerSurfaces();
     testPhysicsSystemCharacterMotor();

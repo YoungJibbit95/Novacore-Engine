@@ -25,6 +25,9 @@ public:
     [[nodiscard]] bool updateMeshResourceVertices(
         MeshResourceHandle handle,
         const assets::GltfMeshData& meshData);
+    [[nodiscard]] bool supportsGpuSkinning() const;
+    [[nodiscard]] bool updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
+        std::span<const animation::Mat4> palette);
     void releaseMeshResource(MeshResourceHandle handle);
     void beginFrame(const RenderFrameInfo& frame);
     void endFrame();

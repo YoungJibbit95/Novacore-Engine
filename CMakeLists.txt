@@ -167,7 +167,11 @@ if(NOVACORE_BUILD_SANDBOX)
     novacore_copy_mingw_runtime(novacore_engine_sandbox)
 endif()
 
-
+if(PROJECT_IS_TOP_LEVEL)
+    add_executable(novacore_asset_inspect EXCLUDE_FROM_ALL tools/asset_inspect.cpp)
+    target_link_libraries(novacore_asset_inspect PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_asset_inspect)
+endif()
 
 enable_testing()
 include(tools/world_editor/CMakeLists.txt)

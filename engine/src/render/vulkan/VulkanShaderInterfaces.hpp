@@ -19,11 +19,12 @@ struct SkyPushConstants final {
     std::array<float, 4> rayDown{};
 };
 
-struct ContactShadowPushConstants final {
+struct TranslucentQuadPushConstants final {
     std::array<float, 16> viewProjection{};
-    std::array<float, 4> casterReceiver{};
-    std::array<float, 4> radiusHeight{};
-    std::array<float, 4> sunOpacity{};
+    std::array<float, 4> centerSoftness{}; // Negative softness selects additive emission.
+    std::array<float, 4> right{};
+    std::array<float, 4> up{};
+    std::array<float, 4> color{};
 };
 
 struct WorldBoxPushConstants final {
@@ -66,7 +67,7 @@ struct VulkanMeshVertex final {
 static_assert(sizeof(VulkanMeshVertex) == 10 * sizeof(float)); // Directional depth pass position-only input.
 
 static_assert(sizeof(SkyPushConstants) <= 128, "Sky push constants must stay under the Vulkan minimum limit");
-static_assert(sizeof(ContactShadowPushConstants) <= 128, "Contact shadow push constants must stay under the Vulkan minimum limit");
+static_assert(sizeof(TranslucentQuadPushConstants) == 128);
 static_assert(sizeof(WorldBoxPushConstants) <= 128, "World box push constants must stay under the Vulkan minimum limit");
 static_assert(sizeof(WorldMeshPushConstants) <= 128, "World mesh push constants must stay under the Vulkan minimum limit");
 static_assert(offsetof(WorldMeshPushConstants, normalRotation) == 80);

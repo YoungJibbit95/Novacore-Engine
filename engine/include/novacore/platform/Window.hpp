@@ -38,6 +38,7 @@ public:
     [[nodiscard]] const InputSnapshot& inputSnapshot() const;
     [[nodiscard]] std::int32_t width() const;
     [[nodiscard]] std::int32_t height() const;
+    [[nodiscard]] std::uint64_t drawableRevision() const { return drawableRevision_; }
 
 private:
     void* handle_ = nullptr;
@@ -46,6 +47,7 @@ private:
     bool relativeMouseMode_ = false;
     std::int32_t width_ = 0;
     std::int32_t height_ = 0;
+    std::uint64_t drawableRevision_ = 0;
     InputSnapshot inputSnapshot_;
 };
 

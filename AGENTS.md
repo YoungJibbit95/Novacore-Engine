@@ -1,5 +1,11 @@
 # AGENTS.md
 
+On the shared Windows workstation, launch automated windowed tests and recordings through the sibling Nemisis private-desktop runner. From the shared root use `py -3 -B Nemisis/tools/run_background_test.py --cwd <working-directory> --log <log> --audit <audit.json> -- <absolute executable> <arguments>`. This keeps test windows off the user's active desktop.
+
+## Shared studio
+
+Consumer-backed rendering, animation, character-controller, performance and networking increments can enter the studio backlog. The integration lead serializes public API and consumer changes, then verifies the exact engine and game working trees together. In the paired workspace use the [production board](../Nemisis/docs/recovery/studio/BOARD.md) and [native roster](../Nemisis/docs/recovery/studio/ROSTER.md). Start a shared studio session from this checkout using `pwsh -File ..\Nemisis\tools\studio_workspace.ps1 -Mode Start`. NovaCore builds independently.
+
 NovaCore is a reusable C++23 engine consumed by Nemisis. Engine development serves production needs, stability, measured performance, and
 the owner-approved capability roadmap in docs/architecture/MODULAR_ARCHITECTURE.md.
 Ship bounded, validated improvements; do not postpone all modernization until
@@ -163,6 +169,20 @@ user changes and isolate work in a separate worktree when needed.
   tests, and documentation. Verify replacements before removing old behavior.
 * Do not combine broad renderer, KCC, networking, assets, and gameplay changes.
 * Give concise progress updates for meaningful findings; keep routine edits quiet.
+
+## Renderer changes
+
+Keep camera visibility, light-volume visibility, GPU command recording and
+resource lifetime in separately testable units. Share bounds and transform
+conventions between passes. Compute static bounds at upload and publish dynamic
+bounds together with the vertex buffer for that frame slot. Keep material and
+lighting policy in extracted frame data so maps can share the same renderer.
+
+For an optimization that suppresses draws, exercise the boundary cases in the
+CPU suite, compare the same camera frames on Vulkan with the optimization on
+and off, and record submitted work. For timing claims use an optimized build,
+the same map, resolution and route. Attribute timestamp results to the completed
+submission and report frame-time percentiles separately from GPU pass times.
 
 ## Validation and Git discipline
 

@@ -1,5 +1,6 @@
 # NovaCore Render subsystem sources
 target_sources(novacore_engine PRIVATE
+    engine/src/render/VulkanBloom.cpp
     engine/src/render/Mesh.cpp
     engine/src/render/UiDrawData.cpp
     engine/src/render/VulkanDiagnostics.cpp

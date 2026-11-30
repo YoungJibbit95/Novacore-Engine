@@ -1,5 +1,6 @@
 #pragma once
 
+#include "novacore/animation/AnimationTypes.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/platform/Window.hpp"
 #include "novacore/math/Types.hpp"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,9 +68,55 @@ struct MeshResourceStats final {
     std::uint64_t dynamicVertexUpdateSuccessCount = 0;
     // Rejected requests plus failed/discarded safe-slot copy attempts.
     std::uint64_t dynamicVertexUpdateFailureCount = 0;
+    // Vertex attributes and indices shared with an external immutable CPU import.
+    std::uint64_t sharedStaticGeometryBytes = 0;
+};
+
+// Last recorded world-mesh color pass. Shadow casters and first-person draws
+// have separate projections and are excluded from these counters.
+struct WorldMeshVisibilityStats final {
+    std::size_t residentInstances = 0;
+    std::size_t culledInstances = 0;
+    std::size_t candidatePrimitives = 0;
+    std::size_t culledPrimitives = 0;
+    std::size_t indexedDraws = 0;
+    std::uint64_t submittedIndices = 0;
+    std::uint64_t culledRangeIndices = 0; // Additional savings within surviving mesh primitives.
+    std::size_t pipelineBinds = 0;
+    std::size_t descriptorBinds = 0;
+    std::uint64_t lodReducedIndices = 0;
+};
+
+// Results belong to a completed graphics submission. Zero means no sample is available.
+struct RenderGpuTimings final {
+    std::uint64_t submittedFrame = 0;
+    double shadowMs = 0.0;
+    double worldMs = 0.0; // Sky, world geometry, viewmodel and debug world lines.
+    double postMs = 0.0;
+    double uiMs = 0.0;
+    double skinningMs = 0.0;
+};
+
+// CPU wall time for the most recent opt-in Vulkan frame attempt. Driver calls
+// can block. Submission and presentation timings cover the calls, not scanout.
+struct RenderCpuTimings final {
+    bool measured = false;
+    bool presentAccepted = false;
+    std::uint64_t attemptedFrame = 0; // Monotonic among measured attempts for this backend.
+    std::uint64_t submittedFrame = 0; // Zero if submit did not succeed. Joins delayed GPU timings.
+    double fenceWaitMs = 0.0;
+    double prepareMs = 0.0; // GPU query readback, resource preparation and UI uploads.
+    double surfaceCheckMs = 0.0;
+    double acquireMs = 0.0;
+    double recordMs = 0.0; // Command buffer reset and recording.
+    double submitMs = 0.0;
+    double presentMs = 0.0;
+    double swapchainRecreateMs = 0.0;
+    double backendMs = 0.0; // Time in beginFrame and endFrame, excluding the gap between calls.
 };
 
 struct RenderBackendFrameStats final {
+    RenderGpuTimings gpuTimings{};
     std::size_t lastUiGeometryDrawCount = 0;
     bool uiGeometryReady = false;
     std::uint64_t submittedFrames = 0;
@@ -108,6 +156,15 @@ struct RenderBackendFrameStats final {
     std::uint64_t materialImageBudgetRejectCount = 0;
     bool skyEnvironmentReflectionsReady = false;
     std::size_t lastSkyEnvironmentDrawCount = 0; // indexed draws recorded with the actual sky descriptors/pipeline
+    WorldMeshVisibilityStats worldMeshVisibility{};
+    RenderCpuTimings cpuTimings{};
+    std::size_t lastGpuSkinningDispatchCount = 0;
+    std::size_t lastGpuSkinnedVertexCount = 0;
+    std::uint64_t gpuSkinningResidentBytes = 0; // Skinning buffer allocations, including deferred resources.
+    std::uint64_t gpuSkinningBudgetBytes = 0;
+    std::uint64_t gpuSkinningFallbackCount = 0; // Rejected Vulkan palette-update requests.
+    std::uint64_t lastDirectionalShadowMeshIndexCount = 0;
+    std::uint64_t lastDirectionalShadowLodReducedIndices = 0;
 };
 
 struct MeshResourceView final {
@@ -147,6 +204,22 @@ struct RendererCreateInfo final {
     bool requireVulkan = false;
 };
 
+struct RenderPointLight final {
+    math::Vec3 position{};
+    float radius = 0;
+    math::Vec3 color{1,1,1};
+    float intensity = 0; // Linear radiant intensity, with metre-space inverse-square falloff.
+};
+
+struct RenderHeightFog final {
+    math::Vec3 radiance{};
+    float density = 0; // Extinction per metre at referenceHeight; zero disables fog.
+    float referenceHeight = 0;
+    float heightFalloff = 0;
+    float startDistance = 0;
+    float anisotropy = 0.3F;
+};
+
 struct RenderWorldLighting final {
     // World-space vector from the shaded surface toward the sun. The sky disc
     // uses this same direction; incoming sunlight travels in the opposite one.
@@ -161,6 +234,12 @@ struct RenderWorldLighting final {
     bool contactShadowsEnabled = true;
     float contactShadowOpacity = 0.42F;
     float contactShadowSoftness = 0.58F;
+    math::Vec3 keyRadiance{1,1,1};
+    math::Vec3 fillRadiance{1,1,1};
+    math::Vec3 ambientRadiance{1,1,1};
+    std::array<RenderPointLight, 8> pointLights{};
+    std::uint32_t pointLightCount = 0;
+    RenderHeightFog heightFog{};
 };
 
 struct RenderMaterialFallback final {
@@ -223,6 +302,9 @@ struct RenderSky final {
     float sunIntensity = 1.35F;
     float hazeStrength = 0.24F;
     float cloudStrength = 0.18F;
+    float panoramaSeconds = 0;
+    float panoramaFlow = 0;
+    float panoramaScintillation = 0;
 };
 
 enum class RenderMeshLayer : std::uint8_t {
@@ -259,6 +341,9 @@ struct RenderMesh3D final {
     // Explicit flags also apply to camera-attached geometry in the World layer.
     bool castsShadow = true;
     bool receivesShadow = true;
+    bool skyPanorama = false; // Camera-centred backdrop with fixed horizon and animated upper sky.
+#define NOVACORE_RENDER_HAS_GEOMETRY_LODS 1
+    float geometryLodHeightMeters = 0.0F; // Nominal model height including instance scale. Zero keeps full detail.
 };
 
 struct RenderContactShadow3D final {
@@ -268,6 +353,13 @@ struct RenderContactShadow3D final {
     float casterHeight = 0.0F;
     float opacity = 1.0F;
     float softness = 1.0F;
+};
+
+struct RenderLightImpulse3D final {
+    math::Vec3 center{};
+    math::Vec2 halfExtents{}; // Metres, facing the camera.
+    std::array<float, 4> emission{}; // RGB tint and additive intensity.
+    RenderMeshLayer layer = RenderMeshLayer::World;
 };
 
 struct RenderDirectionalShadows final {
@@ -298,6 +390,17 @@ struct RenderFrameInfo final {
     RenderDirectionalShadows directionalShadows{};
     bool materialTexturesEnabled = false;
     bool skyEnvironmentReflectionsEnabled = false; // requires materialTexturesEnabled and a valid active sky
+    bool worldMeshFrustumCulling = true;
+    bool worldMeshRangeCulling = true;
+    bool gpuTimingEnabled = false;
+    // Offline reference cameras can finish a newly requested sky bake before
+    // capture. Gameplay keeps the asynchronous worker and its fallback.
+    bool waitForSkyEnvironment = false;
+    // Optional highlight bloom on SDR world output, composited before HUD.
+    float bloomStrength = 0.0F;
+    float bloomThreshold = 0.7F;
+    std::vector<RenderLightImpulse3D> lightImpulses;
+    bool cpuTimingEnabled = false;
     RenderDebugView debugView = RenderDebugView::Lit;
 };
 
@@ -316,9 +419,22 @@ public:
         std::string assetId,
         const assets::GltfMeshData& meshData,
         MeshResourceUsage usage = MeshResourceUsage::Static);
+    // Retains the caller's immutable mesh for deferred upload and backend recreation.
+    [[nodiscard]] MeshResourceHandle registerSharedStaticMesh(
+        std::string assetId, const std::shared_ptr<const assets::GltfMeshData>& meshData);
+    // Multiple actors may share a bind mesh. Each handle owns its animated output.
+    [[nodiscard]] MeshResourceHandle registerSharedMeshResource(
+        std::string assetId, const std::shared_ptr<const assets::GltfMeshData>& meshData, MeshResourceUsage usage);
     [[nodiscard]] bool updateMeshResourceVertices(
         MeshResourceHandle handle,
         const assets::GltfMeshData& meshData);
+#define NOVACORE_RENDER_HAS_GPU_SKINNING 1
+    [[nodiscard]] bool supportsGpuSkinning() const;
+    // The registered dynamic resource must contain its original bind geometry.
+    // Palette entries are mesh-space pose multiplied by inverse bind matrices.
+    // False leaves the active pose unchanged and allows a CPU vertex update instead.
+    [[nodiscard]] bool updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
+        std::span<const animation::Mat4> palette);
     void releaseMeshResource(MeshResourceHandle handle);
     [[nodiscard]] MeshResourceHandle findMeshResource(std::string_view assetId) const;
     // Read-only CPU snapshot of a live static mesh; no geometry copy.
@@ -336,6 +452,7 @@ public:
     [[nodiscard]] bool isReady() const;
 
 private:
+    [[nodiscard]] MeshResourceHandle queueRegisteredMesh(MeshResourceHandle handle);
     bool ready_ = false;
     bool vulkanCapable_ = false;
     VulkanRuntimeInfo vulkanRuntime_;

@@ -1,14 +1,42 @@
 #pragma once
 
-#include "DirectionalShadowMath.hpp"
+#include "CameraMath.hpp"
+#include <cassert>
+#include <memory>
 #include <span>
+#include <vector>
 
 namespace novacore::render::detail {
+
+// glTF stores roughness in G and metallic in B. Forward compaction is safe
+// because the packed pair never overwrites the next source texel.
+inline void packMetallicRoughness(std::vector<std::uint8_t>& rgba) {
+    const std::size_t texels = rgba.size() / 4;
+    for (std::size_t i = 0; i < texels; ++i) {
+        rgba[2 * i] = rgba[4 * i + 1];
+        rgba[2 * i + 1] = rgba[4 * i + 2];
+    }
+    rgba.resize(2 * texels);
+}
+
+[[nodiscard]] inline float materialSamplerAnisotropy(const assets::GltfSamplerData& source,
+                                                       std::uint32_t mipLevels, float deviceLimit) {
+    // Only extend the authored trilinear mode. Nearest texels, nearest mip
+    // transitions and mipless lookups retain the asset's sampling behavior.
+    constexpr int linear = 9729;
+    constexpr int linearMipmapLinear = 9987;
+    if (mipLevels <= 1 || source.magFilter != linear || source.minFilter != linearMipmapLinear ||
+        !std::isfinite(deviceLimit)) {
+        return 1.0F;
+    }
+    return std::clamp(deviceLimit, 1.0F, 4.0F);
+}
 
 struct MaterialImageBudget final {
     std::uint64_t limit = 0;
     std::uint64_t used = 0;
     std::uint64_t rejected = 0;
+    std::size_t cachedImages = 0;
 
     bool reserve(std::uint64_t bytes) {
         if (bytes == 0 || used > limit || bytes > limit - used) {
@@ -27,20 +55,63 @@ struct MaterialImageBudget final {
     }
 };
 
+// Owned by one GPU image, regardless of how many descriptors use it.
+// Fallback and environment images reserve bytes without entering the glTF cache.
+class MaterialImageAllocation final {
+public:
+    MaterialImageAllocation() = default;
+    MaterialImageAllocation(const MaterialImageAllocation&) = delete;
+    MaterialImageAllocation& operator=(const MaterialImageAllocation&) = delete;
+
+    ~MaterialImageAllocation() {
+        if (!budget_) {
+            return;
+        }
+        if (cached_) {
+            assert(budget_->cachedImages > 0);
+            --budget_->cachedImages;
+        }
+        (void)budget_->release(bytes_);
+    }
+
+    [[nodiscard]] bool reserve(const std::shared_ptr<MaterialImageBudget>& budget, std::uint64_t bytes) {
+        if (budget_ || !budget || !budget->reserve(bytes)) {
+            return false;
+        }
+        budget_ = budget;
+        bytes_ = bytes;
+        return true;
+    }
+
+    void markCached() noexcept {
+        assert(budget_ && !cached_);
+        ++budget_->cachedImages;
+        cached_ = true;
+    }
+
+private:
+    std::shared_ptr<MaterialImageBudget> budget_;
+    std::uint64_t bytes_ = 0;
+    bool cached_ = false;
+};
+
 struct MaterialTextureUniforms final {
     std::array<float, 4> mapEnabled{}; // base color, metallic/roughness, normal, emissive
     std::array<float, 4> emissiveNormalScale{};
     std::array<std::uint32_t, 4> uvSets{};
+    // Strength, sampling mode, UV set, padding; see material_textures.glsl.
+    std::array<float, 4> occlusion{};
 };
-static_assert(sizeof(MaterialTextureUniforms) == 48);
+static_assert(sizeof(MaterialTextureUniforms) == 64);
 static_assert(offsetof(MaterialTextureUniforms, emissiveNormalScale) == 16);
 static_assert(offsetof(MaterialTextureUniforms, uvSets) == 32);
+static_assert(offsetof(MaterialTextureUniforms, occlusion) == 48);
 
 [[nodiscard]] inline MaterialTextureUniforms materialFactorFallbackUniforms(const assets::GltfMaterialData& material) {
     MaterialTextureUniforms result{};
     result.emissiveNormalScale[3] = 1;
     const auto emissive = material.emissiveFactor * material.emissiveStrength;
-    if (std::isfinite(material.emissiveStrength) && material.emissiveStrength >= 0 && finiteShadowPoint(emissive) &&
+    if (std::isfinite(material.emissiveStrength) && material.emissiveStrength >= 0 && finiteVec3(emissive) &&
         emissive.x >= 0 && emissive.y >= 0 && emissive.z >= 0) {
         result.emissiveNormalScale = {emissive.x, emissive.y, emissive.z, 1};
     }
@@ -70,10 +141,99 @@ materialTextureUniforms(const assets::GltfMaterialData& material) {
         }
     }
     const auto emissive = material.emissiveFactor * material.emissiveStrength;
-    if (!finiteShadowPoint(emissive) || emissive.x < 0 || emissive.y < 0 || emissive.z < 0) {
+    if (!finiteVec3(emissive) || emissive.x < 0 || emissive.y < 0 || emissive.z < 0) {
         return std::nullopt;
     }
     return MaterialTextureUniforms{{}, {emissive.x, emissive.y, emissive.z, material.normalScale}, coordinates};
+}
+
+inline constexpr std::size_t materialOcclusionSlot = 4;
+
+enum class MaterialOcclusionMode : std::uint8_t { Disabled, SharedSample, SeparateSample };
+
+struct MaterialTextureReference final {
+    std::size_t imageIndex{};
+    assets::GltfSamplerData sampler{};
+};
+
+[[nodiscard]] inline std::optional<MaterialTextureReference>
+resolveMaterialTexture(const assets::GltfMeshData& mesh, int textureIndex) {
+    if (textureIndex < 0 || static_cast<std::size_t>(textureIndex) >= mesh.textures.size()) {
+        return std::nullopt;
+    }
+    const auto& texture = mesh.textures[static_cast<std::size_t>(textureIndex)];
+    if (texture.imageIndex < 0 || static_cast<std::size_t>(texture.imageIndex) >= mesh.images.size() ||
+        texture.samplerIndex < -1 || (texture.samplerIndex >= 0 &&
+                                     static_cast<std::size_t>(texture.samplerIndex) >= mesh.samplers.size())) {
+        return std::nullopt;
+    }
+    return MaterialTextureReference{
+        static_cast<std::size_t>(texture.imageIndex),
+        texture.samplerIndex >= 0 ? mesh.samplers[static_cast<std::size_t>(texture.samplerIndex)]
+                                  : assets::GltfSamplerData{},
+    };
+}
+
+[[nodiscard]] inline bool materialSamplerUsesMips(const assets::GltfSamplerData& sampler) {
+    return sampler.minFilter >= 9984 && sampler.minFilter <= 9987;
+}
+
+struct MaterialOcclusionPlan final {
+    MaterialOcclusionMode mode = MaterialOcclusionMode::Disabled;
+    MaterialTextureReference texture{};
+};
+
+[[nodiscard]] inline std::optional<MaterialOcclusionPlan>
+materialOcclusionPlan(const assets::GltfMeshData& mesh, const assets::GltfMaterialData& material) {
+    if (material.occlusionTextureIndex == -1 || material.occlusionStrength == 0.0F) {
+        return MaterialOcclusionPlan{};
+    }
+    const auto occlusion = resolveMaterialTexture(mesh, material.occlusionTextureIndex);
+    if (!occlusion || !std::isfinite(material.occlusionStrength) || material.occlusionStrength < 0.0F ||
+        material.occlusionStrength > 1.0F || material.occlusionTexCoord > 1 ||
+        material.textureTransforms[materialOcclusionSlot].enabled) {
+        return std::nullopt;
+    }
+    const auto mr = resolveMaterialTexture(mesh, material.metallicRoughnessTextureIndex);
+    const auto& aoSampler = occlusion->sampler;
+    const bool sameSample = mr && mr->imageIndex == occlusion->imageIndex &&
+        material.metallicRoughnessTexCoord == material.occlusionTexCoord &&
+        mr->sampler.magFilter == aoSampler.magFilter && mr->sampler.minFilter == aoSampler.minFilter &&
+        mr->sampler.wrapS == aoSampler.wrapS && mr->sampler.wrapT == aoSampler.wrapT;
+    return MaterialOcclusionPlan{
+        sameSample ? MaterialOcclusionMode::SharedSample : MaterialOcclusionMode::SeparateSample,
+        *occlusion,
+    };
+}
+
+struct MaterialImageRequirements final {
+    bool preserveRed = false;
+    bool needsMipChain = false;
+};
+
+// Share one linear image when multiple glTF texture objects refer to the same
+// source with different samplers. AO's red channel and the strongest mip
+// requirement must be known before uploading an MR-only use of that source.
+[[nodiscard]] inline std::vector<MaterialImageRequirements>
+materialImageRequirements(const assets::GltfMeshData& mesh, const std::vector<bool>& referenced) {
+    std::vector<MaterialImageRequirements> requirements(mesh.images.size());
+    for (std::size_t i = 0; i < mesh.materials.size(); ++i) {
+        if (!referenced[i]) {
+            continue;
+        }
+        const auto& material = mesh.materials[i];
+        if (const auto ao = materialOcclusionPlan(mesh, material); ao && ao->mode != MaterialOcclusionMode::Disabled) {
+            auto& usage = requirements[ao->texture.imageIndex];
+            usage.preserveRed = true;
+            usage.needsMipChain |= materialSamplerUsesMips(ao->texture.sampler);
+        }
+        for (const auto index : {material.metallicRoughnessTextureIndex, material.normalTextureIndex}) {
+            if (const auto texture = resolveMaterialTexture(mesh, index)) {
+                requirements[texture->imageIndex].needsMipChain |= materialSamplerUsesMips(texture->sampler);
+            }
+        }
+    }
+    return requirements;
 }
 
 struct MaterialFrameUniforms final {
@@ -81,9 +241,23 @@ struct MaterialFrameUniforms final {
     std::array<float, 4> down{};
     std::array<float, 4> forward{};
     std::array<float, 4> eye{};
-    std::array<float, 4> parameters{}; // manual sRGB encoding, sky IBL enabled, maximum sky mip, reserved
+    std::array<float, 4> parameters{}; // manual sRGB encoding, sky IBL enabled, maximum sky mip, local light count
+    std::array<float, 4> keyRadiance{1,1,1,0};
+    std::array<float, 4> fillRadiance{1,1,1,0};
+    std::array<float, 4> ambientRadiance{1,1,1,0};
+    std::array<std::array<float, 4>, 8> positionRadius{};
+    std::array<std::array<float, 4>, 8> pointRadiance{};
+    std::array<float,4> fogColorDensity{};
+    std::array<float,4> fogHeightStartPhase{};
+    std::array<float,4> panorama{};
+    std::array<std::uint32_t,4> inspection{}; // x is RenderDebugView, remaining lanes pad the std140 slot.
 };
-static_assert(sizeof(MaterialFrameUniforms) == 80);
+static_assert(sizeof(MaterialFrameUniforms) == 448);
+static_assert(offsetof(MaterialFrameUniforms, inspection) == 432);
+static_assert(offsetof(MaterialFrameUniforms, fogColorDensity) == 384);
+static_assert(offsetof(MaterialFrameUniforms, keyRadiance) == 80);
+static_assert(offsetof(MaterialFrameUniforms, positionRadius) == 128);
+static_assert(offsetof(MaterialFrameUniforms, pointRadiance) == 256);
 static_assert(offsetof(MaterialFrameUniforms, parameters) == 64);
 static_assert(offsetof(MaterialFrameUniforms, parameters) + sizeof(float) == 68);
 static_assert(offsetof(MaterialFrameUniforms, parameters) + 2 * sizeof(float) == 72);
@@ -96,6 +270,37 @@ static_assert(offsetof(MaterialFrameUniforms, parameters) + 2 * sizeof(float) ==
             {rays.forward.x, rays.forward.y, rays.forward.z, 0},
             {camera.position.x, camera.position.y, camera.position.z, 0},
             {encodeSrgb ? 1.0F : 0.0F, 0, 0, 0}};
+}
+
+inline void setMaterialFrameLights(MaterialFrameUniforms& frame, const RenderWorldLighting& lighting) {
+    const auto radiance = [](math::Vec3 color, float scale) -> std::array<float,4> {
+        if (!finiteVec3(color)) return {};
+        return {std::clamp(color.x, 0.F, 64.F) * scale, std::clamp(color.y, 0.F, 64.F) * scale,
+                std::clamp(color.z, 0.F, 64.F) * scale, 0.F};
+    };
+    frame.keyRadiance = radiance(lighting.keyRadiance, 1);
+    frame.fillRadiance = radiance(lighting.fillRadiance, 1);
+    frame.ambientRadiance = radiance(lighting.ambientRadiance, 1);
+    std::size_t written = 0;
+    const auto count = std::min<std::size_t>(lighting.pointLightCount, lighting.pointLights.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& light = lighting.pointLights[i];
+        if (!finiteVec3(light.position) || !std::isfinite(light.radius) || light.radius <= 0 ||
+            !std::isfinite(light.intensity) || light.intensity <= 0 || !finiteVec3(light.color)) continue;
+        frame.positionRadius[written] = {light.position.x, light.position.y, light.position.z,
+                                        std::min(light.radius, 10000.F)};
+        frame.pointRadiance[written] = radiance(light.color, std::min(light.intensity, 10000.F));
+        ++written;
+    }
+    frame.parameters[3] = static_cast<float>(written);
+    const auto& fog = lighting.heightFog;
+    if (finiteVec3(fog.radiance) && std::isfinite(fog.density) && std::isfinite(fog.referenceHeight) &&
+        std::isfinite(fog.heightFalloff) && std::isfinite(fog.startDistance) && std::isfinite(fog.anisotropy)) {
+        frame.fogColorDensity = radiance(fog.radiance, 1);
+        frame.fogColorDensity[3] = std::clamp(fog.density, 0.F, 10.F);
+        frame.fogHeightStartPhase = {fog.referenceHeight, std::clamp(fog.heightFalloff, 0.F, 10.F),
+                                    std::max(fog.startDistance, 0.F), std::clamp(fog.anisotropy, -0.8F, 0.8F)};
+    }
 }
 
 [[nodiscard]] inline std::uint64_t imageContentHash(std::span<const std::uint8_t> bytes) {

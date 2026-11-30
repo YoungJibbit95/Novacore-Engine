@@ -89,3 +89,11 @@ add_executable(novacore_smoke_tests tests/novacore_smoke_tests.cpp)
 target_link_libraries(novacore_smoke_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_smoke_tests)
 add_test(NAME novacore_smoke_tests COMMAND novacore_smoke_tests)
+
+if(TARGET novacore_shaders)
+    # Explicitly build and run this diagnostic on a free GPU.
+    add_executable(novacore_vulkan_skinning_parity_tests EXCLUDE_FROM_ALL tests/vulkan_skinning_parity_tests.cpp)
+    target_link_libraries(novacore_vulkan_skinning_parity_tests PRIVATE novacore_engine Vulkan::Vulkan)
+    add_dependencies(novacore_vulkan_skinning_parity_tests novacore_shaders)
+    novacore_copy_mingw_runtime(novacore_vulkan_skinning_parity_tests)
+endif()

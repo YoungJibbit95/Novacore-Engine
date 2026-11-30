@@ -6,12 +6,25 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace novacore::render::detail {
 
 inline constexpr std::uint32_t kDynamicMeshFrameCount = 2U;
+
+// The caller owns a persistently mapped coherent buffer and can write only
+// after the fence for its frame slot has completed.
+[[nodiscard]] inline bool copyMappedDynamicVertices(
+    void* mapped, std::uint64_t capacity, std::span<const std::byte> packedVertices) {
+    if (mapped == nullptr || packedVertices.empty() || packedVertices.size() > capacity) {
+        return false;
+    }
+    std::memcpy(mapped, packedVertices.data(), packedVertices.size());
+    return true;
+}
 
 struct PendingDynamicPrimitiveUpdate final {
     std::vector<math::Vec3> positions;

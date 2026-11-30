@@ -286,10 +286,17 @@ progress physics/ECS/animation/network/asset/editor according to measured needs.
 
 ## 2026-11-22 IPv4 match transport
 
-- Added nonblocking IPv4 datagrams with explicit source endpoints and retained
-  the legacy loopback socket API. The Windows dependency-light engine suite
-  passed all 11 CTests with the transport change. The Nemisis headless and
-  graphical integration gates are in progress against the engine change.
+## 2026-11-27 · Operator skin residency and native Vulkan recording
+
+The engine shares immutable GPU input geometry across eleven independently skinned Helion opponents. The measured allocation fell by 59.86 MiB on one client, with identical pixels on the six compared submissions. A bounded opt-in staging queue now records completed Vulkan frames, with exact per-tick capture for the offline sequence and timestamped samples for real-time playback. The first paced 6v6 recording used 123 individually identified gameplay images over 2.03 seconds. [Renderer measurements](../../../Nemisis/docs/recovery/studio/round-3/renderer.md) · [Capture and lifecycle checks](../../../Nemisis/docs/recovery/studio/round-3/capture.md) · [Multiplayer film evidence](../../../recovery/studio-round-3/network/paced-m4-preview/summary.json)
+
+## 2026-11-27 · Directional shadow range culling
+
+The local Vulkan renderer now rejects index ranges outside the light's clip volume for eligible opaque, full-detail static casters. On the paired Nysa route the shadow pass submitted about 19% fewer indices and its median GPU duration fell in all three day and all three night comparisons. The ten 1080p reference captures remained pixel-identical. The standalone suite passed 11/11. [Measurements, tradeoffs and device evidence](../../../Nemisis/docs/recovery/studio/round-2/renderer/HANDOFF.md) · [Integrated release](../../../Nemisis/docs/recovery/studio/round-2/ROUND.md)
+
+## 2026-11-27 · Studio baseline and native asset inspection
+
+The optional `novacore_asset_inspect` command exercises the public glTF loader and reports primitive, texture, skin, clip and optional index-tier data. The standalone MSVC Debug suite passed 11/11. The paired MinGW Release uses the dirty engine based on `fbbbfb3a18e945c28c2dc0bc7c5a8d8f8d541f56`. [Exact consumer inputs, workload and results](../../../Nemisis/docs/recovery/studio/BASELINE.md)
 
 ## 2026-11-20 Skeleton hierarchy validation hot path
 

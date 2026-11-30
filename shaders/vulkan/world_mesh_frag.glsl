@@ -5,18 +5,16 @@ layout(location = 2) in vec2 v_uv;
 layout(location = 3) in vec4 v_light_direction_ambient;
 layout(location = 4) in vec4 v_fill_direction_intensity;
 layout(location = 5) in vec4 v_material_response;
-layout(location = 8) flat in uint v_inspection;
-#include "surface_inspection.glsl"
 layout(location = 0) out vec4 out_color;
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
 #include "shadow_data.glsl"
 #include "shadow_sampling.glsl"
 #endif
-#if defined(DIRECTIONAL_SHADOW_RECEIVER) || defined(MATERIAL_TEXTURES)
 layout(location = 6) in vec3 v_world_position;
-#endif
-#ifdef MATERIAL_TEXTURES
 #include "material_frame.glsl"
+#include "height_fog.glsl"
+#include "material_filter.glsl"
+#ifdef MATERIAL_TEXTURES
 #include "material_textures.glsl"
 #include "material_direct_light.glsl"
 #ifdef MATERIAL_ENVIRONMENT
@@ -24,6 +22,37 @@ layout(location = 6) in vec3 v_world_position;
 #endif
 layout(location = 7) in vec2 v_uv1;
 #endif
+
+#ifdef MATERIAL_TEXTURES
+vec2 panoramaUv(vec2 uv) {
+    float elevationMask = smoothstep(0.06, 0.32, 0.5 - uv.y);
+    float longitude = uv.x * 6.2831853;
+    float clock = material_frame.panorama.x;
+    // All longitudinal waves wrap at the panorama seam. The horizon and
+    // painted terrain remain anchored; cloud movement only affects upper sky.
+    vec2 wave = vec2(sin(longitude * 2.0 + uv.y * 9.0 + clock * 0.095)
+                   + 0.5 * sin(longitude * 3.0 - clock * 0.063),
+                     sin(longitude + uv.y * 18.0 - clock * 0.071));
+    // The panorama sampler repeats in U. Keeping U continuous here also keeps
+    // its implicit mip derivatives continuous across the animated seam.
+    return vec2(uv.x + wave.x * elevationMask * material_frame.panorama.y * 0.004,
+                clamp(uv.y + wave.y * elevationMask * material_frame.panorama.y * 0.0018, 0.0, 1.0));
+}
+#endif
+
+float fallbackAlbedoVariation(vec2 uv, float roughness) {
+    float scale = mix(10.0, 34.0, roughness);
+    vec2 footprint = fwidth(uv) * scale;
+    float detail = materialFallbackDetailWeight(max(footprint.x, footprint.y));
+    if (detail <= 0.0) {
+        return 1.0;
+    }
+    vec2 tiled = uv * scale;
+    float weave = sin(tiled.x * 6.28318) * sin(tiled.y * 6.28318);
+    float grain = fract(sin(dot(floor(tiled * 2.0), vec2(12.9898, 78.233))) * 43758.5453);
+    float variation = mix(0.94, 1.06, grain) + weave * (0.018 + roughness * 0.018);
+    return mix(1.0, variation, detail);
+}
 
 void main() {
     // Vertex normals, key direction and fill direction all use world space.
@@ -43,35 +72,49 @@ void main() {
     vec2 uv_mr = materialUv(material.uv_sets.y, v_uv, v_uv1);
     vec2 uv_normal = materialUv(material.uv_sets.z, v_uv, v_uv1);
     vec2 uv_emissive = materialUv(material.uv_sets.w, v_uv, v_uv1);
-    normal = materialNormal(v_world_position, normal, uv_normal);
+    if (material_frame.panorama.w > 0.5) {
+        uv_base = panoramaUv(uv_base);
+        uv_emissive = material.uv_sets.x == material.uv_sets.w ? uv_base : panoramaUv(uv_emissive);
+    }
+    float mapVariance;
+    normal = materialNormal(v_world_position, normal, uv_normal, mapVariance);
+    float sampledOcclusion = 1.0;
     if (material.enabled_maps.y > 0.5) {
         vec4 mr = texture(metallic_roughness_map, uv_mr);
         metallic = clamp(metallic * mr.b, 0.0, 1.0);
         roughness = clamp(roughness * mr.g, 0.04, 1.0);
+        if (material.occlusion.y == 1.0) {
+            sampledOcclusion = mr.r;
+        }
     }
+    if (material.occlusion.y == 2.0) {
+        sampledOcclusion = texture(occlusion_map, materialUv(uint(material.occlusion.z), v_uv, v_uv1)).r;
+    }
+    float ambientVisibility = mix(1.0, sampledOcclusion, material.occlusion.x);
+    float alphaSquared = materialGgxAlphaSquared(roughness, mapVariance);
 #endif
 
-    if (v_inspection != 0u) {
+    if (material_frame.inspection.x != 0u) {
         vec3 baseColor = v_color.rgb;
 #ifdef MATERIAL_TEXTURES
-        if (surfaceMode(v_inspection) == surfaceBaseColor && material.enabled_maps.x > 0.5) {
+        if (material_frame.inspection.x == debugBaseColor && material.enabled_maps.x > 0.5) {
             baseColor *= texture(base_color_map, uv_base).rgb;
         }
 #endif
-        out_color = vec4(inspectSurface(v_inspection, normal, baseColor), v_color.a);
+        out_color = vec4(inspectionColor(normal, baseColor), v_color.a);
         return;
     }
 
-    vec2 tiled = v_uv * mix(10.0, 34.0, roughness);
-    float weave = sin(tiled.x * 6.28318) * sin(tiled.y * 6.28318);
-    float grain = fract(sin(dot(floor(tiled * 2.0), vec2(12.9898, 78.233))) * 43758.5453);
-    float textureVariation = mix(0.94, 1.06, grain) + weave * (0.018 + roughness * 0.018);
-    vec3 albedo = clamp(v_color.rgb * textureVariation, vec3(0.0), vec3(1.0));
+    vec3 albedo = v_color.rgb;
 #ifdef MATERIAL_TEXTURES
     if (material.enabled_maps.x > 0.5) {
-        albedo = clamp(v_color.rgb * texture(base_color_map, uv_base).rgb, vec3(0.0), vec3(1.0));
-    }
+        albedo *= texture(base_color_map, uv_base).rgb;
+    } else
 #endif
+    {
+        albedo *= fallbackAlbedoVariation(v_uv, roughness);
+    }
+    albedo = clamp(albedo, vec3(0.0), vec3(1.0));
 
 #ifdef MATERIAL_TEXTURES
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
@@ -79,17 +122,31 @@ void main() {
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
     keyVisibility = directionalVisibility(v_world_position, normal);
 #endif
-    vec3 lit = materialDirectLight(normal, view, lightDir, albedo, metallic, roughness)
-        * (1.0 - ambient) * keyVisibility;
-    lit += materialDirectLight(normal, view, fillDir, albedo, metallic, roughness) * fill;
+    vec3 lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
+        * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+    lit += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared)
+        * fill * material_frame.fill_radiance.rgb;
+    for (int i = 0; i < int(material_frame.parameters.w); ++i) {
+        vec3 to_light = material_frame.position_radius[i].xyz - v_world_position;
+        float r = material_frame.position_radius[i].w;
+        float d2 = dot(to_light, to_light);
+        if (d2 <= 0.000001 || d2 >= r * r) continue;
+        float ratio2 = d2 / (r * r);
+        float window = 1.0 - ratio2 * ratio2;
+        float attenuation = window * window / max(d2, 0.04);
+        lit += materialDirectLight(normal, view, to_light * inversesqrt(d2), albedo, metallic, alphaSquared)
+            * material_frame.point_radiance[i].rgb * attenuation;
+    }
     // Existing unitless ambient control remains a diffuse approximation.
     // There is no fabricated metallic environment response or artistic rim.
-    lit += albedo * (1.0 - metallic) * ambient;
+    vec3 indirect = albedo * (1.0 - metallic) * ambient * material_frame.ambient_radiance.rgb;
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
-        lit += materialSkyEnvironment(normal, view, albedo, metallic, roughness);
+        float environmentRoughness = mapVariance > 0.0 ? sqrt(sqrt(alphaSquared)) : roughness;
+        indirect += materialSkyEnvironment(normal, view, albedo, metallic, environmentRoughness);
     }
 #endif
+    lit += indirect * ambientVisibility;
 #else
     float keyDiffuse = max(dot(normal, lightDir), 0.0);
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
@@ -114,13 +171,25 @@ void main() {
     if (material.enabled_maps.w > 0.5) {
         emissive *= texture(emissive_map, uv_emissive).rgb;
     }
+    if (material_frame.panorama.z > 0.0) {
+        float bright = max(emissive.r, max(emissive.g, emissive.b));
+        float high = smoothstep(0.08, 0.30, 0.5 - uv_emissive.y);
+        vec2 skyCell = floor(vec2(fract(uv_emissive.x), uv_emissive.y) * vec2(900,450));
+        float phase = 6.2831853 * fract(sin(dot(skyCell, vec2(12.7,41.3))) * 871.32);
+        emissive *= 1.0 + material_frame.panorama.z * high * smoothstep(0.55, 1.1, bright)
+                          * 0.075 * sin(material_frame.panorama.x * 1.3 + phase);
+    }
     lit += emissive;
 #endif
-    lit = lit / (lit + vec3(1.0));
+    vec4 fog = heightFog(v_world_position, lightDir);
 #ifdef MATERIAL_TEXTURES
+    lit = mix(fog.rgb, lit, fog.a);
+    lit = lit / (lit + vec3(1.0));
     if (material_frame.parameters.x > 0.5) {
         lit = materialEncodeSrgb(clamp(lit, vec3(0.0), vec3(1.0)));
     }
+#else
+    lit = blendDisplayHeightFog(lit / (lit + vec3(1.0)), fog);
 #endif
     out_color = vec4(clamp(lit, vec3(0.0), vec3(1.0)), v_color.a);
 }

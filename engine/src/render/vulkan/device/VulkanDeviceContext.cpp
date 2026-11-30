@@ -10,6 +10,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace novacore::render::detail {
@@ -46,6 +47,9 @@ bool VulkanDeviceContext::initialize(platform::Window& window) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         debugUtilsRequested_ = true;
     }
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    presentTiming_.addInstanceExtensions(extensions, hasInstanceExtension);
+#endif
     createInfo.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
 
@@ -96,20 +100,41 @@ bool VulkanDeviceContext::initialize(platform::Window& window) {
         queueCreateInfos[index].pQueuePriorities = &queuePriority;
     }
 
+    VkPhysicalDeviceFeatures supportedFeatures{};
+    vkGetPhysicalDeviceFeatures(physicalDevice_, &supportedFeatures);
     VkPhysicalDeviceFeatures features{};
-    const std::array<const char*, 1> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    features.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
+    std::array<const char*, 4> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.queueCreateInfoCount = queueCreateInfoCount;
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
     createInfo.pEnabledFeatures = &features;
-    createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+    createInfo.enabledExtensionCount = 1;
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
-    if (!vkOk(vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_), "vkCreateDevice")) {
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    if (presentTiming_.prepareDevice(physicalDevice_)) {
+        std::ranges::copy(VulkanPresentTiming::deviceExtensions, deviceExtensions.begin() + 1);
+        createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+        createInfo.pNext = presentTiming_.enabledFeatures();
+    }
+#endif
+    auto deviceResult = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    if (deviceResult != VK_SUCCESS && createInfo.pNext) {
+        core::logWarning("render", "Present timing device creation failed; retrying without capture extensions");
+        presentTiming_.disableDevice();
+        createInfo.enabledExtensionCount = 1;
+        createInfo.pNext = nullptr;
+        deviceResult = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
+    }
+#endif
+    if (!vkOk(deviceResult, "vkCreateDevice")) {
         return false;
     }
+    samplerAnisotropyEnabled_ = features.samplerAnisotropy != VK_FALSE;
 
     vkGetDeviceQueue(device_, graphicsFamily_, 0, &graphicsQueue_);
     vkGetDeviceQueue(device_, presentFamily_, 0, &presentQueue_);
@@ -195,6 +220,7 @@ void VulkanDeviceContext::shutdown() {
         instance_ = VK_NULL_HANDLE;
     }
     physicalDevice_ = VK_NULL_HANDLE;
+    samplerAnisotropyEnabled_ = false;
     graphicsQueue_ = VK_NULL_HANDLE;
     presentQueue_ = VK_NULL_HANDLE;
     graphicsFamily_ = 0;

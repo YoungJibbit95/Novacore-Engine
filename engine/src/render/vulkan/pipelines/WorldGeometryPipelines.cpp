@@ -18,7 +18,7 @@
 
 namespace novacore::render::detail {
 
-[[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, VkDescriptorSetLayout descriptorLayout,
+[[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, const std::array<VkDescriptorSetLayout, 2>& layouts,
     VkPipelineLayout& outputLayout, VkPipeline& outputPipeline) {
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
@@ -130,8 +130,8 @@ namespace novacore::render::detail {
 
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
     pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipelineLayoutInfo.setLayoutCount = shadowed ? 1U : 0U;
-    pipelineLayoutInfo.pSetLayouts = shadowed ? &descriptorLayout : nullptr;
+    pipelineLayoutInfo.setLayoutCount = static_cast<std::uint32_t>(layouts.size());
+    pipelineLayoutInfo.pSetLayouts = layouts.data();
     pipelineLayoutInfo.pushConstantRangeCount = 1;
     pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
     if (!vkOk(vkCreatePipelineLayout(build.device(), &pipelineLayoutInfo, nullptr, &outputLayout),

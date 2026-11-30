@@ -45,9 +45,10 @@ private:
     PipelineBuildCounters& counters_;
 };
 
-[[nodiscard]] bool createSkyPipeline(PipelineBuildTarget build, VkPipelineLayout& skyPipelineLayout, VkPipeline& skyPipeline);
+[[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, VkDescriptorSetLayout bloomLayout,
+    VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
 [[nodiscard]] bool createContactShadowPipeline(PipelineBuildTarget build, VkPipelineLayout& contactShadowPipelineLayout, VkPipeline& contactShadowPipeline);
-[[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, VkDescriptorSetLayout descriptorLayout,
+[[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, const std::array<VkDescriptorSetLayout, 2>& layouts,
     VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
 [[nodiscard]] bool createWorldLinePipeline(PipelineBuildTarget build, VkPipelineLayout& worldLinePipelineLayout, VkPipeline& worldLinePipeline);
 [[nodiscard]] bool createWorldMeshPipeline(PipelineBuildTarget build, bool shadowed, bool textured, bool environment,

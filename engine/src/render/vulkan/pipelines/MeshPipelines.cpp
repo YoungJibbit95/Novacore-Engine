@@ -154,8 +154,8 @@ namespace novacore::render::detail {
 
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
     pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipelineLayoutInfo.setLayoutCount = environment ? 3U : (textured ? 2U : (shadowed ? 1U : 0U));
-    pipelineLayoutInfo.pSetLayouts = textured || shadowed ? layouts.data() : nullptr;
+    pipelineLayoutInfo.setLayoutCount = environment ? 3U : 2U;
+    pipelineLayoutInfo.pSetLayouts = layouts.data();
     pipelineLayoutInfo.pushConstantRangeCount = 1;
     pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
     if (!vkOk(vkCreatePipelineLayout(build.device(), &pipelineLayoutInfo, nullptr, &outputLayout),

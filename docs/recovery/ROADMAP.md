@@ -1,5 +1,7 @@
 # Recovery roadmap
 
+Current production priorities are on the shared [studio board](../../../Nemisis/docs/recovery/studio/BOARD.md). It admits measured rendering, character, network and KCC improvements alongside existing recovery milestones. Keep NovaCore APIs reusable and prove engine changes in the standalone suite and an actual consumer.
+
 Work in bounded PRs. Historical status/feature lists are reference. See PROGRESS.md
 before resuming; never repeat completed work or merge without approval.
 
