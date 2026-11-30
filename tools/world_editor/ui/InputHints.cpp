@@ -5,6 +5,7 @@
 #include <array>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace novacore::editor {
 namespace {
@@ -26,6 +27,10 @@ void drawInputHints(render::RenderFrameInfo& f,const Layout& l,const EditorKeyma
         text(f,8*s,l.h-l.bottom+20*s,s,muted,"EDIT | HOLD "+hold+" TO FLY | "+keys.label(A::Focus)+" FOCUS | "+keys.label(A::Help)+" SHORTCUTS");
     }
     if (!help) return;
+    // Bitmap UI batches rectangles before text; clear underlying labels so
+    // they cannot bleed through the modal shortcut guide.
+    f.debugRects.clear(); f.debugTexts.clear(); f.debugLines.clear();
+    f.debugRects.push_back({0,0,l.w,l.h,{0.045F,0.052F,0.075F,0.96F}});
     const float width=std::min(l.w-32*s,680*s),height=424*s;
     const float x=(l.w-width)*0.5F,y=(l.h-height)*0.5F;
     f.debugRects.push_back({x,y,width,height,panel});

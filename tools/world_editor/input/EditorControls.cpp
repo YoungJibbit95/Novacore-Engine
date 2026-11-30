@@ -19,7 +19,7 @@ void reportCapture(bool active,const render::RenderCamera3D& c) {
 }
 }
 void EditorControls::release(platform::Window& window,const render::RenderCamera3D& camera) {
-    if (window.relativeMouseMode()) (void)window.setRelativeMouseMode(false);
+    if (window.relativeMouseMode() && !window.setRelativeMouseMode(false)) return;
     if (captured_) {
         reportCapture(false,camera);
         captured_=false;
@@ -47,6 +47,9 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (intent.endCamera || !valid) release(window,camera);
     if (!valid) return;
     if (intent.beginCamera) {
+        if (window.relativeMouseMode() || n.relative) {
+            routing_.stop(); release(window,camera); return;
+        }
         if (window.setRelativeMouseMode(true)) {
             captured_=true; reportCapture(true,camera);
         } else { routing_.stop(); e.status="CAMERA CAPTURE FAILED - RELEASE AND RETRY"; }
