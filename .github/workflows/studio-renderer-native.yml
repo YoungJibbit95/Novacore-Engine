@@ -25,11 +25,11 @@ jobs:
       - name: Install native dependencies and software Vulkan
         run: |
           sudo apt-get update
-          sudo apt-get install -y libvulkan-dev glslc mesa-vulkan-drivers vulkan-validationlayers xvfb xauth libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libudev-dev libasound2-dev
+          sudo apt-get install -y libvulkan-dev glslc mesa-vulkan-drivers vulkan-validationlayers xvfb xauth openbox libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libudev-dev libasound2-dev
       - name: Configure and build the preserved studio renderer
         run: |
           cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON -DNOVACORE_BUILD_TESTS=ON
-          cmake --build --preset linux-clang-debug --target novacore_vulkan_backend_lifetime_tests novacore_vulkan_skinning_parity_tests novacore_studio_pipeline_probe --parallel 2
+          cmake --build --preset linux-clang-debug --target novacore_vulkan_backend_lifetime_tests novacore_vulkan_skinning_parity_tests novacore_studio_pipeline_probe novacore_studio_swapchain_probe --parallel 2
       - name: Submit frames and exercise device lifetime
         shell: bash
         run: |
@@ -68,6 +68,18 @@ jobs:
           grep -q 'Studio pipeline contracts passed' studio-pipelines.log
           grep -q 'Vulkan SDR bloom pipeline created' studio-pipelines.log
           if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' studio-pipelines.log; then exit 1; fi
+      - name: Exercise real resize and minimize/restore lifecycle
+        shell: bash
+        run: |
+          set -o pipefail
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          export VK_ICD_FILENAMES="$icd"
+          export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          export SDL_VIDEODRIVER=x11
+          timeout 90s xvfb-run -a -s '-screen 0 1280x800x24' bash -c 'openbox >/tmp/novacore-openbox.log 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 1; build/linux-clang-debug/novacore_studio_swapchain_probe' 2>&1 | tee studio-swapchain.log
+          grep -q 'Studio swapchain contracts passed' studio-swapchain.log
+          if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' studio-swapchain.log; then exit 1; fi
       - name: Record validation scope
         if: always()
         run: echo 'Preserved studio branch preview only; software Vulkan lifecycle and existing compute parity, not physical GPU or full feature acceptance. Present-timing extensions depend on available SDK/driver.' >> "$GITHUB_STEP_SUMMARY"
@@ -80,5 +92,6 @@ jobs:
             studio-device-lifetime.log
             studio-skinning-parity.log
             studio-pipelines.log
+            studio-swapchain.log
           retention-days: 7
           if-no-files-found: warn
