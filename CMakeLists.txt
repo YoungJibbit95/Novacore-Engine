@@ -111,6 +111,7 @@ add_library(novacore_engine
     engine/src/render/vulkan/resources/VulkanTransferCommands.cpp
     engine/src/render/vulkan/resources/VulkanBufferUploader.cpp
     engine/src/render/vulkan/passes/DebugOverlayPass.cpp
+    engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
     engine/src/render/VulkanRuntime.cpp
     engine/src/sandbox/EngineSandbox.cpp
 )

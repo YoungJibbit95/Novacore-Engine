@@ -10,6 +10,7 @@
 #include "vulkan/resources/VulkanBufferUploader.hpp"
 #include "vulkan/resources/TransferCompletion.hpp"
 #include "vulkan/passes/DebugOverlayPass.hpp"
+#include "vulkan/passes/environment/EnvironmentPass.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -110,29 +111,13 @@ using detail::Mat4;
 using detail::identity;
 using detail::multiply;
 
-using detail::SkyPushConstants;
-using detail::TranslucentQuadPushConstants;
 using detail::WorldBoxPushConstants;
 using detail::WorldMeshPushConstants;
 using detail::WorldLinePushConstants;
 using detail::VulkanMeshVertex;
 
-[[nodiscard]] float degreesToRadians(float degrees) {
-    constexpr float kPi = 3.14159265358979323846F;
-    return degrees * (kPi / 180.0F);
-}
-
-[[nodiscard]] novacore::math::Vec3 normalized(novacore::math::Vec3 value) {
-    const float lengthSquared = value.lengthSquared();
-    if (lengthSquared <= 0.000001F) {
-        return novacore::math::Vec3{0.0F, 0.0F, 1.0F};
-    }
-    const float invLength = 1.0F / std::sqrt(lengthSquared);
-    return novacore::math::Vec3{value.x * invLength, value.y * invLength, value.z * invLength};
-}
-
 [[nodiscard]] std::array<float, 4> packedLighting(const RenderWorldLighting& lighting) {
-    const auto direction = normalized(lighting.sunDirection);
+    const auto direction = detail::normalizedRenderDirection(lighting.sunDirection);
     return {
         direction.x,
         direction.y,
@@ -172,7 +157,7 @@ using detail::VulkanMeshVertex;
 }
 
 [[nodiscard]] Mat4 rotationY(float yawDegrees) {
-    const float yaw = degreesToRadians(yawDegrees);
+    const float yaw = detail::renderDegreesToRadians(yawDegrees);
     const float s = std::sin(yaw);
     const float c = std::cos(yaw);
 
@@ -185,7 +170,7 @@ using detail::VulkanMeshVertex;
 }
 
 [[nodiscard]] Mat4 rotationX(float pitchDegrees) {
-    const float pitch = degreesToRadians(pitchDegrees);
+    const float pitch = detail::renderDegreesToRadians(pitchDegrees);
     const float s = std::sin(pitch);
     const float c = std::cos(pitch);
 
@@ -198,7 +183,7 @@ using detail::VulkanMeshVertex;
 }
 
 [[nodiscard]] Mat4 rotationZ(float rollDegrees) {
-    const float roll = degreesToRadians(rollDegrees);
+    const float roll = detail::renderDegreesToRadians(rollDegrees);
     const float s = std::sin(roll);
     const float c = std::cos(roll);
 
@@ -251,58 +236,6 @@ using detail::VulkanMeshVertex;
         },
         box.color,
         packedLighting(lighting),
-    };
-}
-
-[[nodiscard]] SkyPushConstants pushConstantsForSky(
-    const RenderSky& sky,
-    const RenderCamera3D& camera,
-    const RenderWorldLighting& lighting,
-    VkExtent2D extent) {
-    const auto sun = normalized(lighting.sunDirection);
-    const auto rays = detail::skyRayBasis(camera, extent.width, extent.height);
-    return SkyPushConstants{
-        sky.zenithColor,
-        sky.horizonColor,
-        sky.groundColor,
-        {
-            std::clamp(sky.horizonHeight, 0.05F, 0.95F),
-            std::clamp(sky.gradientPower, 0.20F, 5.0F),
-            std::clamp(sky.exposure, 0.0F, 4.0F),
-            std::clamp(sky.sunIntensity, 0.0F, 8.0F),
-        },
-        {
-            sun.x,
-            sun.y,
-            sun.z,
-            degreesToRadians(std::clamp(sky.sunAngularRadiusDegrees, 0.05F, 12.0F)),
-        },
-        {rays.forward.x, rays.forward.y, rays.forward.z, std::clamp(sky.hazeStrength, 0.0F, 1.0F)},
-        {rays.right.x, rays.right.y, rays.right.z, std::clamp(sky.cloudStrength, 0.0F, 1.0F)},
-        {rays.down.x, rays.down.y, rays.down.z, 0.0F},
-    };
-}
-
-[[nodiscard]] TranslucentQuadPushConstants pushConstantsForContactShadow(
-    const Mat4& viewProjection,
-    const RenderContactShadow3D& shadow,
-    const RenderWorldLighting& lighting) {
-    const auto sun = normalized(lighting.sunDirection);
-    const float projectionDistance = std::max(shadow.casterHeight, 0.0F) / std::max(sun.y, 0.12F);
-    return TranslucentQuadPushConstants{
-        viewProjection.value,
-        {
-            shadow.casterPosition.x - sun.x * projectionDistance,
-            shadow.receiverHeight,
-            shadow.casterPosition.z - sun.z * projectionDistance,
-            std::clamp(shadow.softness * lighting.contactShadowSoftness, 0.05F, 1.0F),
-        },
-        {std::max(shadow.radius.x, 0.02F), 0.0F, 0.0F, 0.0F},
-        {0.0F, 0.0F, std::max(shadow.radius.y, 0.02F), 0.0F},
-        {
-            0.008F, 0.012F, 0.016F,
-            std::clamp(shadow.opacity * lighting.contactShadowOpacity, 0.0F, 1.0F),
-        },
     };
 }
 
@@ -719,7 +652,7 @@ struct VulkanBackend::Impl final {
             const auto position = primitive.positions[index];
             bounds.include(position);
             const auto normal = index < primitive.normals.size()
-                ? normalized(primitive.normals[index])
+                ? detail::normalizedRenderDirection(primitive.normals[index])
                 : novacore::math::Vec3{0.0F, 1.0F, 0.0F};
             const auto texcoord = index < primitive.texcoords.size()
                 ? primitive.texcoords[index]
@@ -1298,7 +1231,7 @@ struct VulkanBackend::Impl final {
                     const auto position = source.positions[vertexIndex];
                     bounds.include(position);
                     const auto normal = vertexIndex < source.normals.size()
-                        ? normalized(source.normals[vertexIndex])
+                        ? detail::normalizedRenderDirection(source.normals[vertexIndex])
                         : math::Vec3{0.0F, 1.0F, 0.0F};
                     const auto texcoord = vertexIndex < destination.texcoords.size()
                         ? destination.texcoords[vertexIndex]
@@ -1729,92 +1662,6 @@ struct VulkanBackend::Impl final {
         }
     }
 
-    void recordSky(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
-        if (!skyPipeline || !frame.sky.enabled) return;
-        if (!loggedSkySubmission) {
-            core::logInfo("render", "Vulkan sky draw submission active");
-            loggedSkySubmission = true;
-        }
-        deviceContext.beginDebugRegion(commandBuffer, "Sky", {0.08F, 0.32F, 0.92F, 1.0F});
-        const auto constants = pushConstantsForSky(frame.sky, frame.camera3D, frame.lighting, swapchainResources.extent());
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
-        vkCmdPushConstants(
-            commandBuffer,
-            skyPipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(SkyPushConstants)),
-            &constants);
-        vkCmdDraw(commandBuffer, 3, 1, 0, 0);
-        deviceContext.endDebugRegion(commandBuffer);
-    }
-
-    void drawTranslucentQuad(VkCommandBuffer commandBuffer, const TranslucentQuadPushConstants& constants) {
-        vkCmdPushConstants(
-            commandBuffer,
-            contactShadowPipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(TranslucentQuadPushConstants)),
-            &constants);
-        vkCmdDraw(commandBuffer, 6, 1, 0, 0);
-    }
-
-    void recordContactShadows(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
-        if (!contactShadowPipeline || !frame.camera3D.enabled ||
-            !frame.lighting.contactShadowsEnabled || frame.contactShadows.empty()) return;
-        if (!loggedContactShadowSubmission) {
-            core::logInfo(
-                "render",
-                "Vulkan contact shadow submission active: shadows=" + std::to_string(frame.contactShadows.size()));
-            loggedContactShadowSubmission = true;
-        }
-        deviceContext.beginDebugRegion(commandBuffer, "Contact Shadows", {0.28F, 0.24F, 0.36F, 1.0F});
-        const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
-        for (const auto& shadow : frame.contactShadows) {
-            drawTranslucentQuad(commandBuffer, pushConstantsForContactShadow(viewProjection, shadow, frame.lighting));
-        }
-        deviceContext.endDebugRegion(commandBuffer);
-    }
-
-    void recordLightImpulses(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame,
-                             const RenderCamera3D& camera, RenderMeshLayer layer) {
-        if (!contactShadowPipeline || !camera.enabled || frame.lightImpulses.empty()) return;
-        const auto first = std::ranges::find(frame.lightImpulses, layer, &RenderLightImpulse3D::layer);
-        if (first == frame.lightImpulses.end()) return;
-        const auto basis = detail::cameraFrame(camera);
-        const auto projection = detail::cameraProjection(camera, swapchainResources.extent().width, swapchainResources.extent().height);
-        const auto viewProjection = viewProjectionForCamera(camera, swapchainResources.extent());
-        bool drewImpulse = false;
-        for (auto current = first; current != frame.lightImpulses.end(); ++current) {
-            const auto& impulse = *current;
-            if (impulse.layer != layer || !(impulse.emission[3] > 0.0F) ||
-                !(impulse.halfExtents.x > 0.0F && impulse.halfExtents.y > 0.0F)) continue;
-            const auto toCenter = impulse.center - camera.position;
-            const float depth = toCenter.x * basis.forward.x + toCenter.y * basis.forward.y +
-                                toCenter.z * basis.forward.z;
-            if (!(depth > projection.nearPlane && depth < projection.farPlane)) continue;
-            // Bound screen coverage even if a socket gets pushed almost to the near plane.
-            const float maxHalfExtent = depth * 0.065F * std::min(projection.horizontalRayScale, projection.verticalRayScale);
-            const auto right = basis.right * std::min(impulse.halfExtents.x, maxHalfExtent);
-            const auto up = basis.up * std::min(impulse.halfExtents.y, maxHalfExtent);
-            if (!drewImpulse) {
-                deviceContext.beginDebugRegion(commandBuffer, "Light Impulses", {0.94F, 0.58F, 0.20F, 1.0F});
-                vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
-                drewImpulse = true;
-            }
-            drawTranslucentQuad(commandBuffer, {
-                viewProjection.value,
-                {impulse.center.x, impulse.center.y, impulse.center.z, -1.0F},
-                {right.x, right.y, right.z, 0.0F},
-                {up.x, up.y, up.z, 0.0F},
-                impulse.emission,
-            });
-        }
-        if (drewImpulse) deviceContext.endDebugRegion(commandBuffer);
-    }
-
     void recordViewModel(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
         if (!worldMeshPipeline || !frame.camera3D.enabled) return;
         const bool hasViewModel = std::ranges::any_of(frame.worldMeshes, [](const RenderMesh3D& mesh) {
@@ -1836,7 +1683,8 @@ struct VulkanBackend::Impl final {
         if (hasViewModel) {
             drawMeshLayer(commandBuffer, frame, RenderMeshLayer::ViewModel, viewProjectionForCamera(camera, swapchainResources.extent()));
         }
-        recordLightImpulses(commandBuffer, frame, camera, RenderMeshLayer::ViewModel);
+        detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
+            contactShadowPipeline, contactShadowPipelineLayout, camera, frame.lightImpulses, RenderMeshLayer::ViewModel);
         deviceContext.endDebugRegion(commandBuffer);
     }
 
@@ -1925,9 +1773,13 @@ struct VulkanBackend::Impl final {
         }
 
         // Keep world depth for the background and projected shadows until the viewmodel resets it.
-        recordSky(commandBuffer, frame);
-        recordContactShadows(commandBuffer, frame);
-        recordLightImpulses(commandBuffer, frame, frame.camera3D, RenderMeshLayer::World);
+        detail::recordSky(deviceContext, commandBuffer, swapchainResources.extent(),
+            skyPipeline, skyPipelineLayout, frame.sky, frame.camera3D, frame.lighting, loggedSkySubmission);
+        detail::recordContactShadows(deviceContext, commandBuffer, swapchainResources.extent(),
+            contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lighting,
+            frame.contactShadows, loggedContactShadowSubmission);
+        detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
+            contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lightImpulses, RenderMeshLayer::World);
         recordViewModel(commandBuffer, frame);
 
         if (worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
