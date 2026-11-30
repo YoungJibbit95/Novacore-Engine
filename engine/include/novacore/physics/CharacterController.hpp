@@ -48,6 +48,9 @@ struct StaticCollider final {
     RampDirection rampDirection = RampDirection::None;
     float stepOverrideHeight = 0.0F;
     math::Vec3 velocity{};
+    // Upright box orientation in degrees; halfExtents are in box-local axes.
+    // Zero retains legacy axis-aligned behavior. Sloped colliders require zero.
+    float yawDegrees = 0.0F;
 };
 
 struct CharacterQuery final {
@@ -200,6 +203,7 @@ public:
     [[nodiscard]] math::Vec3 boundsHalfExtents() const;
 
     void clearStaticColliders();
+    // Throws std::invalid_argument for unsupported/nonfinite oriented shapes.
     void addStaticCollider(StaticCollider collider);
     [[nodiscard]] bool setColliderKinematics(
         std::string_view id,

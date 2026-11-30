@@ -1,13 +1,14 @@
 #pragma once
 
 #include "novacore/physics/CharacterController.hpp"
+#include "BoxYawFrame.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace novacore::physics::detail::character {
 
 // Canonical axis-aligned and ramp query math, shared by resolve and sweep.
-// Preserve operation ordering and tolerances; not an oriented-shape backend.
+// Box bounds below use the collider-local frame; Y is unchanged by yaw.
 [[nodiscard]] inline float clamp01(float value) {
     return std::clamp(value, 0.0F, 1.0F);
 }
@@ -88,6 +89,8 @@ namespace novacore::physics::detail::character {
 }
 
 [[nodiscard]] inline bool horizontalPointInsideExpanded(math::Vec3 position, const StaticCollider& collider, float expansion) {
+    const BoxYawFrame frame(collider.yawDegrees);
+    position = frame.localPoint(position, collider.center);
     return position.x >= minX(collider) - expansion &&
         position.x <= maxX(collider) + expansion &&
         position.z >= minZ(collider) - expansion &&
@@ -98,6 +101,9 @@ namespace novacore::physics::detail::character {
     math::Vec3 position,
     const StaticCollider& collider,
     float radius) {
+    const BoxYawFrame frame(collider.yawDegrees);
+    if (!frame.broadSweepMayOverlap(position, position, collider, std::max(0.0F, radius))) return false;
+    position = frame.localPoint(position, collider.center);
     const float closestX = std::clamp(position.x, minX(collider), maxX(collider));
     const float closestZ = std::clamp(position.z, minZ(collider), maxZ(collider));
     const float dx = position.x - closestX;

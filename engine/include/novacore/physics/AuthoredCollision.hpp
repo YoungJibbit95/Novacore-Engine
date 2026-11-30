@@ -18,8 +18,8 @@ struct AuthoredMeshBoxProxy final {
 };
 
 // Apply the same T*Ry*Rx*Rz*S convention as WorldMeshInstance. This first
-// slice supports positive scale and exact multiples of 90 degrees only:
-// their box bounds are the actual shape, not an approximation. Unsupported
+// slice supports positive scale, arbitrary upright yaw, and exact signed-axis
+// pitch/roll when all rotations are multiples of 90 degrees. Unsupported
 // transforms/shapes fail explicitly and leave out unchanged. The caller owns
 // catalog lookup, collision authoring, and publication to PhysicsWorld; use
 // the resulting single canonical collider list for KCC and optional Jolt.

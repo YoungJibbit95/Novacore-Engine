@@ -6,6 +6,7 @@
 #include "viewport/EditorCamera.hpp"
 #include "viewport/EditorViewport.hpp"
 #include "viewport/MeshPlacement.hpp"
+#include "viewport/gizmos/TransformGizmo.hpp"
 #include "novacore/platform/Window.hpp"
 #include <iostream>
 
@@ -66,7 +67,7 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (window.relativeMouseMode()||n.relative) {
         release(window,camera); return;
     }
-    if (intent.dragUpdate) e.updateDrag(mx,my);
+    if (intent.dragUpdate||intent.dragFinish) updateGizmo(e,shownCamera,layout,mx,my);
     if (intent.dragFinish) e.finishDrag(false);
     if (intent.numeric) numericInput(e,keys);
     if (intent.deselect) {

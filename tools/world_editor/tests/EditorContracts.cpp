@@ -7,6 +7,7 @@
 #include "novacore/render/Renderer.hpp"
 #include "novacore/world/WorldJson.hpp"
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -68,6 +69,44 @@ int selfTest() {
     if (e.object()->position.x!=1.125F) return 19;
     e.beginDrag(0,10,10,100,0,2); e.updateDrag(60,10); e.finishDrag(true);
     if (e.object()->position.x!=1.125F) return 20;
+    // Independent transform transaction checks on actual schema-2 mesh data.
+    EditorSession transforms;
+    if (!transforms.addMesh("fixture",{0,0,0},{0,90,0})) return 34;
+    const auto initialRevision=transforms.revision;
+    GizmoConstraint localMove; localMove.local=true; localMove.direction=gizmoBasis(*transforms.object(),true)[0];
+    localMove.dx=100; localMove.units=2;
+    transforms.beginGizmoDrag(localMove,0,0); transforms.updateDrag(50,0); transforms.finishDrag(false);
+    if (std::abs(transforms.object()->position.z+1)>1.e-5F||
+        std::abs(transforms.object()->position.x)>1.e-5F) return 35;
+    transforms.undo();
+    if (transforms.revision!=initialRevision||math::length(transforms.object()->position)>0) return 36;
+    GizmoConstraint plane; plane.axis=0; plane.secondary=2; plane.direction={1,0,0};
+    plane.secondDirection={0,0,1}; plane.dx=100; plane.dy2=100; plane.units=2;
+    transforms.beginGizmoDrag(plane,0,0); transforms.updateDrag(50,25); transforms.finishDrag(false);
+    if (transforms.object()->position.x!=1||transforms.object()->position.z!=0.5F) return 37;
+    transforms.undo();
+    GizmoConstraint rotation; rotation.mode=GizmoMode::Rotate; rotation.axis=0; rotation.local=true; rotation.increment=15;
+    transforms.beginGizmoDrag(rotation,0,0); transforms.updateRotationDrag(44); transforms.finishDrag(false);
+    auto& mesh=std::get<WorldMeshInstance>(transforms.object()->data);
+    if (std::abs(mesh.rotationDegrees.x-45)>1.e-4F||std::abs(mesh.rotationDegrees.y-90)>1.e-4F) return 38;
+    transforms.undo();
+    if (std::get<WorldMeshInstance>(transforms.object()->data).rotationDegrees.y!=90) return 39;
+    rotation.local=false;
+    transforms.beginGizmoDrag(rotation,0,0); transforms.updateRotationDrag(45);
+    const auto expectedAxis=gizmoBasis(*transforms.object(),true)[0];
+    if (std::abs(expectedAxis.y-std::sqrt(0.5F))>1.e-4F||std::abs(expectedAxis.z+std::sqrt(0.5F))>1.e-4F) return 40;
+    transforms.finishDrag(true);
+    if (std::get<WorldMeshInstance>(transforms.object()->data).rotationDegrees.x!=0||transforms.revision!=initialRevision) return 41;
+    GizmoConstraint scale; scale.mode=GizmoMode::Scale; scale.axis=3; scale.dx=100; scale.increment=0.1F;
+    transforms.beginGizmoDrag(scale,0,0); transforms.updateDrag(-200,0); transforms.finishDrag(false);
+    if (transforms.revision!=initialRevision) return 42;
+    transforms.beginGizmoDrag(scale,0,0); transforms.updateDrag(50,0); transforms.finishDrag(false);
+    const auto scaled=std::get<WorldMeshInstance>(transforms.object()->data).scale;
+    if (scaled.x!=1.5F||scaled.y!=1.5F||scaled.z!=1.5F||transforms.cursor!=2) return 43;
+    transforms.undo();
+    if (std::get<WorldMeshInstance>(transforms.object()->data).scale.x!=1) return 44;
+    transforms.redo();
+    if (std::get<WorldMeshInstance>(transforms.object()->data).scale.x!=1.5F) return 45;
     beginNumeric(e,0);
     platform::InputSnapshot keys;
     keys.setButton({platform::InputControlKind::KeyboardKey,'2'},true,platform::InputDeviceKind::KeyboardMouse);

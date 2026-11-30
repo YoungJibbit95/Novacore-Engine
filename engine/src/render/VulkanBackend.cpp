@@ -7,12 +7,14 @@
 #include "vulkan/presentation/VulkanSwapchain.hpp"
 #include "vulkan/presentation/VulkanRenderTargets.hpp"
 #include "vulkan/resources/VulkanBufferOperations.hpp"
-#include "vulkan/resources/VulkanBufferUploader.hpp"
+#include "vulkan/resources/mesh/GpuMeshStore.hpp"
 #include "vulkan/resources/TransferCompletion.hpp"
 #include "vulkan/passes/DebugOverlayPass.hpp"
 #include "vulkan/passes/environment/EnvironmentPass.hpp"
 #include "vulkan/passes/mesh/MeshPass.hpp"
-#include "vulkan/passes/mesh/MeshDrawMath.hpp"
+#include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
+#include "vulkan/passes/compute/SkinningPass.hpp"
+#include "vulkan/passes/postprocessing/BloomPass.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -161,28 +163,7 @@ using detail::VulkanMeshVertex;
 using detail::GpuBuffer;
 
 using detail::GpuMeshState;
-using detail::SharedGpuBindStream;
-using detail::GpuSkinningPrimitive;
-using detail::GpuSkinningAsset;
-using detail::SharedGpuIndexLods;
-using detail::GpuMeshPrimitive;
-using detail::GpuMeshAsset;
 using detail::resourceKey;
-using detail::mesh_draw::modelMatrixForMesh;
-using detail::mesh_draw::geometryLodForMesh;
-
-struct PendingMeshUpload final {
-    MeshResourceView resource;
-    std::uint64_t queuedFrame = 0;
-};
-
-using detail::PendingDynamicPrimitiveUpdate;
-using detail::PendingDynamicMeshUpdate;
-
-struct DeferredGpuMeshDestroy final {
-    GpuMeshAsset asset;
-    std::uint64_t retireAfterFrame = 0;
-};
 
 #endif
 
@@ -250,7 +231,6 @@ struct VulkanBackend::Impl final {
     VkPipelineLayout uiLinePipelineLayout = VK_NULL_HANDLE;
     VkPipeline uiLinePipeline = VK_NULL_HANDLE;
     VkCommandPool commandPool = VK_NULL_HANDLE;
-    detail::VulkanBufferUploader bufferUploader;
     std::array<VkCommandBuffer, kMaxFramesInFlight> commandBuffers{};
     std::array<VkSemaphore, kMaxFramesInFlight> imageAvailable{};
     std::array<VkFence, kMaxFramesInFlight> inFlight{};
@@ -260,19 +240,8 @@ struct VulkanBackend::Impl final {
 #endif
     RenderCpuTimings cpuTimings{};
     std::uint64_t measuredCpuFrameCount = 0;
-    VkDeviceSize gpuSkinningResidentBytes = 0;
-    std::vector<MeshResourceHandle> pendingGpuSkinning;
     std::size_t lastGpuSkinningDispatchCount = 0;
     std::size_t lastGpuSkinnedVertexCount = 0;
-    std::uint64_t gpuSkinningFallbackCount = 0;
-    detail::GpuMeshResourceMap gpuMeshes;
-    std::unordered_map<const assets::GltfPrimitiveData::IndexLods*, std::weak_ptr<const SharedGpuIndexLods>> gpuIndexLods;
-    std::unordered_map<const assets::GltfPrimitiveData*, std::weak_ptr<const SharedGpuBindStream>> gpuBindStreams;
-    detail::GpuMeshResidency gpuMeshResidency;
-    std::vector<PendingMeshUpload> pendingMeshUploads;
-    std::vector<PendingDynamicMeshUpdate> pendingDynamicMeshUpdates;
-    std::vector<VulkanMeshVertex> dynamicVertexScratch;
-    std::vector<DeferredGpuMeshDestroy> deferredMeshDestroys;
     std::uint64_t frameSerial = 0;
     std::uint32_t currentFrame = 0;
     std::uint32_t acquiredImageIndex = 0;
@@ -282,15 +251,7 @@ struct VulkanBackend::Impl final {
     std::uint64_t swapchainExtentMismatchCount = 0;
     detail::PipelineBuildCounters pipelineBuildCounters;
     detail::SkinningPipeline skinning;
-    std::uint64_t gpuUploadAttemptCount = 0;
-    std::uint64_t gpuUploadSuccessCount = 0;
-    std::uint64_t gpuUploadFailureCount = 0;
-    std::uint64_t gpuUploadQueueProcessedCount = 0;
-    std::uint64_t gpuUploadRetireCount = 0;
-    std::uint64_t gpuUploadDestroyedCount = 0;
-    std::uint64_t dynamicVertexUpdateAttemptCount = 0;
-    std::uint64_t dynamicVertexUpdateSuccessCount = 0;
-    std::uint64_t dynamicVertexUpdateFailureCount = 0;
+    detail::GpuMeshStore meshStore{deviceContext, commandPool, skinning};
     std::uint32_t requestedSwapchainWidth = 0;
     std::uint32_t requestedSwapchainHeight = 0;
     std::size_t lastSkyDrawCount = 0;
@@ -406,695 +367,6 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] bool initializeDynamicVertexBuffer(
-        std::span<const VulkanMeshVertex> vertices, GpuBuffer& buffer) {
-        const auto packed = std::as_bytes(vertices);
-        if (!detail::createGpuBuffer(deviceContext, packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) {
-            return false;
-        }
-        void* mapped = nullptr;
-        if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, buffer.size, 0, &mapped), "vkMapMemory(dynamic vertices)")) {
-            return false;
-        }
-        buffer.persistentMapping = mapped;
-        return detail::copyMappedDynamicVertices(buffer.persistentMapping, buffer.size, packed);
-    }
-
-    [[nodiscard]] std::vector<VulkanMeshVertex> buildVertices(const assets::GltfPrimitiveData& primitive,
-                                                              detail::MeshBounds& bounds) const {
-        std::vector<VulkanMeshVertex> vertices;
-        vertices.reserve(primitive.positions.size());
-        for (std::size_t index = 0; index < primitive.positions.size(); ++index) {
-            const auto position = primitive.positions[index];
-            bounds.include(position);
-            const auto normal = index < primitive.normals.size()
-                ? detail::normalizedRenderDirection(primitive.normals[index])
-                : novacore::math::Vec3{0.0F, 1.0F, 0.0F};
-            const auto texcoord = index < primitive.texcoords.size()
-                ? primitive.texcoords[index]
-                : novacore::math::Vec2{position.x, position.z};
-            const auto uv1 = index < primitive.texcoords1.size() ? primitive.texcoords1[index] : math::Vec2{};
-            vertices.push_back(VulkanMeshVertex{
-                {position.x, position.y, position.z},
-                {normal.x, normal.y, normal.z},
-                {texcoord.x, texcoord.y},
-                {uv1.x, uv1.y},
-            });
-        }
-        return vertices;
-    }
-
-    [[nodiscard]] std::shared_ptr<const SharedGpuIndexLods> uploadSharedIndexLods(
-        const assets::GltfPrimitiveData& source) {
-        if (!source.indexLods) return {};
-        const auto* key = source.indexLods.get();
-        if (const auto found = gpuIndexLods.find(key); found != gpuIndexLods.end()) {
-            if (auto shared = found->second.lock()) {
-                if (shared->baseIndexCount == source.indices.size() && shared->vertexCount == source.positions.size()) {
-                    return shared;
-                }
-                return {};
-            }
-        }
-        const auto release = [this, key](SharedGpuIndexLods* shared) {
-            for (auto& buffer : shared->buffers) detail::destroyGpuBuffer(deviceContext, buffer);
-            gpuIndexLods.erase(key);
-            delete shared;
-        };
-        const auto shared = std::shared_ptr<SharedGpuIndexLods>(new SharedGpuIndexLods{}, release);
-        shared->baseIndexCount = source.indices.size();
-        shared->vertexCount = source.positions.size();
-        std::size_t precedingCount = source.indices.size();
-        for (std::size_t level = 0; level < key->size(); ++level) {
-            const auto& indices = (*key)[level];
-            if (indices.empty()) break;
-            if (indices.size() > std::numeric_limits<std::uint32_t>::max() ||
-                indices.size() % 3 || indices.size() >= precedingCount ||
-                std::ranges::any_of(indices, [&](auto index) { return index >= source.positions.size(); })) return {};
-            if (!bufferUploader.upload(deviceContext, commandPool, indices.data(), indices.size() * sizeof(indices.front()),
-                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT, shared->buffers[level])) return {};
-            shared->counts[level] = static_cast<std::uint32_t>(indices.size());
-            precedingCount = indices.size();
-        }
-        gpuIndexLods[key] = shared;
-        return shared;
-    }
-
-    [[nodiscard]] bool uploadMeshPrimitive(
-        const assets::GltfPrimitiveData& source,
-        MeshResourceUsage usage,
-        bool opaque,
-        GpuMeshPrimitive& outPrimitive) {
-        if (source.positions.empty() || source.indices.empty()) {
-            core::logWarning("render", "Skipping empty glTF primitive during Vulkan upload");
-            return false;
-        }
-
-        detail::MeshBounds bounds{};
-        const auto vertices = buildVertices(source, bounds);
-        outPrimitive.bounds.fill(bounds);
-        const VkDeviceSize vertexBytes = sizeof(VulkanMeshVertex) * vertices.size();
-        const VkDeviceSize indexBytes = sizeof(std::uint32_t) * source.indices.size();
-
-        outPrimitive.dynamicVertices = usage == MeshResourceUsage::DynamicVertices;
-        if (!outPrimitive.dynamicVertices && opaque && source.skinIndex < 0) {
-            outPrimitive.spatialIndexRanges = detail::buildSpatialIndexRanges(source.positions, source.indices, bounds);
-        }
-        outPrimitive.materialIndex = source.materialIndex;
-        outPrimitive.texcoords = source.texcoords;
-        outPrimitive.texcoords1 = source.texcoords1;
-        if (outPrimitive.texcoords.size() != source.positions.size()) {
-            outPrimitive.texcoords.clear();
-            outPrimitive.texcoords.reserve(source.positions.size());
-            for (const auto& position : source.positions) {
-                outPrimitive.texcoords.push_back(math::Vec2{position.x, position.z});
-            }
-        }
-        outPrimitive.vertexCount = vertices.size();
-        if (outPrimitive.dynamicVertices) {
-            for (auto& buffer : outPrimitive.vertexBuffers) {
-                if (!initializeDynamicVertexBuffer(vertices, buffer)) {
-                    for (auto& created : outPrimitive.vertexBuffers) {
-                        detail::destroyGpuBuffer(deviceContext, created);
-                    }
-                    return false;
-                }
-            }
-        } else if (!bufferUploader.upload(deviceContext, commandPool, 
-                       vertices.data(),
-                       vertexBytes,
-                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                       outPrimitive.vertexBuffers.front())) {
-            return false;
-        }
-        outPrimitive.sharedIndexLods = uploadSharedIndexLods(source);
-        if (!bufferUploader.upload(deviceContext, commandPool, 
-                source.indices.data(),
-                indexBytes,
-                VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                outPrimitive.indexBuffer)) {
-            for (auto& buffer : outPrimitive.vertexBuffers) {
-                detail::destroyGpuBuffer(deviceContext, buffer);
-            }
-            return false;
-        }
-
-        outPrimitive.indexCount = static_cast<std::uint32_t>(std::min<std::size_t>(
-            source.indices.size(),
-            std::numeric_limits<std::uint32_t>::max()));
-        return true;
-    }
-
-    void destroySkinningAsset(GpuSkinningAsset& skin) {
-        if (skin.descriptorPool) vkDestroyDescriptorPool(deviceContext.device(), skin.descriptorPool, nullptr);
-        for (auto& primitive : skin.primitives) {
-            primitive.bindStream.reset();
-            for (auto& output : primitive.outputVertices) detail::destroyGpuBuffer(deviceContext, output);
-        }
-        for (auto& palette : skin.paletteBuffers) detail::destroyGpuBuffer(deviceContext, palette);
-    }
-
-    [[nodiscard]] bool allocateSkinningDescriptors(GpuSkinningAsset& skin, std::uint32_t setCount) {
-        const VkDescriptorPoolSize descriptorCount{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, setCount * 3};
-        VkDescriptorPoolCreateInfo poolInfo{};
-        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        poolInfo.maxSets = setCount;
-        poolInfo.poolSizeCount = 1;
-        poolInfo.pPoolSizes = &descriptorCount;
-        return vkOk(vkCreateDescriptorPool(deviceContext.device(), &poolInfo, nullptr, &skin.descriptorPool),
-                    "vkCreateDescriptorPool(skinning)");
-    }
-
-    [[nodiscard]] bool writeSkinningDescriptors(const GpuSkinningAsset& skin, GpuSkinningPrimitive& primitive) {
-        std::array<VkDescriptorSetLayout, kMaxFramesInFlight> layouts{};
-        layouts.fill(skinning.descriptors());
-        VkDescriptorSetAllocateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        info.descriptorPool = skin.descriptorPool;
-        info.descriptorSetCount = kMaxFramesInFlight;
-        info.pSetLayouts = layouts.data();
-        if (!vkOk(vkAllocateDescriptorSets(deviceContext.device(), &info, primitive.descriptors.data()),
-                  "vkAllocateDescriptorSets(skinning)")) return false;
-
-        for (std::uint32_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
-            const auto& input = primitive.bindStream->buffer;
-            const auto& palette = skin.paletteBuffers[slot];
-            const auto& output = primitive.outputVertices[slot];
-            const std::array<VkDescriptorBufferInfo, 3> buffers{{
-                {input.buffer, 0, input.size}, {palette.buffer, 0, palette.size}, {output.buffer, 0, output.size},
-            }};
-            std::array<VkWriteDescriptorSet, 3> writes{};
-            for (std::uint32_t binding = 0; binding < writes.size(); ++binding) {
-                auto& write = writes[binding];
-                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-                write.dstSet = primitive.descriptors[slot];
-                write.dstBinding = binding;
-                write.descriptorCount = 1;
-                write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                write.pBufferInfo = &buffers[binding];
-            }
-            vkUpdateDescriptorSets(deviceContext.device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
-        }
-        return true;
-    }
-
-    [[nodiscard]] std::shared_ptr<const SharedGpuBindStream> acquireBindStream(
-        const std::shared_ptr<const assets::GltfMeshData>& mesh, std::size_t index, VkDeviceSize available) {
-        const auto& source = mesh->primitives[index];
-        if (const auto found = gpuBindStreams.find(&source); found != gpuBindStreams.end()) {
-            if (auto shared = found->second.lock()) return shared;
-        }
-        std::vector<detail::GpuBindSkinVertex> vertices;
-        const auto requiredJoints = detail::packGpuSkinningVertices(source, vertices);
-        if (!requiredJoints) return {};
-        const auto release = [this](SharedGpuBindStream* stream) {
-            gpuBindStreams.erase(stream->source.get());
-            gpuSkinningResidentBytes -= stream->buffer.allocationBytes;
-            detail::destroyGpuBuffer(deviceContext, stream->buffer);
-            delete stream;
-        };
-        auto stream = std::shared_ptr<SharedGpuBindStream>(new SharedGpuBindStream{}, release);
-        stream->source = std::shared_ptr<const assets::GltfPrimitiveData>(mesh, &source);
-        stream->requiredJoints = *requiredJoints;
-        if (!bufferUploader.upload(deviceContext, commandPool, vertices.data(), vertices.size() * sizeof(vertices.front()),
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, stream->buffer, available)) return {};
-        gpuSkinningResidentBytes += stream->buffer.allocationBytes;
-        gpuBindStreams[&source] = stream;
-        return stream;
-    }
-
-    [[nodiscard]] bool uploadSkinningAsset(const GpuMeshAsset& asset, GpuSkinningAsset& skin) {
-        const auto& sources = asset.textureSource->primitives;
-        const auto remaining = [&] { return skinning.budgetBytes() - gpuSkinningResidentBytes - skin.allocationBytes; };
-        const auto paletteBytes = static_cast<VkDeviceSize>(skin.palette.size() * sizeof(animation::Mat4));
-        VkDeviceSize requiredBytes = paletteBytes * kMaxFramesInFlight;
-        std::size_t skinnedPrimitiveCount = 0;
-        for (const auto& source : sources) {
-            if (source.skinIndex < 0 || static_cast<std::size_t>(source.skinIndex) != skin.skinIndex) continue;
-            const auto count = source.positions.size();
-            if (!detail::hasGpuSkinningInputs(source) || count > skinning.maxBufferRange() / sizeof(detail::GpuBindSkinVertex) ||
-                (count + detail::kSkinningWorkgroupSize - 1) / detail::kSkinningWorkgroupSize > skinning.maxWorkgroups()) {
-                return false;
-            }
-            requiredBytes += count * sizeof(VulkanMeshVertex) * kMaxFramesInFlight;
-            if (!gpuBindStreams.contains(&source)) requiredBytes += count * sizeof(detail::GpuBindSkinVertex);
-            if (requiredBytes > remaining()) return false;
-            ++skinnedPrimitiveCount;
-        }
-        if (!skinnedPrimitiveCount || paletteBytes > skinning.maxBufferRange() || requiredBytes > remaining() ||
-            skinnedPrimitiveCount > std::numeric_limits<std::uint32_t>::max() / (3 * kMaxFramesInFlight)) return false;
-
-        skin.primitives.resize(sources.size());
-        if (!allocateSkinningDescriptors(skin, static_cast<std::uint32_t>(skinnedPrimitiveCount) * kMaxFramesInFlight)) {
-            return false;
-        }
-        for (auto& palette : skin.paletteBuffers) {
-            if (!detail::createGpuBuffer(deviceContext, paletteBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, palette, remaining())) {
-                return false;
-            }
-            skin.allocationBytes += palette.allocationBytes;
-            if (!vkOk(vkMapMemory(deviceContext.device(), palette.memory, 0, palette.size, 0, &palette.persistentMapping),
-                      "vkMapMemory(skinning palette)")) return false;
-        }
-        for (std::size_t i = 0; i < sources.size(); ++i) {
-            const auto& source = sources[i];
-            if (source.skinIndex < 0 || static_cast<std::size_t>(source.skinIndex) != skin.skinIndex) continue;
-            auto& primitive = skin.primitives[i];
-            primitive.bindStream = acquireBindStream(asset.textureSource, i, remaining());
-            if (!primitive.bindStream || primitive.bindStream->requiredJoints > skin.palette.size()) return false;
-            skin.requiredJointCount = std::max(skin.requiredJointCount, primitive.bindStream->requiredJoints);
-            primitive.vertexCount = static_cast<std::uint32_t>(source.positions.size());
-            for (auto& output : primitive.outputVertices) {
-                if (!detail::createGpuBuffer(deviceContext, source.positions.size() * sizeof(VulkanMeshVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, output, remaining())) {
-                    return false;
-                }
-                skin.allocationBytes += output.allocationBytes;
-            }
-            if (!writeSkinningDescriptors(skin, primitive)) return false;
-        }
-        return true;
-    }
-
-    void destroyGpuMeshAsset(GpuMeshAsset& asset) {
-        if (asset.skinning) {
-            gpuSkinningResidentBytes -= asset.skinning->allocationBytes;
-            destroySkinningAsset(*asset.skinning);
-            asset.skinning.reset();
-        }
-        for (auto& primitive : asset.primitives) {
-            for (auto& buffer : primitive.vertexBuffers) {
-                detail::destroyGpuBuffer(deviceContext, buffer);
-            }
-            detail::destroyGpuBuffer(deviceContext, primitive.indexBuffer);
-            primitive.vertexCount = 0;
-            primitive.indexCount = 0;
-        }
-        asset.primitives.clear();
-        asset.materialTextures.reset();
-        asset.textureSource.reset();
-        asset.materials.clear();
-        asset.vertexCount = 0;
-        asset.indexCount = 0;
-    }
-
-    void destroyGpuMeshes() {
-        for (auto& [_, asset] : gpuMeshes) {
-            destroyGpuMeshAsset(asset);
-        }
-        gpuMeshes.clear();
-        gpuMeshResidency = {};
-        pendingMeshUploads.clear();
-        pendingDynamicMeshUpdates.clear();
-        pendingGpuSkinning.clear();
-        std::vector<VulkanMeshVertex>{}.swap(dynamicVertexScratch);
-        for (auto& item : deferredMeshDestroys) {
-            destroyGpuMeshAsset(item.asset);
-        }
-        deferredMeshDestroys.clear();
-        gpuIndexLods.clear();
-        gpuBindStreams.clear();
-    }
-
-    void registerMeshResource(const MeshResourceView& resource) {
-        if (!resource.handle.isValid() || resource.assetId.empty() || resource.meshData == nullptr) {
-            return;
-        }
-
-        const auto key = resourceKey(resource.handle);
-        const auto existing = gpuMeshes.find(key);
-        if (existing != gpuMeshes.end()) {
-            existing->second.lastTouchedFrame = frameSerial;
-            if (existing->second.state != GpuMeshState::Failed) {
-                return;
-            }
-        }
-
-        const auto pending = std::ranges::find_if(
-            pendingMeshUploads,
-            [key](const PendingMeshUpload& upload) {
-                return resourceKey(upload.resource.handle) == key;
-            });
-        if (pending != pendingMeshUploads.end()) {
-            return;
-        }
-
-        GpuMeshAsset placeholder{};
-        placeholder.handle = resource.handle;
-        placeholder.assetId = std::string(resource.assetId);
-        placeholder.usage = resource.usage;
-        placeholder.state = GpuMeshState::PendingUpload;
-        placeholder.lastTouchedFrame = frameSerial;
-        const auto [entry, inserted] = gpuMeshes.try_emplace(key, std::move(placeholder));
-        try {
-            pendingMeshUploads.push_back(PendingMeshUpload{resource, frameSerial});
-        } catch (...) {
-            if (inserted) {
-                gpuMeshes.erase(entry);
-            }
-            throw;
-        }
-        if (!inserted) {
-            entry->second = std::move(placeholder);
-        }
-        gpuMeshResidency.queued(!inserted);
-    }
-
-    void releaseMeshResource(MeshResourceHandle handle) {
-        if (!handle.isValid()) {
-            return;
-        }
-
-        const auto key = resourceKey(handle);
-        std::erase_if(
-            pendingMeshUploads,
-            [key](const PendingMeshUpload& upload) {
-                return resourceKey(upload.resource.handle) == key;
-            });
-        detail::discardPendingDynamicMeshUpdate(pendingDynamicMeshUpdates, handle);
-        std::erase(pendingGpuSkinning, handle);
-
-        const auto it = gpuMeshes.find(key);
-        if (it == gpuMeshes.end()) {
-            return;
-        }
-
-        const auto state = it->second.state;
-        const auto shape = it->second.shape();
-        if (state == GpuMeshState::Resident) {
-            // Grow the queue before relinquishing the live entry's GPU handles.
-            auto& deferred = deferredMeshDestroys.emplace_back();
-            deferred.asset = std::move(it->second);
-            deferred.retireAfterFrame = frameSerial + kMaxFramesInFlight + 1U;
-            ++gpuUploadRetireCount;
-        } else {
-            destroyGpuMeshAsset(it->second);
-        }
-        gpuMeshResidency.removed(state, shape);
-        gpuMeshes.erase(it);
-    }
-
-    [[nodiscard]] bool uploadMeshResource(const PendingMeshUpload& upload) {
-        ++gpuUploadAttemptCount;
-        const auto key = resourceKey(upload.resource.handle);
-        auto assetIt = gpuMeshes.find(key);
-        if (assetIt == gpuMeshes.end()) {
-            ++gpuUploadFailureCount;
-            return false;
-        }
-        const auto failPendingUpload = [&] {
-            assetIt->second.state = GpuMeshState::Failed;
-            gpuMeshResidency.uploadFailed();
-            ++gpuUploadFailureCount;
-            return false;
-        };
-        if (upload.resource.meshData == nullptr || upload.resource.meshData->primitives.empty()) {
-            return failPendingUpload();
-        }
-
-        GpuMeshAsset asset{};
-        asset.handle = upload.resource.handle;
-        asset.assetId = std::string(upload.resource.assetId);
-        asset.usage = upload.resource.usage;
-        asset.primitives.reserve(upload.resource.meshData->primitives.size());
-        asset.materials = upload.resource.meshData->materials;
-        asset.textureSource = upload.resource.meshData;
-        asset.state = GpuMeshState::PendingUpload;
-        asset.lastTouchedFrame = frameSerial;
-
-        for (const auto& primitiveData : upload.resource.meshData->primitives) {
-            GpuMeshPrimitive gpuPrimitive{};
-            const auto materialIndex = static_cast<std::size_t>(primitiveData.materialIndex);
-            const bool opaque = materialIndex >= asset.materials.size() || asset.materials[materialIndex].alphaMode == "OPAQUE";
-            if (!uploadMeshPrimitive(primitiveData, upload.resource.usage, opaque, gpuPrimitive)) {
-                destroyGpuMeshAsset(asset);
-                return failPendingUpload();
-            }
-            asset.vertexCount += primitiveData.positions.size();
-            asset.indexCount += primitiveData.indices.size();
-            asset.hasSpatialIndexRanges |= !gpuPrimitive.spatialIndexRanges.empty();
-            asset.primitives.push_back(std::move(gpuPrimitive));
-        }
-
-        if (asset.primitives.empty()) {
-            return failPendingUpload();
-        }
-        asset.state = GpuMeshState::Resident;
-        asset.refreshCameraBounds(0);
-        asset.cameraBounds.fill(asset.cameraBounds.front());
-
-        assetIt->second = std::move(asset);
-        const auto& resident = assetIt->second;
-        gpuMeshResidency.uploaded(resident.shape());
-        ++gpuUploadSuccessCount;
-        core::logInfo(
-            "render",
-            "Vulkan mesh resident: " + resident.assetId +
-                " primitives=" + std::to_string(resident.primitives.size()) +
-                " vertices=" + std::to_string(resident.vertexCount) +
-                " indices=" + std::to_string(resident.indexCount));
-        return true;
-    }
-
-    [[nodiscard]] bool queueDynamicMeshUpdate(
-        MeshResourceHandle handle,
-        const assets::GltfMeshData& meshData) {
-        ++dynamicVertexUpdateAttemptCount;
-        const auto key = resourceKey(handle);
-        const auto asset = gpuMeshes.find(key);
-        if (asset == gpuMeshes.end() || asset->second.usage != MeshResourceUsage::DynamicVertices ||
-            asset->second.state == GpuMeshState::Failed ||
-            (asset->second.state == GpuMeshState::Resident &&
-                asset->second.primitives.size() != meshData.primitives.size())) {
-            ++dynamicVertexUpdateFailureCount;
-            return false;
-        }
-
-        PendingDynamicMeshUpdate replacement{};
-        replacement.handle = handle;
-        replacement.primitives.reserve(meshData.primitives.size());
-        for (const auto& primitive : meshData.primitives) {
-            replacement.primitives.push_back(PendingDynamicPrimitiveUpdate{
-                primitive.positions,
-                primitive.normals,
-            });
-        }
-
-        detail::queuePendingDynamicMeshUpdate(pendingDynamicMeshUpdates, std::move(replacement));
-        if (auto* skin = asset->second.skinning.get(); skin && skin->pendingSlots) {
-            std::erase(pendingGpuSkinning, handle);
-            skin->pendingSlots = 0;
-        }
-        return true;
-    }
-
-    [[nodiscard]] bool queueSkinnedMeshUpdate(MeshResourceHandle handle, std::size_t skinIndex,
-                                              std::span<const animation::Mat4> palette) {
-        const auto reject = [&] {
-            ++gpuSkinningFallbackCount;
-            return false;
-        };
-        const auto found = gpuMeshes.find(resourceKey(handle));
-        if (found == gpuMeshes.end() || found->second.state != GpuMeshState::Resident ||
-            found->second.usage != MeshResourceUsage::DynamicVertices || found->second.gpuSkinningRejected ||
-            !skinning.ensure(deviceContext) || palette.size() > skinning.maxBufferRange() / sizeof(animation::Mat4) ||
-            !detail::validGpuSkinningPalette(palette)) return reject();
-        auto& asset = found->second;
-        if (!asset.skinning) {
-            if (!std::ranges::any_of(asset.textureSource->primitives, [skinIndex](const auto& primitive) {
-                    return primitive.skinIndex >= 0 && static_cast<std::size_t>(primitive.skinIndex) == skinIndex;
-                })) return reject();
-            auto skin = std::make_unique<GpuSkinningAsset>();
-            skin->skinIndex = skinIndex;
-            skin->palette.resize(palette.size());
-            if (!uploadSkinningAsset(asset, *skin)) {
-                destroySkinningAsset(*skin);
-                asset.gpuSkinningRejected = true;
-                core::logWarning("render", "GPU skinning unavailable for " + asset.assetId + "; using CPU fallback");
-                return reject();
-            }
-            gpuSkinningResidentBytes += skin->allocationBytes;
-            asset.skinning = std::move(skin);
-        }
-        auto& skin = *asset.skinning;
-        if (skin.skinIndex != skinIndex || palette.size() != skin.palette.size() ||
-            palette.size() < skin.requiredJointCount) return reject();
-
-        if (!skin.pendingSlots) pendingGpuSkinning.push_back(handle);
-        std::ranges::copy(palette, skin.palette.begin());
-        static_assert(kMaxFramesInFlight < 32);
-        skin.pendingSlots = (1U << kMaxFramesInFlight) - 1U;
-        detail::discardPendingDynamicMeshUpdate(pendingDynamicMeshUpdates, handle);
-        return true;
-    }
-
-    void recordGpuSkinning(VkCommandBuffer command) {
-        lastGpuSkinningDispatchCount = 0;
-        lastGpuSkinnedVertexCount = 0;
-        if (pendingGpuSkinning.empty()) return;
-
-        const auto slotBit = 1U << currentFrame;
-        std::erase_if(pendingGpuSkinning, [&](MeshResourceHandle handle) {
-            const auto found = gpuMeshes.find(resourceKey(handle));
-            if (found == gpuMeshes.end() || !found->second.skinning) return true;
-            auto& skin = *found->second.skinning;
-            if (!(skin.pendingSlots & slotBit)) return false;
-            const auto& target = skin.paletteBuffers[currentFrame];
-            std::memcpy(target.persistentMapping, skin.palette.data(), static_cast<std::size_t>(target.size));
-            if (!lastGpuSkinningDispatchCount) {
-                deviceContext.beginDebugRegion(command, "Mesh Skinning", {0.32F, 0.65F, 0.40F, 1.0F});
-                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.pipeline());
-            }
-            for (const auto& primitive : skin.primitives) {
-                if (!primitive.vertexCount) continue;
-                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.layout(), 0, 1,
-                                        &primitive.descriptors[currentFrame], 0, nullptr);
-                vkCmdPushConstants(command, skinning.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                                   sizeof(primitive.vertexCount), &primitive.vertexCount);
-                constexpr auto group = detail::kSkinningWorkgroupSize;
-                vkCmdDispatch(command, (primitive.vertexCount + group - 1) / group, 1, 1);
-                ++lastGpuSkinningDispatchCount;
-                lastGpuSkinnedVertexCount += primitive.vertexCount;
-            }
-            skin.computedSlots[currentFrame] = true;
-            skin.pendingSlots &= ~slotBit;
-            return !skin.pendingSlots;
-        });
-        if (lastGpuSkinningDispatchCount) {
-            const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-                                          VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT};
-            vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                                 0, 1, &barrier, 0, nullptr, 0, nullptr);
-            deviceContext.endDebugRegion(command);
-        }
-    }
-
-    void processDynamicMeshUpdates() {
-        if (pendingDynamicMeshUpdates.empty()) {
-            return;
-        }
-
-        const auto upload = [&](const PendingDynamicMeshUpdate& update, std::size_t safeFrameSlot) {
-            using detail::DynamicMeshUploadResult;
-            const auto assetIt = gpuMeshes.find(resourceKey(update.handle));
-            if (assetIt != gpuMeshes.end() && assetIt->second.state == GpuMeshState::PendingUpload) {
-                return DynamicMeshUploadResult::Retry;
-            }
-            if (assetIt == gpuMeshes.end() || assetIt->second.state != GpuMeshState::Resident ||
-                assetIt->second.usage != MeshResourceUsage::DynamicVertices ||
-                assetIt->second.primitives.size() != update.primitives.size()) {
-                ++dynamicVertexUpdateFailureCount;
-                return DynamicMeshUploadResult::Discard;
-            }
-
-            bool updated = true;
-            for (std::size_t primitiveIndex = 0;
-                 primitiveIndex < assetIt->second.primitives.size();
-                 ++primitiveIndex) {
-                auto& destination = assetIt->second.primitives[primitiveIndex];
-                const auto& source = update.primitives[primitiveIndex];
-                if (!destination.dynamicVertices || destination.vertexCount != source.positions.size()) {
-                    updated = false;
-                    break;
-                }
-
-                detail::MeshBounds bounds{};
-                auto& vertices = dynamicVertexScratch;
-                vertices.clear();
-                vertices.reserve(source.positions.size());
-                for (std::size_t vertexIndex = 0; vertexIndex < source.positions.size(); ++vertexIndex) {
-                    const auto position = source.positions[vertexIndex];
-                    bounds.include(position);
-                    const auto normal = vertexIndex < source.normals.size()
-                        ? detail::normalizedRenderDirection(source.normals[vertexIndex])
-                        : math::Vec3{0.0F, 1.0F, 0.0F};
-                    const auto texcoord = vertexIndex < destination.texcoords.size()
-                        ? destination.texcoords[vertexIndex]
-                        : math::Vec2{position.x, position.z};
-                    const auto uv1 = vertexIndex < destination.texcoords1.size() ? destination.texcoords1[vertexIndex]
-                                                                                 : math::Vec2{};
-                    vertices.push_back(VulkanMeshVertex{
-                        {position.x, position.y, position.z},
-                        {normal.x, normal.y, normal.z},
-                        {texcoord.x, texcoord.y},
-                        {uv1.x, uv1.y},
-                    });
-                }
-                const auto& buffer = destination.vertexBuffers[safeFrameSlot];
-                if (!detail::copyMappedDynamicVertices(buffer.persistentMapping, buffer.size,
-                                                       std::as_bytes(std::span{vertices}))) {
-                    updated = false;
-                    break;
-                }
-                destination.bounds[safeFrameSlot] = bounds;
-            }
-
-            // A later invalid primitive can leave earlier ones already updated.
-            // Keep every bound tied to the vertices actually copied to the slot.
-            assetIt->second.refreshCameraBounds(safeFrameSlot);
-            if (updated) {
-                if (assetIt->second.skinning) assetIt->second.skinning->computedSlots[safeFrameSlot] = false;
-                ++dynamicVertexUpdateSuccessCount;
-                return DynamicMeshUploadResult::Uploaded;
-            } else {
-                ++dynamicVertexUpdateFailureCount;
-                return DynamicMeshUploadResult::Retry;
-            }
-        };
-        detail::processPendingDynamicMeshUpdates(pendingDynamicMeshUpdates, currentFrame, upload);
-    }
-
-    void processMeshUploadQueue(std::size_t maxUploadsPerFrame) {
-        if (worldMeshPipeline == VK_NULL_HANDLE || pendingMeshUploads.empty() || maxUploadsPerFrame == 0) {
-            return;
-        }
-
-        std::size_t processed = 0;
-        while (!pendingMeshUploads.empty() && processed < maxUploadsPerFrame && !deviceContext.deviceLost()) {
-            auto upload = pendingMeshUploads.front();
-            pendingMeshUploads.erase(pendingMeshUploads.begin());
-            (void)uploadMeshResource(upload);
-            ++gpuUploadQueueProcessedCount;
-            ++processed;
-        }
-    }
-
-    void processDeferredMeshDestroys() {
-        if (deferredMeshDestroys.empty()) {
-            return;
-        }
-
-        std::erase_if(
-            deferredMeshDestroys,
-            [this](DeferredGpuMeshDestroy& item) {
-                if (item.retireAfterFrame > frameSerial) {
-                    return false;
-                }
-                destroyGpuMeshAsset(item.asset);
-                ++gpuUploadDestroyedCount;
-                return true;
-            });
-    }
-
-    [[nodiscard]] MeshResourceStats meshStats() const {
-        auto stats = gpuMeshResidency.stats();
-        stats.uploadQueueLength = pendingMeshUploads.size();
-        stats.deferredDestroyCount = deferredMeshDestroys.size();
-        stats.gpuUploadAttemptCount = gpuUploadAttemptCount;
-        stats.gpuUploadSuccessCount = gpuUploadSuccessCount;
-        stats.gpuUploadFailureCount = gpuUploadFailureCount;
-        stats.gpuUploadQueueProcessedCount = gpuUploadQueueProcessedCount;
-        stats.gpuUploadRetireCount = gpuUploadRetireCount;
-        stats.gpuUploadDestroyedCount = gpuUploadDestroyedCount;
-        stats.dynamicVertexUpdateAttemptCount = dynamicVertexUpdateAttemptCount;
-        stats.dynamicVertexUpdateSuccessCount = dynamicVertexUpdateSuccessCount;
-        stats.dynamicVertexUpdateFailureCount = dynamicVertexUpdateFailureCount;
-
-        return stats;
-    }
-
     [[nodiscard]] bool createSyncObjects() {
         VkSemaphoreCreateInfo semaphoreInfo{};
         semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -1188,8 +460,8 @@ struct VulkanBackend::Impl final {
             if (!mesh.mesh.isValid()) {
                 continue;
             }
-            const auto found = gpuMeshes.find(resourceKey(mesh.mesh));
-            if (found == gpuMeshes.end() || found->second.state != GpuMeshState::Resident) {
+            const auto found = meshStore.resources().find(resourceKey(mesh.mesh));
+            if (found == meshStore.resources().end() || found->second.state != GpuMeshState::Resident) {
                 continue;
             }
             auto& asset = found->second;
@@ -1205,72 +477,6 @@ struct VulkanBackend::Impl final {
                 }
             }
         }
-    }
-
-    void recordDirectionalShadows(VkCommandBuffer command, const RenderFrameInfo& frame) {
-        directionalShadowsReady = false;
-        lastDirectionalShadowCasterDrawCount = 0;
-        lastDirectionalShadowDynamicCasterDrawCount = 0;
-        lastDirectionalShadowMeshIndexCount = 0;
-        lastDirectionalShadowLodReducedIndices = 0;
-        if (!directionalShadowsPrepared) {
-            return;
-        }
-        const auto& lightFromWorld = directionalShadowMap.lightCamera().viewProjection;
-        deviceContext.beginDebugRegion(command, "Directional Shadow Depth", {0.40F, 0.36F, 0.18F, 1.0F});
-        directionalShadowMap.begin(command, currentFrame);
-        for (const auto& box : frame.worldBoxes) {
-            if (!box.castsShadow || !detail::shadowCasterBoxVisible(lightFromWorld, box.center, box.halfExtents)) {
-                continue;
-            }
-            directionalShadowMap.drawBox(command, box);
-            ++lastDirectionalShadowCasterDrawCount;
-        }
-        float lodPixelsAtOneMeter = 0.0F;
-        for (const auto& mesh : frame.worldMeshes) {
-            if (!mesh.castsShadow || mesh.layer != RenderMeshLayer::World || !mesh.mesh.isValid() ||
-                !detail::finiteVec3(mesh.position) || !detail::meshNormalTransform(mesh)) {
-                continue;
-            }
-            const auto uploaded = gpuMeshes.find(resourceKey(mesh.mesh));
-            if (uploaded == gpuMeshes.end() || uploaded->second.state != GpuMeshState::Resident) {
-                continue;
-            }
-            const auto lightFromLocal = detail::multiply(lightFromWorld, modelMatrixForMesh(mesh));
-            const auto& asset = uploaded->second;
-            const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
-            const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
-            const auto lod = geometryLodForMesh(mesh, frame.camera3D, swapchainResources.extent(), true, lodPixelsAtOneMeter);
-            for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
-                const auto& primitive = asset.primitives[index];
-                const auto& vertices = asset.drawVertices(index, currentFrame);
-                const auto indices = primitive.drawIndices(lod);
-                if (vertices.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0 ||
-                    (!asset.hasGpuPrimitive(index, currentFrame) &&
-                     !detail::shadowCasterBoundsVisible(lightFromLocal, primitive.bounds[currentFrame]))) {
-                    continue;
-                }
-                auto visible = detail::VisibleMeshIndexRanges::full(indices.count);
-                // Upload creates these bounds only for static, opaque full-detail index streams.
-                // Evaluate the caster in light clip space, independently of the viewing direction.
-                if (useRanges && indices.count == primitive.indexCount && !primitive.spatialIndexRanges.empty() &&
-                    lightFrustum.classify(detail::cameraBounds(primitive.bounds[currentFrame])) == detail::FrustumRelation::Intersecting) {
-                    visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, lightFrustum);
-                    if (visible.drawCount == 0) continue;
-                }
-                directionalShadowMap.drawMesh(command, lightFromLocal, vertices.buffer, indices.buffer, visible);
-                lastDirectionalShadowMeshIndexCount += visible.submittedIndices;
-                lastDirectionalShadowLodReducedIndices += primitive.indexCount - indices.count;
-                uploaded->second.lastTouchedFrame = frameSerial;
-                lastDirectionalShadowCasterDrawCount += visible.drawCount;
-                if (primitive.dynamicVertices) {
-                    lastDirectionalShadowDynamicCasterDrawCount += visible.drawCount;
-                }
-            }
-        }
-        directionalShadowMap.end(command);
-        deviceContext.endDebugRegion(command);
-        directionalShadowsReady = true;
     }
 
     void recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, const RenderFrameInfo& frame) {
@@ -1296,9 +502,13 @@ struct VulkanBackend::Impl final {
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(commandBuffer, &beginInfo);
         gpuTimers.begin(commandBuffer, currentFrame, frame.gpuTimingEnabled);
-        recordGpuSkinning(commandBuffer);
+        detail::recordGpuSkinning(deviceContext, commandBuffer, skinning, meshStore.resources(),
+            meshStore.pendingSkinning(), currentFrame, lastGpuSkinningDispatchCount, lastGpuSkinnedVertexCount);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterSkinning);
-        recordDirectionalShadows(commandBuffer, frame);
+        detail::recordDirectionalShadows(deviceContext, commandBuffer, directionalShadowMap, meshStore.resources(),
+            frame, swapchainResources.extent(), currentFrame, frameSerial, directionalShadowsPrepared,
+            {directionalShadowsReady, lastDirectionalShadowCasterDrawCount, lastDirectionalShadowDynamicCasterDrawCount,
+             lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices});
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterShadow);
 
         std::array<VkClearValue, 2> clearValues{};
@@ -1351,7 +561,7 @@ struct VulkanBackend::Impl final {
             {worldMeshEnvironmentShadowedPipeline, worldMeshEnvironmentShadowedPipelineLayout}};
         const detail::MeshPassInputs meshInputs{frame, swapchainResources.extent(), currentFrame, frameSerial,
             directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
-        const detail::MeshPassResources meshResources{gpuMeshes, materialTextureOwner, directionalShadowMap};
+        const detail::MeshPassResources meshResources{meshStore.resources(), materialTextureOwner, directionalShadowMap};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
             lastMaterialTextureDrawCount, lastMaterialFallbackDrawCount,
             loggedInvalidMeshTransform, loggedTexturedViewModel};
@@ -1409,17 +619,8 @@ struct VulkanBackend::Impl final {
         }
 
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
-        if (bloomPipeline && frame.debugView == RenderDebugView::Lit && frame.camera3D.enabled && std::isfinite(frame.bloomStrength) &&
-            frame.bloomStrength > 0.0F && std::isfinite(frame.bloomThreshold)) {
-            vkCmdEndRenderPass(commandBuffer);
-            bloom.downsample(commandBuffer, currentFrame, swapchainResources.image(imageIndex), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-            renderPassInfo.renderPass = renderTargets.hudPass();
-            renderPassInfo.clearValueCount = 0;
-            renderPassInfo.pClearValues = nullptr;
-            vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-            bloom.composite(commandBuffer, currentFrame, bloomPipeline, bloomPipelineLayout,
-                           std::clamp(frame.bloomStrength, 0.0F, 1.0F), std::clamp(frame.bloomThreshold, 0.0F, 0.99F));
-        }
+        detail::recordBloom(commandBuffer, bloom, bloomPipeline, bloomPipelineLayout,
+            currentFrame, swapchainResources.image(imageIndex), renderTargets.hudPass(), renderPassInfo, frame);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
         detail::recordDebugOverlay(deviceContext, commandBuffer, swapchainResources.extent(),
             {uiRectPipeline, uiRectPipelineLayout, uiLinePipeline, uiLinePipelineLayout},
@@ -1741,15 +942,15 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         if (frame.gpuTimingEnabled) impl_->gpuTimers.initialize(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->deviceContext.graphicsFamily());
         if (impl_->frameCapture) impl_->frameCapture->retire(impl_->currentFrame);
         impl_->gpuTimers.retire(impl_->deviceContext.device(), impl_->currentFrame);
-        impl_->processDeferredMeshDestroys();
-        impl_->processMeshUploadQueue(32);
+        impl_->meshStore.processDeferredMeshDestroys(impl_->frameSerial);
+        impl_->meshStore.processMeshUploadQueue(impl_->worldMeshPipeline != VK_NULL_HANDLE, 32, impl_->frameSerial);
         if (impl_->deviceContext.deviceLost()) {
             impl_->isReady = false;
             impl_->frameActive = false;
             ++impl_->skippedFrameCount;
             return;
         }
-        impl_->processDynamicMeshUpdates();
+        impl_->meshStore.processDynamicMeshUpdates(impl_->currentFrame);
         impl_->prepareDirectionalShadows(frame);
         impl_->prepareMaterialTextures(frame);
         if (frame.camera3D.enabled && frame.debugView == RenderDebugView::Lit && frame.bloomStrength > 0.0F && !impl_->triedBloom) {
@@ -1888,7 +1089,7 @@ void VulkanBackend::registerMeshResource(const MeshResourceView& resource) {
     if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
-    impl_->registerMeshResource(resource);
+    impl_->meshStore.registerMeshResource(resource, impl_->frameSerial);
 #else
     (void)resource;
 #endif
@@ -1901,7 +1102,7 @@ bool VulkanBackend::updateMeshResourceVertices(
     if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return false;
     }
-    return impl_->queueDynamicMeshUpdate(handle, meshData);
+    return impl_->meshStore.queueDynamicMeshUpdate(handle, meshData);
 #else
     (void)handle;
     (void)meshData;
@@ -1920,7 +1121,7 @@ bool VulkanBackend::supportsGpuSkinning() const {
 bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
                                               std::span<const animation::Mat4> palette) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return ready() && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
+    return ready() && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->meshStore.queueSkinnedMeshUpdate(handle, skinIndex, palette);
 #else
     (void)handle;
     (void)skinIndex;
@@ -1934,7 +1135,7 @@ void VulkanBackend::releaseMeshResource(MeshResourceHandle handle) {
     if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
-    impl_->releaseMeshResource(handle);
+    impl_->meshStore.releaseMeshResource(handle, impl_->frameSerial);
 #else
     (void)handle;
 #endif
@@ -1942,7 +1143,7 @@ void VulkanBackend::releaseMeshResource(MeshResourceHandle handle) {
 
 MeshResourceStats VulkanBackend::meshResourceStats() const {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->meshStats();
+    return impl_->meshStore.meshStats();
 #else
     return {};
 #endif
@@ -1956,9 +1157,9 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.cpuTimings = impl_->cpuTimings;
     stats.lastGpuSkinningDispatchCount = impl_->lastGpuSkinningDispatchCount;
     stats.lastGpuSkinnedVertexCount = impl_->lastGpuSkinnedVertexCount;
-    stats.gpuSkinningResidentBytes = impl_->gpuSkinningResidentBytes;
+    stats.gpuSkinningResidentBytes = impl_->meshStore.skinningResidentBytes();
     stats.gpuSkinningBudgetBytes = impl_->skinning.budgetBytes();
-    stats.gpuSkinningFallbackCount = impl_->gpuSkinningFallbackCount;
+    stats.gpuSkinningFallbackCount = impl_->meshStore.skinningFallbackCount();
     stats.lastUiGeometryDrawCount = impl_->lastUiGeometryDrawCount;
     stats.submittedFrames = impl_->submittedFrameCount;
     stats.skippedFrames = impl_->skippedFrameCount;
@@ -2035,8 +1236,7 @@ void VulkanBackend::shutdown() {
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     impl_->presentTiming.write(impl_->submittedFrameCount);
 #endif
-    impl_->destroyGpuMeshes();
-    impl_->bufferUploader.destroy(impl_->deviceContext);
+    impl_->meshStore.shutdown();
     impl_->skinning.destroy(impl_->deviceContext);
     impl_->materialTextureOwner.shutdown();
     impl_->materialTextureOwnerInitialized = false;
@@ -2071,19 +1271,12 @@ void VulkanBackend::shutdown() {
     impl_->cpuTimings = {};
     impl_->measuredCpuFrameCount = 0;
     impl_->skinning.resetAttempt();
-    impl_->gpuSkinningFallbackCount = 0;
     impl_->lastGpuSkinningDispatchCount = 0;
     impl_->lastGpuSkinnedVertexCount = 0;
     impl_->skippedFrameCount = 0;
     impl_->swapchainRecreateCount = 0;
     impl_->swapchainExtentMismatchCount = 0;
     impl_->pipelineBuildCounters = {};
-    impl_->gpuUploadAttemptCount = 0;
-    impl_->gpuUploadSuccessCount = 0;
-    impl_->gpuUploadFailureCount = 0;
-    impl_->gpuUploadQueueProcessedCount = 0;
-    impl_->gpuUploadRetireCount = 0;
-    impl_->gpuUploadDestroyedCount = 0;
     impl_->requestedSwapchainWidth = 0;
     impl_->requestedSwapchainHeight = 0;
     impl_->lastSkyDrawCount = 0;

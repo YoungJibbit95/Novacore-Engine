@@ -191,6 +191,41 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         menuCommand(e,keys,A::Delete,"Delete",e.object()!=nullptr);
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Transform")) {
+        auto& g=e.gizmo;
+        if (ImGui::MenuItem("Select",keys.label(A::SelectTool).c_str(),g.mode==GizmoMode::Select)) g.mode=GizmoMode::Select;
+        if (ImGui::MenuItem("Translate",keys.label(A::TranslateTool).c_str(),g.mode==GizmoMode::Translate)) g.mode=GizmoMode::Translate;
+        if (ImGui::MenuItem("Rotate mesh",keys.label(A::RotateTool).c_str(),g.mode==GizmoMode::Rotate)) g.mode=GizmoMode::Rotate;
+        if (ImGui::MenuItem("Scale",keys.label(A::ScaleTool).c_str(),g.mode==GizmoMode::Scale)) g.mode=GizmoMode::Scale;
+        ImGui::Separator();
+        if (ImGui::MenuItem("World",nullptr,!g.local,g.mode!=GizmoMode::Scale)) g.local=false;
+        if (ImGui::MenuItem("Local",nullptr,g.local,g.mode!=GizmoMode::Scale)) g.local=true;
+        if (g.mode==GizmoMode::Scale) ImGui::TextDisabled("Scale uses local axes (no shear)");
+        if (ImGui::BeginMenu("Translation snap")) {
+            for (const float step:{0.0F,0.125F,0.25F,0.5F,1.0F}) {
+                const auto label=step==0?std::string("Off"):std::to_string(step)+" m";
+                if (ImGui::MenuItem(label.c_str(),nullptr,g.translationStep==step)) g.translationStep=step;
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Angle snap")) {
+            for (const float step:{0.0F,5.0F,15.0F,30.0F,45.0F,90.0F}) {
+                const auto label=step==0?std::string("Off"):std::to_string(static_cast<int>(step))+" deg";
+                if (ImGui::MenuItem(label.c_str(),nullptr,g.angleStep==step)) g.angleStep=step;
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Scale snap")) {
+            for (const float step:{0.0F,0.05F,0.1F,0.25F,0.5F}) {
+                const auto label=step==0?std::string("Off"):std::to_string(step);
+                if (ImGui::MenuItem(label.c_str(),nullptr,g.scaleStep==step)) g.scaleStep=step;
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenu();
+    }
+    ImGui::TextDisabled("%s",e.gizmo.mode==GizmoMode::Select?"Select":e.gizmo.mode==GizmoMode::Translate?"Translate":
+        e.gizmo.mode==GizmoMode::Rotate?"Rotate":"Scale");
     const bool placementMenu=preview&&ImGui::BeginMenu("Placement");
     if (preview&&!placementMenu) probeStudioWidget(state,"placement-menu");
     if (placementMenu) {
