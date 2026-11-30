@@ -42,6 +42,10 @@ struct AnimationLayerDesc final {
 class AnimationRuntime final {
   public:
     [[nodiscard]] ValidationResult setSkeleton(const Skeleton& skeleton);
+    // The supplied skeleton must remain unchanged and outlive this runtime binding.
+    [[nodiscard]] ValidationResult setImmutableSkeleton(const Skeleton& skeleton);
+    [[nodiscard]] const GlobalPoseEvaluator* globalPoseEvaluator() const { return evaluator_ ? &*evaluator_ : nullptr; }
+    [[nodiscard]] bool evaluatePose(const LocalPose& pose, GlobalPose& out, ValidationResult* validation = nullptr) const;
     [[nodiscard]] ValidationResult play(const AnimationClip& clip, WrapMode wrapMode = WrapMode::Loop,
                                         float startTime = 0.0F, float playbackRate = 1.0F);
     [[nodiscard]] ValidationResult crossFade(const AnimationClip& clip, float durationSeconds,
@@ -76,8 +80,10 @@ class AnimationRuntime final {
     };
 
     [[nodiscard]] bool rebuildPose();
+    [[nodiscard]] ValidationResult bindSkeleton(const Skeleton& skeleton, bool immutable);
 
     const Skeleton* skeleton_ = nullptr;
+    std::optional<GlobalPoseEvaluator> evaluator_;
     Playback base_{};
     std::optional<Transition> transition_;
     std::vector<std::optional<AnimationLayerDesc>> layers_;

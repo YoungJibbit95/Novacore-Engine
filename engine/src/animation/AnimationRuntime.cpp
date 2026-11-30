@@ -236,13 +236,24 @@ RootMotionDelta extractRootMotionDelta(const AnimationClip& clip, const Skeleton
 }
 
 ValidationResult AnimationRuntime::setSkeleton(const Skeleton& skeleton) {
-    auto result = validateSkeleton(skeleton);
+    return bindSkeleton(skeleton, false);
+}
+
+ValidationResult AnimationRuntime::setImmutableSkeleton(const Skeleton& skeleton) {
+    return bindSkeleton(skeleton, true);
+}
+
+ValidationResult AnimationRuntime::bindSkeleton(const Skeleton& skeleton, bool immutable) {
+    std::optional<GlobalPoseEvaluator> evaluator;
+    if (immutable) evaluator.emplace();
+    auto result = evaluator ? evaluator->prepare(skeleton) : validateSkeleton(skeleton);
     if (!result.valid()) {
         lastError_ = firstError(result);
         return result;
     }
 
     skeleton_ = &skeleton;
+    evaluator_ = std::move(evaluator);
     base_ = {};
     transition_.reset();
     layers_.clear();
@@ -254,15 +265,27 @@ ValidationResult AnimationRuntime::setSkeleton(const Skeleton& skeleton) {
         }
     }
     localPose_ = makeBindPose(skeleton);
-    if (!evaluateGlobalPose(skeleton, localPose_, globalPose_)) {
+    if (!evaluatePose(localPose_, globalPose_)) {
         result.addError("skeleton", "bind pose could not be evaluated");
         lastError_ = firstError(result);
         skeleton_ = nullptr;
+        evaluator_.reset();
         return result;
     }
     rootMotionDelta_ = {};
     lastError_.clear();
     return result;
+}
+
+bool AnimationRuntime::evaluatePose(const LocalPose& pose, GlobalPose& out, ValidationResult* validation) const {
+    if (!skeleton_) {
+        if (validation) {
+            *validation = {};
+            validation->addError("skeleton", "runtime requires a valid skeleton before evaluating a pose");
+        }
+        return false;
+    }
+    return evaluator_ ? evaluator_->evaluate(pose, out, validation) : evaluateGlobalPose(*skeleton_, pose, out, validation);
 }
 
 ValidationResult AnimationRuntime::play(const AnimationClip& clip, WrapMode wrapMode, float startTime,
@@ -515,14 +538,12 @@ bool AnimationRuntime::rebuildPose() {
         evaluated = std::move(blended);
     }
 
-    GlobalPose global;
     ValidationResult validation;
-    if (!evaluateGlobalPose(*skeleton_, evaluated, global, &validation)) {
+    if (!evaluatePose(evaluated, globalPose_, &validation)) {
         lastError_ = firstError(validation);
         return false;
     }
     localPose_ = std::move(evaluated);
-    globalPose_ = std::move(global);
     return true;
 }
 
