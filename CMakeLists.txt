@@ -299,6 +299,10 @@ if(NOVACORE_BUILD_TESTS)
     target_link_libraries(novacore_studio_pipeline_probe PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_studio_pipeline_probe)
 
+    add_executable(novacore_surface_inspection_probe EXCLUDE_FROM_ALL tests/surface_inspection_probe.cpp)
+    target_link_libraries(novacore_surface_inspection_probe PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_surface_inspection_probe)
+
     add_executable(novacore_vulkan_transfer_completion_tests tests/vulkan_transfer_completion_tests.cpp)
     novacore_copy_mingw_runtime(novacore_vulkan_transfer_completion_tests)
     add_test(NAME novacore_vulkan_transfer_completion_tests COMMAND novacore_vulkan_transfer_completion_tests)
