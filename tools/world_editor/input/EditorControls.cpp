@@ -30,7 +30,7 @@ void EditorControls::release(platform::Window& window,const render::RenderCamera
 void EditorControls::suspend(platform::Window& window,EditorSession& e,const render::RenderCamera3D& camera) {
     routing_.stop();
     release(window,camera);
-    e.finishDrag(true); e.numericRow.reset(); e.pendingMesh.reset();
+    e.finishDrag(true); e.numericRow.reset(); e.pendingMesh.reset(); e.wall.cancel();
 }
 void EditorControls::update(platform::Window& window,EditorSession& e,render::RenderCamera3D& camera,
     const render::RenderCamera3D& shownCamera,const NativeInput& n,
@@ -45,6 +45,13 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     const InputContext context{valid,valid&&!ui.pointerBlocked&&layout.viewport().contains(mx,my),n.left,
         e.numericRow.has_value(),e.drag.has_value(),help_};
     const auto intent=routing_.update(bindings_,keys,context);
+    e.wall.hover.reset();
+    // Modal/focus/resize loss cancels an unfinished wall. Merely hovering
+    // a panel or editing a dimension is not a document mutation.
+    if (!available||!n.focused) e.wall.cancel();
+    if (e.wall.active&&valid&&!ui.pointerBlocked&&!help_&&!captured_&&!n.relative&&
+        !bindings_.cameraTriggerDown(keys)&&layout.viewport().contains(mx,my))
+        e.wall.hover=meshPlacementOnGrid(shownCamera,shownWidth,shownHeight,mx,my,0,e.placement.gridStep);
     if (intent.dragCancel) e.finishDrag(true);
     if (intent.cancelNumeric) e.numericRow.reset();
     if (intent.endCamera || !valid) release(window,camera);
@@ -72,10 +79,16 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (intent.numeric) numericInput(e,keys);
     if (intent.deselect) {
         if (e.pendingMesh) { e.pendingMesh.reset(); e.status="PLACEMENT CANCELLED"; }
+        else if (e.wall.active) { e.wall.leave(); e.status="CONSTRUCTION CANCELLED"; }
         else e.select({});
     }
     if (intent.click && !ui.pointerBlocked) {
         const bool sceneClick=ui.legacyPanels?!clickPanels(e,layout,mx,my):layout.viewport().contains(mx,my);
+        if (sceneClick&&e.wall.active) {
+            if (e.wall.hover) (void)wallClick(e,*e.wall.hover);
+            else e.status="CLICK A VISIBLE POINT ON THE CONSTRUCTION GRID";
+            return;
+        }
         if (sceneClick&&e.pendingMesh) {
             if (const auto point=meshPlacementPosition(e,meshes,shownCamera,shownWidth,shownHeight,mx,my))
                 (void)e.addMesh(e.pendingMesh->assetId,*point,e.placement.rotation());

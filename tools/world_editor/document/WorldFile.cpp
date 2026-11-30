@@ -23,7 +23,7 @@ bool EditorSession::load(const std::filesystem::path& path) {
     if (!file.eof() || file.bad()) { status = "MAP READ FAILED"; return false; }
     if (auto error = deserializeWorldJson(data, doc)) { status = *error; return false; }
     source=path; select({}); firstRow=0; history.clear(); cursor=0;
-    pendingMesh.reset(); ++documentGeneration;
+    pendingMesh.reset(); wall.cancel(); ++documentGeneration;
     revision=savedRevision=0; nextRevision=1; refreshDirty(); status="MAP LOADED"; return true;
 }
 
