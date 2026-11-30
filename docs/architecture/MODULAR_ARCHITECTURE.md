@@ -4,7 +4,7 @@
 
 <sub>[Engine handbook](../wiki/Home.md) · [Repository home](../../README.md)</sub>
 
-<p align="center"><img src="../branding/diagrams/architecture.svg" alt="Conceptual architecture system flow; see the technical text below" width="1040"></p>
+<p align="center"><img src="../branding/diagrams/architecture.svg" alt="Conceptual architecture system flow; see detailed technical text below" width="1040"></p>
 
 ## Purpose
 
@@ -117,6 +117,20 @@ Test targets are organized by subsystem under `tests/`.
 | Net | `engine/src/net`, `engine/include/novacore/net` | Client, Server, BitStream, Protocol, LocalDatagram, Loopback, SequenceBuffer, SnapshotReplication, Reconciliation, InterpolationBuffer, Types | Client.cpp, Server.cpp, BitStream.cpp, Protocol.cpp, LocalDatagram.cpp, Loopback.cpp, SnapshotReplication.cpp |
 | Sandbox | `engine/src/sandbox`, `engine/include/novacore/sandbox` | EngineSandbox | EngineSandbox.cpp |
 
+## Renderer capability boundary
+
+The first Phase B slice introduces a private capability-discovery module at
+`engine/src/render/vulkan/device/VulkanDeviceCapabilities.{hpp,cpp}`. It owns
+instance-extension queries, queue-family discovery, device eligibility and
+ranking, and surface capability/format/present-mode queries. Its selection
+result contains borrowed handles and values only, not backend state. The
+backend still owns instance, surface, device, queues and their destruction.
+Do not move those lifetimes or the studio's pending feature negotiation into
+this module without a separately validated ownership design.
+
+See `docs/recovery/PROGRESS.md` for exact implementation revisions, integration
+status, verification evidence and the next executable package.
+
 ## Public and Private API Boundaries
 
 Public headers (`engine/include/novacore/`):
@@ -152,6 +166,18 @@ The renderer executes at variable frequency; simulation always executes at a fix
 - Rendering consumes extracted data, not ECS/game state.
 - Deferred destruction preserves GPU synchronization and teardown contracts.
 - Destruction order, fence waits, memory visibility, and frame indexing are preserved during extraction.
+
+## World Editor Tool Boundary
+
+The optional World Editor lives under tools/world_editor, with its own CMake
+source list and private app, document, ui, viewport, platform and tests modules.
+It consumes Novacore::Engine only, including public world persistence and camera
+projection APIs. The project module validates generic playtest paths; project
+launchers own asset catalog checks and working-directory selection. Runtime
+world document types remain engine-owned and do not
+depend on editor state, UI, dialogs or game code. Game repositories own authored
+content, asset catalog semantics and runtime loading. Preserve the executable
+target/path and the native readiness and subprocess protocols during extraction.
 
 ## Adding New Engine Features
 
