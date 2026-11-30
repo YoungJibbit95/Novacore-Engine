@@ -13,6 +13,7 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/VulkanBackend.cpp
     engine/src/render/vulkan/passes/DebugOverlayPass.cpp
     engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
+    engine/src/render/vulkan/passes/mesh/MeshPass.cpp
     engine/src/render/vulkan/pipelines/SkinningPipeline.cpp
     engine/src/render/vulkan/presentation/VulkanRenderTargets.cpp
     engine/src/render/vulkan/presentation/VulkanSwapchain.cpp

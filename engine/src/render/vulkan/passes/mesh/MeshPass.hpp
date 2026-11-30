@@ -1,0 +1,50 @@
+#pragma once
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "../../resources/mesh/GpuMeshResources.hpp"
+#include "../../../RenderMath.hpp"
+#include "../../../VulkanDirectionalShadowMap.hpp"
+
+namespace novacore::render::detail {
+class VulkanDeviceContext;
+
+struct MeshPassPipeline {
+    VkPipeline pipeline;
+    VkPipelineLayout layout;
+};
+struct MeshPassPipelines {
+    MeshPassPipeline base, shadowed, textured, texturedShadowed, environment, environmentShadowed;
+};
+struct MeshPassInputs {
+    const RenderFrameInfo& frame;
+    VkExtent2D extent;
+    std::uint32_t currentFrame;
+    std::uint64_t frameSerial;
+    bool directionalShadowsPrepared;
+    bool materialTexturesPrepared;
+    bool skyEnvironmentPrepared;
+};
+struct MeshPassResources {
+    GpuMeshResourceMap& meshes;
+    const VulkanMaterialTextures& textures;
+    const VulkanDirectionalShadowMap& shadows;
+};
+struct MeshPassDiagnostics {
+    WorldMeshVisibilityStats& visibility;
+    std::size_t& environmentDraws;
+    std::size_t& texturedDraws;
+    std::size_t& fallbackDraws;
+    bool& loggedInvalidTransform;
+    bool& loggedTexturedViewModel;
+};
+
+// No allocation ownership or submission. The coordinator owns the active render
+// pass and orders world, environment, viewmodel, lines and UI.
+void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs,
+    RenderMeshLayer layer, const Mat4& viewProjection, const MeshPassPipelines& pipelines,
+    MeshPassResources resources, MeshPassDiagnostics diagnostics);
+void recordViewModel(VulkanDeviceContext& deviceContext, VkCommandBuffer commandBuffer,
+    const MeshPassInputs& inputs, const MeshPassPipelines& pipelines, MeshPassResources resources,
+    MeshPassDiagnostics diagnostics, MeshPassPipeline lightImpulses);
+
+} // namespace novacore::render::detail
+#endif

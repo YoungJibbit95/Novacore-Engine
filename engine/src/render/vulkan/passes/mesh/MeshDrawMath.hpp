@@ -1,0 +1,91 @@
+#pragma once
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "../../../CameraMath.hpp"
+#include "../../../GeometryLod.hpp"
+#include <vulkan/vulkan.h>
+#include <cmath>
+
+namespace novacore::render::detail::mesh_draw {
+
+// Identical transform and LOD arithmetic shared by the color and shadow passes.
+[[nodiscard]] inline Mat4 translation(novacore::math::Vec3 value) {
+    Mat4 result = identity();
+    result.at(0, 3) = value.x;
+    result.at(1, 3) = value.y;
+    result.at(2, 3) = value.z;
+    return result;
+}
+
+[[nodiscard]] inline Mat4 scale(novacore::math::Vec3 value) {
+    Mat4 result{};
+    result.at(0, 0) = value.x;
+    result.at(1, 1) = value.y;
+    result.at(2, 2) = value.z;
+    result.at(3, 3) = 1.0F;
+    return result;
+}
+
+[[nodiscard]] inline Mat4 rotationY(float yawDegrees) {
+    const float yaw = detail::renderDegreesToRadians(yawDegrees);
+    const float s = std::sin(yaw);
+    const float c = std::cos(yaw);
+
+    Mat4 result = identity();
+    result.at(0, 0) = c;
+    result.at(0, 2) = s;
+    result.at(2, 0) = -s;
+    result.at(2, 2) = c;
+    return result;
+}
+
+[[nodiscard]] inline Mat4 rotationX(float pitchDegrees) {
+    const float pitch = detail::renderDegreesToRadians(pitchDegrees);
+    const float s = std::sin(pitch);
+    const float c = std::cos(pitch);
+
+    Mat4 result = identity();
+    result.at(1, 1) = c;
+    result.at(1, 2) = -s;
+    result.at(2, 1) = s;
+    result.at(2, 2) = c;
+    return result;
+}
+
+[[nodiscard]] inline Mat4 rotationZ(float rollDegrees) {
+    const float roll = detail::renderDegreesToRadians(rollDegrees);
+    const float s = std::sin(roll);
+    const float c = std::cos(roll);
+
+    Mat4 result = identity();
+    result.at(0, 0) = c;
+    result.at(0, 1) = -s;
+    result.at(1, 0) = s;
+    result.at(1, 1) = c;
+    return result;
+}
+
+[[nodiscard]] inline Mat4 meshRotation(const RenderMesh3D& mesh) {
+    return multiply(
+        rotationY(mesh.yawDegrees),
+        multiply(rotationX(mesh.pitchDegrees), rotationZ(mesh.rollDegrees)));
+}
+
+[[nodiscard]] inline Mat4 modelMatrixForMesh(const RenderMesh3D& mesh) {
+    return multiply(translation(mesh.position), multiply(meshRotation(mesh), scale(mesh.scale)));
+}
+
+[[nodiscard]] inline detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
+                                                     VkExtent2D extent, bool shadow, float& pixelsAtOneMeter) {
+    if (!(mesh.geometryLodHeightMeters > 0.0F)) return detail::GeometryLod::Full;
+    if (pixelsAtOneMeter == 0.0F) {
+        const auto projection = detail::cameraProjection(camera, extent.width, extent.height);
+        pixelsAtOneMeter = static_cast<float>(extent.height) / (2.0F * projection.verticalRayScale);
+    }
+    const auto center = mesh.position + math::Vec3{0.0F, mesh.geometryLodHeightMeters * 0.5F, 0.0F};
+    return detail::geometryLodForCoverage(center - camera.position, mesh.geometryLodHeightMeters,
+                                          pixelsAtOneMeter, shadow);
+}
+
+
+} // namespace novacore::render::detail::mesh_draw
+#endif

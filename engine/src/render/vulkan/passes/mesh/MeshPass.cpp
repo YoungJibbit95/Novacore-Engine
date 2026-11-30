@@ -1,0 +1,256 @@
+#include "MeshPass.hpp"
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "MeshDrawMath.hpp"
+#include "../environment/EnvironmentPass.hpp"
+#include "../../VulkanShaderInterfaces.hpp"
+#include "../../device/VulkanDeviceContext.hpp"
+#include "../../../MeshLighting.hpp"
+#include "../../../VulkanMeshBindings.hpp"
+#include "novacore/core/Log.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+
+namespace novacore::render::detail {
+namespace {
+[[nodiscard]] std::array<float, 4> packedMaterialResponse(
+    const RenderWorldLighting& lighting,
+    const RenderMaterialFallback& material,
+    const assets::GltfMaterialData* gltfMaterial) {
+    const auto safeMaterial = sanitizeRenderMaterialFallback(material);
+    return {
+        std::clamp(lighting.rimIntensity * safeMaterial.rimScale, 0.0F, 1.0F),
+        std::clamp(lighting.specularIntensity * safeMaterial.specularScale, 0.0F, 1.0F),
+        gltfMaterial == nullptr ? 0.08F : std::clamp(gltfMaterial->metallicFactor, 0.0F, 1.0F),
+        gltfMaterial == nullptr ? 0.72F : std::clamp(gltfMaterial->roughnessFactor, 0.04F, 1.0F),
+    };
+}
+
+[[nodiscard]] WorldMeshPushConstants pushConstantsForMesh(
+    const Mat4& worldViewProjection,
+    const RenderMesh3D& mesh,
+    const detail::MeshNormalTransform& normalTransform,
+    const RenderWorldLighting& lighting,
+    std::array<float, 4> color,
+    const assets::GltfMaterialData* gltfMaterial) {
+    const auto response = packedMaterialResponse(lighting, mesh.material, gltfMaterial);
+    return WorldMeshPushConstants{
+        worldViewProjection.value,
+        color,
+        normalTransform.rotation,
+        normalTransform.inverseScale,
+        detail::packLightDirection(lighting.sunDirection),
+        {
+            detail::packLightDirection(lighting.fillDirection),
+            detail::packUnitPair(
+                std::clamp(lighting.ambientIntensity, 0.02F, 0.95F),
+                std::clamp(lighting.fillIntensity, 0.0F, 1.0F)),
+            detail::packUnitPair(response[0], response[1]),
+            detail::packUnitPair(response[2], response[3]),
+        },
+    };
+}
+
+} // namespace
+
+using mesh_draw::modelMatrixForMesh;
+using mesh_draw::geometryLodForMesh;
+
+void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs,
+    RenderMeshLayer layer, const Mat4& viewProjection, const MeshPassPipelines& pipelines,
+    MeshPassResources resources, MeshPassDiagnostics diagnostics) {
+    const auto& frame = inputs.frame;
+    const bool shadowed = inputs.directionalShadowsPrepared && layer == RenderMeshLayer::World;
+    const bool world = layer == RenderMeshLayer::World;
+    const bool cull = world && frame.worldMeshFrustumCulling;
+    const auto worldFrustum = cull ? detail::cameraFrustum(viewProjection) : detail::CameraFrustum{};
+    detail::VulkanMeshBindings bindings;
+    float lodPixelsAtOneMeter = 0.0F;
+    for (const auto& mesh : frame.worldMeshes) {
+        if (mesh.layer != layer || !mesh.mesh.isValid()) {
+            continue;
+        }
+        const auto normalTransform = detail::meshNormalTransform(mesh);
+        if (!normalTransform) {
+            if (!diagnostics.loggedInvalidTransform) {
+                core::logWarning(
+                    "render", "Mesh draw skipped: non-finite rotation or singular/non-finite instance scale");
+                diagnostics.loggedInvalidTransform = true;
+            }
+            continue;
+        }
+
+        const auto uploaded = resources.meshes.find(resourceKey(mesh.mesh));
+        if (uploaded == resources.meshes.end() || uploaded->second.state != GpuMeshState::Resident) {
+            continue;
+        }
+        const auto model = modelMatrixForMesh(mesh);
+        const auto& asset = uploaded->second;
+        // Bind and older CPU bounds cannot enclose a newly computed palette.
+        const auto relation = cull && !asset.hasGpuPose(inputs.currentFrame)
+            ? worldFrustum.classify(detail::worldCameraBounds(asset.cameraBounds[inputs.currentFrame], model))
+            : detail::FrustumRelation::Inside;
+        if (world) {
+            ++diagnostics.visibility.residentInstances;
+            diagnostics.visibility.candidatePrimitives += asset.primitives.size();
+            if (relation == detail::FrustumRelation::Outside) {
+                ++diagnostics.visibility.culledInstances;
+                diagnostics.visibility.culledPrimitives += asset.primitives.size();
+                continue;
+            }
+        }
+        const auto clip = multiply(viewProjection, model);
+        // Resolve partial, multi-primitive assets in local space. All
+        // primitives share these planes and the MVP used by the shader.
+        const bool testPrimitives = relation == detail::FrustumRelation::Intersecting &&
+            (asset.primitives.size() > 1 || (frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges));
+        const auto localFrustum = testPrimitives ? detail::cameraFrustum(clip) : detail::CameraFrustum{};
+        const auto culledBefore = diagnostics.visibility.culledPrimitives;
+        uploaded->second.lastTouchedFrame = inputs.frameSerial;
+        const auto& materials = uploaded->second.materialTextures;
+        const bool prepared = inputs.materialTexturesPrepared && materials;
+        const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, inputs.extent, false, lodPixelsAtOneMeter)
+                               : detail::GeometryLod::Full;
+
+        for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
+            const auto& primitive = asset.primitives[index];
+            const auto& vertexBuffer = asset.drawVertices(index, inputs.currentFrame);
+            const auto indices = primitive.drawIndices(lod);
+            if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
+                continue;
+            }
+            const auto primitiveRelation = testPrimitives
+                ? localFrustum.classify(detail::cameraBounds(primitive.bounds[inputs.currentFrame]))
+                : detail::FrustumRelation::Inside;
+            if (primitiveRelation == detail::FrustumRelation::Outside) {
+                ++diagnostics.visibility.culledPrimitives;
+                continue;
+            }
+            detail::VisibleMeshIndexRanges visible;
+            if (indices.count == primitive.indexCount && primitiveRelation == detail::FrustumRelation::Intersecting &&
+                frame.worldMeshRangeCulling && !primitive.spatialIndexRanges.empty() && mesh.color[3] >= 1.0F) {
+                visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, localFrustum);
+                diagnostics.visibility.culledRangeIndices += primitive.indexCount - visible.submittedIndices;
+                if (visible.drawCount == 0) {
+                    ++diagnostics.visibility.culledPrimitives;
+                    continue;
+                }
+            } else {
+                visible = detail::VisibleMeshIndexRanges::full(indices.count);
+            }
+
+            const bool hasMaps = prepared && resources.textures.hasTextures(*materials, primitive.materialIndex);
+            // Keep factor-only arms, sights and unsupported viewmodel materials on their existing presentation.
+            const bool textured = prepared && (layer == RenderMeshLayer::World || hasMaps);
+            const bool environment = textured && inputs.skyEnvironmentPrepared;
+            const auto layout =
+                environment ? (shadowed ? pipelines.environmentShadowed.layout : pipelines.environment.layout) :
+                textured ? (shadowed ? pipelines.texturedShadowed.layout : pipelines.textured.layout)
+                         : (shadowed ? pipelines.shadowed.layout : pipelines.base.layout);
+            const auto pipeline =
+                environment ? (shadowed ? pipelines.environmentShadowed.pipeline : pipelines.environment.pipeline) :
+                textured ? (shadowed ? pipelines.texturedShadowed.pipeline : pipelines.textured.pipeline)
+                         : (shadowed ? pipelines.shadowed.pipeline : pipelines.base.pipeline);
+            bindings.apply(commandBuffer, inputs.currentFrame, layer, pipeline, layout, resources.textures,
+                           resources.shadows, environment, shadowed, textured ? materials.get() : nullptr,
+                           primitive.materialIndex, mesh);
+            const assets::GltfMaterialData* gltfMaterial = nullptr;
+            auto primitiveColor = mesh.color;
+            if (primitive.materialIndex >= 0 &&
+                static_cast<std::size_t>(primitive.materialIndex) < uploaded->second.materials.size()) {
+                gltfMaterial = &uploaded->second.materials[static_cast<std::size_t>(primitive.materialIndex)];
+                for (std::size_t component = 0; component < primitiveColor.size(); ++component) {
+                    primitiveColor[component] *= gltfMaterial->baseColorFactor[component];
+                }
+                if (!textured && frame.debugView == RenderDebugView::Lit) {
+                    primitiveColor[0] =
+                        std::clamp(primitiveColor[0] + gltfMaterial->emissiveFactor.x * 0.35F, 0.0F, 1.0F);
+                    primitiveColor[1] =
+                        std::clamp(primitiveColor[1] + gltfMaterial->emissiveFactor.y * 0.35F, 0.0F, 1.0F);
+                    primitiveColor[2] =
+                        std::clamp(primitiveColor[2] + gltfMaterial->emissiveFactor.z * 0.35F, 0.0F, 1.0F);
+                }
+            }
+            const auto constants = pushConstantsForMesh(
+                clip,
+                mesh,
+                *normalTransform,
+                frame.lighting,
+                primitiveColor,
+                gltfMaterial);
+            vkCmdPushConstants(commandBuffer, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               static_cast<std::uint32_t>(sizeof(WorldMeshPushConstants)), &constants);
+
+            const VkBuffer vertexBuffers[] = {vertexBuffer.buffer};
+            const VkDeviceSize offsets[] = {0};
+            vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
+            vkCmdBindIndexBuffer(commandBuffer, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+            for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
+                const auto& range = visible.ranges[draw];
+                vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, 0);
+            }
+            if (world) diagnostics.visibility.lodReducedIndices += primitive.indexCount - indices.count;
+            if (world) {
+                diagnostics.visibility.indexedDraws += visible.drawCount;
+                diagnostics.visibility.submittedIndices += visible.submittedIndices;
+            }
+            if (environment) {
+                diagnostics.environmentDraws += visible.drawCount;
+            }
+            if (frame.materialTexturesEnabled) {
+                if (hasMaps) {
+                    diagnostics.texturedDraws += visible.drawCount;
+                    if (layer == RenderMeshLayer::ViewModel && !diagnostics.loggedTexturedViewModel) {
+                        core::logInfo("render", "Vulkan textured viewmodel draw: " + uploaded->second.assetId);
+                        diagnostics.loggedTexturedViewModel = true;
+                    }
+                }
+                if (!textured || resources.textures.usesFallback(*uploaded->second.materialTextures,
+                                                                   primitive.materialIndex)) {
+                    diagnostics.fallbackDraws += visible.drawCount;
+                }
+            }
+        }
+        if (testPrimitives && diagnostics.visibility.culledPrimitives - culledBefore == asset.primitives.size()) {
+            ++diagnostics.visibility.culledInstances;
+        }
+    }
+    if (world) {
+        diagnostics.visibility.pipelineBinds = bindings.pipelineBinds;
+        diagnostics.visibility.descriptorBinds = bindings.descriptorBinds;
+    }
+}
+
+void recordViewModel(VulkanDeviceContext& deviceContext, VkCommandBuffer commandBuffer,
+    const MeshPassInputs& inputs, const MeshPassPipelines& pipelines, MeshPassResources resources,
+    MeshPassDiagnostics diagnostics, MeshPassPipeline lightImpulses) {
+    const auto& frame = inputs.frame;
+    if (!pipelines.base.pipeline || !frame.camera3D.enabled) return;
+    const bool hasViewModel = std::ranges::any_of(frame.worldMeshes, [](const RenderMesh3D& mesh) {
+        return mesh.layer == RenderMeshLayer::ViewModel;
+    });
+    if (!hasViewModel && !std::ranges::any_of(frame.lightImpulses, [](const RenderLightImpulse3D& impulse) {
+            return impulse.layer == RenderMeshLayer::ViewModel;
+        })) return;
+    deviceContext.beginDebugRegion(commandBuffer, "View Model", {0.94F, 0.62F, 0.20F, 1.0F});
+    VkClearAttachment depthClear{};
+    depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    depthClear.clearValue.depthStencil = {1.0F, 0};
+    VkClearRect clearRect{};
+    clearRect.rect = VkRect2D{{0, 0}, inputs.extent};
+    clearRect.layerCount = 1;
+    vkCmdClearAttachments(commandBuffer, 1, &depthClear, 1, &clearRect);
+
+    const auto camera = detail::viewModelCamera(frame.camera3D);
+    if (hasViewModel) {
+        recordMeshLayer(commandBuffer, inputs, RenderMeshLayer::ViewModel,
+            cameraViewProjection(camera, inputs.extent.width, inputs.extent.height), pipelines, resources, diagnostics);
+    }
+    detail::recordLightImpulses(deviceContext, commandBuffer, inputs.extent,
+        lightImpulses.pipeline, lightImpulses.layout, camera, frame.lightImpulses, RenderMeshLayer::ViewModel);
+    deviceContext.endDebugRegion(commandBuffer);
+}
+
+} // namespace novacore::render::detail
+#endif
