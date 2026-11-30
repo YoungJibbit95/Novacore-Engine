@@ -108,6 +108,8 @@ add_library(novacore_engine
     engine/src/render/vulkan/presentation/VulkanSwapchain.cpp
     engine/src/render/vulkan/presentation/VulkanRenderTargets.cpp
     engine/src/render/vulkan/resources/VulkanBufferOperations.cpp
+    engine/src/render/vulkan/resources/VulkanTransferCommands.cpp
+    engine/src/render/vulkan/resources/VulkanBufferUploader.cpp
     engine/src/render/VulkanRuntime.cpp
     engine/src/sandbox/EngineSandbox.cpp
 )
@@ -283,6 +285,10 @@ enable_testing()
 include(cmake/Physics.cmake)
 
 if(NOVACORE_BUILD_TESTS)
+    add_executable(novacore_studio_upload_probe EXCLUDE_FROM_ALL tests/studio_upload_probe.cpp)
+    target_link_libraries(novacore_studio_upload_probe PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_studio_upload_probe)
+
     add_executable(novacore_studio_swapchain_probe EXCLUDE_FROM_ALL tests/studio_swapchain_probe.cpp)
     target_link_libraries(novacore_studio_swapchain_probe PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_studio_swapchain_probe)

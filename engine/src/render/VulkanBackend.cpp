@@ -7,6 +7,7 @@
 #include "vulkan/presentation/VulkanSwapchain.hpp"
 #include "vulkan/presentation/VulkanRenderTargets.hpp"
 #include "vulkan/resources/VulkanBufferOperations.hpp"
+#include "vulkan/resources/VulkanBufferUploader.hpp"
 #include "vulkan/resources/TransferCompletion.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
@@ -592,6 +593,7 @@ struct VulkanBackend::Impl final {
     VkPipelineLayout uiLinePipelineLayout = VK_NULL_HANDLE;
     VkPipeline uiLinePipeline = VK_NULL_HANDLE;
     VkCommandPool commandPool = VK_NULL_HANDLE;
+    detail::VulkanBufferUploader bufferUploader;
     std::array<VkCommandBuffer, kMaxFramesInFlight> commandBuffers{};
     std::array<VkSemaphore, kMaxFramesInFlight> imageAvailable{};
     std::array<VkFence, kMaxFramesInFlight> inFlight{};
@@ -813,7 +815,7 @@ struct VulkanBackend::Impl final {
             if (indices.size() > std::numeric_limits<std::uint32_t>::max() ||
                 indices.size() % 3 || indices.size() >= precedingCount ||
                 std::ranges::any_of(indices, [&](auto index) { return index >= source.positions.size(); })) return {};
-            if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, indices.data(), indices.size() * sizeof(indices.front()),
+            if (!bufferUploader.upload(deviceContext, commandPool, indices.data(), indices.size() * sizeof(indices.front()),
                     VK_BUFFER_USAGE_INDEX_BUFFER_BIT, shared->buffers[level])) return {};
             shared->counts[level] = static_cast<std::uint32_t>(indices.size());
             precedingCount = indices.size();
@@ -862,7 +864,7 @@ struct VulkanBackend::Impl final {
                     return false;
                 }
             }
-        } else if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, 
+        } else if (!bufferUploader.upload(deviceContext, commandPool, 
                        vertices.data(),
                        vertexBytes,
                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
@@ -870,7 +872,7 @@ struct VulkanBackend::Impl final {
             return false;
         }
         outPrimitive.sharedIndexLods = uploadSharedIndexLods(source);
-        if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, 
+        if (!bufferUploader.upload(deviceContext, commandPool, 
                 source.indices.data(),
                 indexBytes,
                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
@@ -958,7 +960,7 @@ struct VulkanBackend::Impl final {
         auto stream = std::shared_ptr<SharedGpuBindStream>(new SharedGpuBindStream{}, release);
         stream->source = std::shared_ptr<const assets::GltfPrimitiveData>(mesh, &source);
         stream->requiredJoints = *requiredJoints;
-        if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, vertices.data(), vertices.size() * sizeof(vertices.front()),
+        if (!bufferUploader.upload(deviceContext, commandPool, vertices.data(), vertices.size() * sizeof(vertices.front()),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, stream->buffer, available)) return {};
         gpuSkinningResidentBytes += stream->buffer.allocationBytes;
         gpuBindStreams[&source] = stream;
@@ -2725,6 +2727,7 @@ void VulkanBackend::shutdown() {
     impl_->presentTiming.write(impl_->submittedFrameCount);
 #endif
     impl_->destroyGpuMeshes();
+    impl_->bufferUploader.destroy(impl_->deviceContext);
     impl_->skinning.destroy(impl_->deviceContext);
     impl_->materialTextureOwner.shutdown();
     impl_->materialTextureOwnerInitialized = false;
