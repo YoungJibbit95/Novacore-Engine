@@ -1,17 +1,17 @@
 #pragma once
 
 struct SDL_Process;
-namespace novacore::platform { class Window; }
+namespace novacore::platform { class Window; class InputSnapshot; }
 namespace novacore::editor {
 struct EditorSession;
 
 struct NativeInput {
-    bool focused=false, minimized=false, left=false, right=false;
+    bool focused=false, minimized=false, left=false, relative=false;
     unsigned width=0,height=0,pixelWidth=0,pixelHeight=0;
-    float mouseX=0,mouseY=0,forward=0,strafe=0,vertical=0;
+    float mouseX=0,mouseY=0;
 };
 
-NativeInput nativeInput(platform::Window& window);
+NativeInput nativeInput(platform::Window& window,platform::InputSnapshot& keys);
 
 // Native file dialogs and game subprocess are owned here. Destroy before
 // destroying the window; only the render thread applies document changes.

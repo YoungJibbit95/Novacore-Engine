@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.27)
+project(NovaCoreInstalledConsumer LANGUAGES CXX)
+find_package(Novacore CONFIG REQUIRED)
+add_executable(novacore_installed_consumer main.cpp)
+target_link_libraries(novacore_installed_consumer PRIVATE Novacore::Engine)
+enable_testing()
+add_test(NAME novacore_installed_consumer COMMAND novacore_installed_consumer)

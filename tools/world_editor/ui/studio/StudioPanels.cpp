@@ -1,0 +1,210 @@
+#include "ui/studio/StudioPanels.hpp"
+#include "ui/studio/StudioNumericField.hpp"
+#include "document/EditorSession.hpp"
+#include "input/EditorCommands.hpp"
+#include "input/EditorKeymap.hpp"
+#include "imgui.h"
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace novacore::editor {
+namespace {
+using A=EditorAction;
+using namespace world;
+void probe(StudioPanelState& state,std::string id) {
+    if (!state.probe||!ImGui::IsItemVisible()) return;
+    const auto p=ImGui::GetItemRectMin(),q=ImGui::GetItemRectMax();
+    const auto origin=ImGui::GetMainViewport()->Pos;
+    state.probes.push_back({std::move(id),{p.x-origin.x,p.y-origin.y,q.x-p.x,q.y-p.y}});
+}
+bool menuCommand(EditorSession& e,const EditorKeymap& keys,A action,const char* label,bool enabled=true) {
+    if (!ImGui::MenuItem(label,keys.label(action).c_str(),false,enabled)) return false;
+    return executeDocumentCommand(e,action);
+}
+void labelValue(const char* name,std::string_view value) {
+    ImGui::TextDisabled("%s",name);
+    ImGui::TextUnformatted(value.data(),value.data()+value.size());
+}
+std::string pathLabel(const std::filesystem::path& path) {
+    if (path.empty()) return "Not yet saved";
+    const auto u=path.u8string(); return {u.begin(),u.end()};
+}
+std::string folded(std::string_view s) {
+    std::string out(s);
+    for (char& c:out) if (c>='A'&&c<='Z') c=static_cast<char>(c-'A'+'a');
+    return out;
+}
+void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
+    if (ImGui::Begin("Scene Hierarchy",nullptr,ImGuiWindowFlags_NoCollapse)) {
+        ImGui::BeginDisabled(!enabled);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##search","Search names or IDs...",state.search.data(),state.search.size());
+        probe(state,"hierarchy-search");
+        const auto query=folded(state.search.data());
+        std::vector<std::size_t> matches;
+        if (!query.empty()) {
+            for (std::size_t i=0;i<e.doc.objects.size();++i) {
+                const auto& o=e.doc.objects[i];
+                if (folded(o.name).find(query)!=std::string::npos||
+                    folded(o.id).find(query)!=std::string::npos) matches.push_back(i);
+            }
+        }
+        const auto count=query.empty()?e.doc.objects.size():matches.size();
+        ImGui::TextDisabled("%zu / %zu objects",count,e.doc.objects.size());
+        ImGui::Separator();
+        if (ImGui::BeginChild("##objects",{0,0},ImGuiChildFlags_None)) {
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(count));
+            while (clipper.Step()) for (int i=clipper.DisplayStart;i<clipper.DisplayEnd;++i) {
+                const auto& o=e.doc.objects[query.empty()?static_cast<std::size_t>(i):matches[static_cast<std::size_t>(i)]];
+                ImGui::PushID(o.id.c_str());
+                std::string name=std::holds_alternative<WorldBox>(o.data)?"[Box] ":
+                    (std::holds_alternative<WorldMarker>(o.data)?"[Marker] ":"[Asset] ");
+                name+=o.name.empty()?o.id:o.name;
+                std::replace(name.begin(),name.end(),'#','?');
+                if (ImGui::Selectable(name.c_str(),o.id==e.selected)) e.select(o.id);
+                if (state.probe) probe(state,"object."+o.id);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",o.id.c_str());
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
+    if (ImGui::Begin("Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
+        ImGui::BeginDisabled(!enabled);
+        if (const auto* object=e.object()) {
+            ImGui::PushID(object->id.c_str());
+            ImGui::TextWrapped("%s",object->name.c_str());
+            labelValue("Persistent ID",object->id);
+            ImGui::Separator();
+            if (ImGui::CollapsingHeader("Transform",ImGuiTreeNodeFlags_DefaultOpen)) {
+                constexpr std::array<const char*,6> labels{"Position X","Position Y","Position Z","Half size X","Half size Y","Half size Z"};
+                const bool box=std::holds_alternative<WorldBox>(object->data);
+                for (unsigned i=0;i<(box?6U:3U);++i) {
+                    const float committed=*EditorSession::component(*e.object(),i);
+                    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.46F);
+                    if (const auto value=studioNumericField(labels[i],committed)) e.setValue(i,*value);
+                    if (state.probe) probe(state,"transform."+std::to_string(i)+"."+object->id);
+                }
+                ImGui::TextDisabled("Enter to apply; Esc to cancel.");
+            }
+            if (const auto* b=std::get_if<WorldBox>(&object->data)) {
+                if (ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
+                    bool blocking=b->blocksMovement;
+                    if (ImGui::Checkbox("Blocks movement",&blocking)) e.toggleCollision();
+                    if (state.probe) probe(state,"collision."+object->id);
+                    ImGui::TextDisabled("Axis-aligned box");
+                }
+            } else if (const auto* asset=std::get_if<WorldAssetReference>(&object->data)) {
+                labelValue("Asset reference",asset->assetId);
+                ImGui::TextWrapped("Mesh placement is not supported yet.");
+            } else if (const auto* marker=std::get_if<WorldMarker>(&object->data)) {
+                labelValue("Marker type",marker->type);
+            }
+            ImGui::PopID();
+        } else {
+            ImGui::TextWrapped("Select an object in the hierarchy or viewport to edit its properties.");
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,bool navigating) {
+    if (ImGui::Begin("Project",nullptr,ImGuiWindowFlags_NoCollapse)) {
+        ImGui::Text("World: %s%s",e.doc.id.c_str(),e.dirty?" *":"");
+        ImGui::TextDisabled("%s",e.dirty?"Unsaved changes":"No unsaved changes");
+        ImGui::SameLine(); ImGui::TextDisabled("| %zu objects",e.doc.objects.size());
+        ImGui::TextWrapped("%s",pathLabel(e.source).c_str());
+        ImGui::BeginDisabled(!enabled);
+        if (ImGui::Button("Add Box")) (void)executeDocumentCommand(e,A::AddBox);
+        probe(state,"add-box");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!e.object());
+        if (ImGui::Button("Duplicate")) (void)executeDocumentCommand(e,A::Duplicate);
+        ImGui::SameLine();
+        if (ImGui::Button("Delete")) (void)executeDocumentCommand(e,A::Delete);
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        ImGui::TextColored({0.58F,0.80F,0.68F,1},"%s",e.status.c_str());
+        const auto hold=keys.label(A::Camera)+" / "+keys.label(A::CameraAlternate);
+        ImGui::TextWrapped("%s",navigating?("Camera mode - release "+hold+" to edit").c_str():
+            ("Hold "+hold+" in viewport to fly. "+keys.label(A::Focus)+" focuses selection.").c_str());
+    }
+    ImGui::End();
+}
+void shortcuts(const EditorKeymap& keys,StudioPanelState& state) {
+    if (!state.help) return;
+    ImGui::SetNextWindowSize({440,460},ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Keyboard Shortcuts",&state.help,ImGuiWindowFlags_NoDocking)) {
+        ImGui::TextWrapped("Camera and editing modes are separate. Escape cancels the current edit.");
+        ImGui::Separator();
+        if (ImGui::BeginTable("##bindings",2,ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg)) {
+            for (std::size_t i=0;i<static_cast<std::size_t>(A::Count);++i) {
+                auto action=static_cast<A>(i);
+                const auto name=EditorKeymap::name(action);
+                ImGui::TableNextRow(); ImGui::TableNextColumn();
+                ImGui::TextUnformatted(name.data(),name.data()+name.size());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(keys.label(action).c_str());
+            }
+            ImGui::EndTable();
+        }
+        if (ImGui::Button("Close")) state.help=false;
+    }
+    ImGui::End();
+}
+} // namespace
+
+void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled) {
+    if (!ImGui::BeginMainMenuBar()) return;
+    ImGui::TextColored({0.75F,0.65F,0.98F,1},"NOVACORE STUDIO");
+    ImGui::Separator();
+    ImGui::TextDisabled("Map Design"); ImGui::Separator();
+    ImGui::BeginDisabled(!enabled||state.help);
+    if (ImGui::BeginMenu("File")) {
+        menuCommand(e,keys,A::Open,"Open...");
+        menuCommand(e,keys,A::Save,"Save");
+        menuCommand(e,keys,A::SaveAs,"Save As...");
+        menuCommand(e,keys,A::Reload,"Reload",!e.dirty&&!e.source.empty());
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit")) {
+        menuCommand(e,keys,A::Undo,"Undo",e.cursor>0);
+        menuCommand(e,keys,A::Redo,"Redo",e.cursor<e.history.size());
+        ImGui::Separator();
+        menuCommand(e,keys,A::AddBox,"Add Box");
+        menuCommand(e,keys,A::Duplicate,"Duplicate",e.object()!=nullptr);
+        menuCommand(e,keys,A::Delete,"Delete",e.object()!=nullptr);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("View")) {
+        if (ImGui::MenuItem("Reset dock layout")) state.resetLayout=true;
+        if (ImGui::MenuItem("Keyboard shortcuts",keys.label(A::Help).c_str())) state.help=true;
+        ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    ImGui::BeginDisabled(e.game.empty()||e.source.empty()||e.dirty);
+    ImGui::PushStyleColor(ImGuiCol_Button,{0.16F,0.39F,0.30F,1});
+    if (ImGui::Button("Play Map")) e.request=FileRequest::Play;
+    probe(state,"play-map");
+    ImGui::PopStyleColor();
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::EndMainMenuBar();
+}
+void drawStudioPanels(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,bool navigating) {
+    const bool edit=enabled&&!state.help;
+    hierarchy(e,state,edit);
+    inspector(e,state,edit);
+    project(e,keys,state,edit,navigating);
+    shortcuts(keys,state);
+}
+
+} // namespace novacore::editor

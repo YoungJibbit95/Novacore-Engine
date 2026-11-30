@@ -1,0 +1,172 @@
+#include "app/EditorApplication.hpp"
+#include "document/EditorSession.hpp"
+#include "input/EditorCommands.hpp"
+#include "input/InputRouting.hpp"
+#include "viewport/EditorCamera.hpp"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace novacore::editor {
+namespace {
+using A=EditorAction;
+using K=platform::InputControlKind;
+using Keys=platform::InputSnapshot;
+constexpr auto device=platform::InputDeviceKind::KeyboardMouse;
+int checks=0;
+void require(bool ok,const char* message) {
+    ++checks;
+    if (!ok) throw std::runtime_error(message);
+}
+void key(Keys& k,unsigned code,bool down=true) {
+    k.setButton({K::KeyboardKey,static_cast<std::uint16_t>(code)},down,device);
+}
+void right(Keys& k,bool down) { k.setButton({K::MouseButton,3},down,device); }
+bool noEdit(const InputIntent& i) {
+    return !i.click&&!i.action&&!i.numeric&&!i.deselect&&!i.dragUpdate&&!i.dragFinish;
+}
+void release(Keys& keys,InputRouting& router,const EditorKeymap& map,InputContext c) {
+    keys.clear(); (void)router.update(map,keys,c);
+}
+void keymapContracts() {
+    EditorKeymap map;
+    require(map.label(A::Camera)=="Space"&&map.label(A::CameraAlternate)=="RMB","default navigation");
+    require(map.label(A::SaveAs)=="Ctrl+Shift+S","default save as");
+    Keys keys;
+    key(keys,'S');
+    require(!map.command(keys),"WASD cannot invoke an editing command");
+    key(keys,keyCtrl);
+    require(map.command(keys)==A::Save,"Ctrl S save");
+    key(keys,keyShift);
+    require(map.command(keys)==A::SaveAs,"exact modifiers select Save As");
+    key(keys,keyAlt);
+    require(!map.command(keys),"extra modifier does not trigger save");
+    keys.clear(); key(keys,keyCtrl); key(keys,'Z');
+    require(map.command(keys)==A::Undo,"Ctrl Z undo");
+    key(keys,keyShift);
+    require(map.command(keys)==A::RedoAlternate,"Ctrl Shift Z redo");
+    keys.beginFrame();
+    require(!map.command(keys),"held chord cannot repeat");
+    key(keys,'Z',false); key(keys,'Z');
+    require(map.command(keys)==A::RedoAlternate,"release and re-press");
+    require(!map.parse("# overrides\ncamera=V\nfocus=G\nundo=Alt+Z\n"),"transactional custom map");
+    require(map.label(A::Camera)=="V"&&map.label(A::Focus)=="G"&&map.label(A::Undo)=="Alt+Z","custom labels");
+    require(map.parse("camera=W\n").has_value(),"reject activation/movement conflict");
+    require(map.label(A::Camera)=="V","failed parse preserves previous map");
+    require(map.parse("save=Ctrl+D\n").has_value(),"reject duplicate edit chord");
+    require(map.parse("camera=Ctrl+V\n").has_value(),"reject modified hold key");
+    require(map.parse("help=Esc\n").has_value(),"Escape remains reserved");
+    require(map.parse("forward=W\nforward=E\n").has_value(),"reject duplicate action");
+    require(map.parse("unknown=F1\n").has_value(),"reject unknown action");
+    require(map.parse(std::string(16385,' ')).has_value(),"bounded input");
+    require(map.parse("duplicate=RMB\n").has_value(),"mouse activation not an editing command");
+    keys.clear(); key(keys,'V'); key(keys,keyShift);
+    require(map.cameraHeld(keys)&&map.held(A::Boost,keys),"custom hold with speed modifier");
+    key(keys,keyCtrl);
+    require(map.cameraTriggerDown(keys)&&!map.cameraHeld(keys),"modifier cancels hold but retains raw trigger");
+}
+void routingContracts() {
+    EditorKeymap map; InputRouting router; Keys keys;
+    InputContext c{true,true,false,false,false,false};
+    (void)router.update(map,keys,c);
+    key(keys,32); auto i=router.update(map,keys,c);
+    require(i.beginCamera&&noEdit(i),"Space begins camera in viewport");
+    keys.beginFrame(); key(keys,'W'); key(keys,keyCtrl); key(keys,'D');
+    i=router.update(map,keys,c);
+    require(i.endCamera&&noEdit(i),"modifier ends capture without duplicate");
+    key(keys,keyCtrl,false); keys.beginFrame();
+    require(!router.update(map,keys,c).beginCamera,"modifier release cannot recapture held Space");
+    release(keys,router,map,c);
+    key(keys,32); require(router.update(map,keys,c).beginCamera,"fresh Space re-arms");
+    keys.beginFrame(); key(keys,'W'); c.leftDown=true;
+    i=router.update(map,keys,c);
+    require(i.camera&&noEdit(i),"click during navigation cannot edit");
+    key(keys,32,false);
+    i=router.update(map,keys,c);
+    require(i.endCamera&&noEdit(i),"release frame cannot select");
+    require(!router.update(map,keys,c).click,"held mouse cannot select after camera");
+    c.leftDown=false; (void)router.update(map,keys,c);
+    c.leftDown=true;
+    require(router.update(map,keys,c).click,"fresh editing click after release");
+    c.leftDown=false; release(keys,router,map,c);
+    c.pointerInViewport=false; key(keys,32);
+    require(!router.update(map,keys,c).beginCamera,"no capture over panels");
+    c.pointerInViewport=true;
+    require(!router.update(map,keys,c).beginCamera,"moving into viewport while held cannot capture");
+    release(keys,router,map,c);
+    c.numeric=true; key(keys,32);
+    i=router.update(map,keys,c);
+    require(i.numeric&&!i.beginCamera&&!i.action,"numeric edit owns keyboard");
+    c.numeric=false;
+    require(!router.update(map,keys,c).beginCamera,"ending numeric edit cannot capture held key");
+    release(keys,router,map,c);
+    c.dragging=true; c.leftDown=true; key(keys,32);
+    i=router.update(map,keys,c);
+    require(i.dragUpdate&&!i.beginCamera,"drag owns pointer");
+    key(keys,keyEscape); i=router.update(map,keys,c);
+    require(i.dragCancel&&!i.beginCamera,"Escape cancels drag");
+    c.dragging=false; c.leftDown=false; release(keys,router,map,c);
+    right(keys,true); require(router.update(map,keys,c).beginCamera,"RMB alternative");
+    c.available=false;
+    i=router.update(map,keys,c);
+    require(i.endCamera&&noEdit(i),"focus/dialog/resize loss ends capture");
+    c.available=true;
+    require(!router.update(map,keys,c).beginCamera,"held key ignored on focus regain");
+    require(!router.update(map,keys,c).beginCamera,"no delayed recapture");
+    release(keys,router,map,c); right(keys,true);
+    require(router.update(map,keys,c).beginCamera,"fresh capture after focus restored");
+    key(keys,keyEscape); require(router.update(map,keys,c).endCamera,"Escape releases camera");
+    require(!router.update(map,keys,c).beginCamera,"Escape cannot recapture held RMB");
+    release(keys,router,map,c); c.help=true; key(keys,keyCtrl); key(keys,'D');
+    require(noEdit(router.update(map,keys,c)),"shortcut overlay suppresses edit commands");
+    keys.clear(); key(keys,keyEscape);
+    require(router.update(map,keys,c).action==A::Help,"Escape closes shortcut overlay");
+    c.help=false; release(keys,router,map,c); key(keys,keyCtrl); key(keys,'D');
+    require(router.update(map,keys,c).action==A::Duplicate,"shortcut routed in edit context");
+    keys.beginFrame(); require(!router.update(map,keys,c).action,"no repeat in edit context");
+    c.available=false; c.numeric=true; c.dragging=true;
+    i=router.update(map,keys,c);
+    require(i.cancelNumeric&&i.dragCancel,"modal/focus loss cancels transient edits");
+}
+void cameraAndCommands() {
+    EditorKeymap map; Keys keys;
+    auto c=initialCamera(); c.position={}; c.yawDegrees=0; c.pitchDegrees=0;
+    key(keys,'W'); moveCamera(c,map,keys,0.05F);
+    require(std::abs(c.position.z-0.3F)<0.0001F,"forward movement");
+    c.position={}; key(keys,'D'); moveCamera(c,map,keys,0.05F);
+    require(std::abs(math::length(c.position)-0.3F)<0.0001F,"normalized diagonal movement");
+    c.position={}; key(keys,keyShift); moveCamera(c,map,keys,0.05F);
+    require(std::abs(math::length(c.position)-0.9F)<0.0001F,"speed boost");
+    keys.clear(); c.position={}; key(keys,'E'); moveCamera(c,map,keys,0.05F);
+    require(std::abs(c.position.y-0.3F)<0.0001F,"world vertical movement");
+    keys.clear(); keys.setAxis({K::MouseAxis,0},100,device);
+    keys.setAxis({K::MouseAxis,1},10000,device); moveCamera(c,map,keys,0);
+    require(std::abs(c.yawDegrees+13)<0.001F&&c.pitchDegrees==-89,"mouse look and pitch clamp");
+    EditorSession e; e.select("wall-a");
+    const auto original=e.doc.objects.size();
+    require(executeDocumentCommand(e,A::Duplicate)&&e.doc.objects.size()==original+1,"shared duplicate command");
+    const auto id=e.selected;
+    require(executeDocumentCommand(e,A::Delete)&&e.doc.objects.size()==original,"shared delete command");
+    require(executeDocumentCommand(e,A::Undo)&&e.selected==id,"shared undo");
+    require(executeDocumentCommand(e,A::RedoAlternate)&&e.doc.objects.size()==original,"shared alternate redo");
+    e.select("wall-a"); const auto* object=e.object();
+    const auto revision=e.revision;
+    focusCamera(c,*object,1280,800);
+    const auto direction=object->position-c.position;
+    const auto forward=render::cameraFrame(c).forward;
+    const auto unit=direction*(1.0F/math::length(direction));
+    require(math::length(unit-forward)<0.0001F&&c.farPlane>math::length(direction),"focus selected object");
+    require(e.revision==revision,"camera focus never edits world");
+    require(executeDocumentCommand(e,A::Save)&&e.request==FileRequest::SaveAs,"shortcut uses protected save path");
+}
+}
+int inputTest() {
+    try {
+        keymapContracts(); routingContracts(); cameraAndCommands();
+        std::cout<<"World editor keymap, routing and camera: "<<checks<<" checks passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr<<"Input contract failed: "<<error.what()<<'\n'; return 1;
+    }
+}
+} // namespace novacore::editor
