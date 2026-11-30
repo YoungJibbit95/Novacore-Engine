@@ -38,6 +38,24 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }} --parallel 2
       - name: Test core, ECS, assets, animation, networking and KCC
         run: ctest --preset ${{ matrix.preset }} --output-junit test-results.xml
+      - name: Install dependency-light SDK and build independent consumer
+        shell: pwsh
+        run: |
+          $preset = '${{ matrix.preset }}'
+          $prefix = Join-Path $pwd.Path "build/$preset-sdk"
+          $consumer = "build/$preset-installed-consumer"
+          cmake --install "build/$preset" --config Debug --prefix "$prefix"
+          if ($LASTEXITCODE -ne 0) { throw 'SDK install failed' }
+          if ($IsWindows) {
+            cmake -S tests/installed_consumer -B "$consumer" -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$prefix"
+          } else {
+            cmake -S tests/installed_consumer -B "$consumer" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$prefix"
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Installed SDK consumer configure failed' }
+          cmake --build "$consumer" --config Debug --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Installed SDK consumer build failed' }
+          ctest --test-dir "$consumer" -C Debug --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Installed SDK consumer runtime failed' }
       - name: Record graphics validation boundary
         shell: pwsh
         run: Add-Content $env:GITHUB_STEP_SUMMARY 'Dependency-light CI only. GPU/Vulkan rendering was not tested.'

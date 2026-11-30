@@ -117,10 +117,29 @@ The first Phase B slice introduces a private capability-discovery module at
 `engine/src/render/vulkan/device/VulkanDeviceCapabilities.{hpp,cpp}`. It owns
 instance-extension queries, queue-family discovery, device eligibility and
 ranking, and surface capability/format/present-mode queries. Its selection
-result contains borrowed handles and values only, not backend state. The
-backend still owns instance, surface, device, queues and their destruction.
-Do not move those lifetimes or the studio's pending feature negotiation into
-this module without a separately validated ownership design.
+result contains borrowed handles and values only, not backend state. Checked
+enumeration returns complete snapshots or fails closed.
+
+The private `vulkan/device/VulkanDeviceContext` owns instance, SDL-created
+surface, logical device and debug dispatch/counters; physical device and queues
+are borrowed Vulkan handles. The window remains externally owned. The backend
+must wait for GPU completion and retire swapchain, resource, synchronization and
+command-pool children before context shutdown. Partial initialization follows
+the same ordered cleanup. Context destruction is an idempotent fallback.
+Pending studio optional device-feature negotiation must be preserved when
+integrating its renderer checkpoint.
+
+### Graphics pipeline creation
+
+`vulkan/VulkanShaderInterfaces.hpp` defines the private host/shader binary
+contracts used by recording, uploads and builders. `vulkan/pipelines/` owns
+sky, contact-shadow, world geometry, mesh and UI graphics construction.
+A short-lived `PipelineBuildTarget` borrows only device/name access,
+render pass, extent and counters. The backend selects variant/output handles
+and descriptor layouts and retains pipeline lifetime/destruction. Builders
+must not access the backend implementation or mutate frame/swapchain state.
+Future bloom/overlay and compute skinning paths must preserve their own pass,
+layout, dispatch and lifetime semantics when joining this boundary.
 
 See `docs/recovery/PROGRESS.md` for exact implementation revisions, integration
 status, verification evidence and the next executable package.

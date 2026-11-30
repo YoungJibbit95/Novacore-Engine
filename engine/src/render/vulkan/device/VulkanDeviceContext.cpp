@@ -1,0 +1,214 @@
+#include "VulkanDeviceContext.hpp"
+
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+
+#include "VulkanDeviceCapabilities.hpp"
+#include "../../VulkanDiagnostics.hpp"
+#include "novacore/core/Log.hpp"
+#include "novacore/platform/Window.hpp"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+
+#include <vector>
+
+namespace novacore::render::detail {
+
+VulkanDeviceContext::~VulkanDeviceContext() {
+    shutdown();
+}
+
+bool VulkanDeviceContext::initialize(platform::Window& window) {
+    return createInstance() && createSurface(window) && selectPhysicalDevice() && createLogicalDevice();
+}
+
+[[nodiscard]] bool VulkanDeviceContext::createInstance() {
+    std::uint32_t extensionCount = 0;
+    const char* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
+    if (sdlExtensions == nullptr || extensionCount == 0) {
+        core::logWarning("render", "SDL did not provide Vulkan instance extensions: " + std::string(SDL_GetError()));
+        return false;
+    }
+
+    VkApplicationInfo appInfo{};
+    appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName = "NovaCore";
+    appInfo.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
+    appInfo.pEngineName = "NovaCore";
+    appInfo.engineVersion = VK_MAKE_VERSION(0, 1, 0);
+    appInfo.apiVersion = VK_API_VERSION_1_2;
+
+    VkInstanceCreateInfo createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    createInfo.pApplicationInfo = &appInfo;
+    std::vector<const char*> extensions(sdlExtensions, sdlExtensions + extensionCount);
+    if (hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        debugUtilsRequested_ = true;
+    }
+    createInfo.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+    createInfo.ppEnabledExtensionNames = extensions.data();
+
+    return vkOk(vkCreateInstance(&createInfo, nullptr, &instance_), "vkCreateInstance");
+}
+
+[[nodiscard]] bool VulkanDeviceContext::createSurface(platform::Window& window) {
+    auto* sdlWindow = static_cast<SDL_Window*>(window.nativeHandle());
+    if (sdlWindow == nullptr) {
+        core::logWarning("render", "Cannot create Vulkan surface without an SDL window");
+        return false;
+    }
+
+    if (!SDL_Vulkan_CreateSurface(sdlWindow, instance_, nullptr, &surface_)) {
+        core::logWarning("render", "SDL_Vulkan_CreateSurface failed: " + std::string(SDL_GetError()));
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool VulkanDeviceContext::selectPhysicalDevice() {
+    const auto selection = detail::selectPhysicalDevice(instance_, surface_);
+    if (!selection) {
+        return false;
+    }
+
+    physicalDevice_ = selection->device;
+    graphicsFamily_ = selection->graphicsFamily;
+    presentFamily_ = selection->presentFamily;
+    selectedDeviceName_ = selection->name;
+    core::logInfo("render", "Vulkan physical device selected: " + selection->name + " (" + selection->type + ")");
+    return true;
+}
+
+[[nodiscard]] bool VulkanDeviceContext::createLogicalDevice() {
+    const float queuePriority = 1.0F;
+    std::array<std::uint32_t, 2> uniqueFamilies{graphicsFamily_, presentFamily_};
+    std::uint32_t queueCreateInfoCount = 1;
+    if (graphicsFamily_ != presentFamily_) {
+        queueCreateInfoCount = 2;
+    }
+
+    std::array<VkDeviceQueueCreateInfo, 2> queueCreateInfos{};
+    for (std::uint32_t index = 0; index < queueCreateInfoCount; ++index) {
+        queueCreateInfos[index].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+        queueCreateInfos[index].queueFamilyIndex = uniqueFamilies[index];
+        queueCreateInfos[index].queueCount = 1;
+        queueCreateInfos[index].pQueuePriorities = &queuePriority;
+    }
+
+    VkPhysicalDeviceFeatures features{};
+    const std::array<const char*, 1> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+
+    VkDeviceCreateInfo createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    createInfo.queueCreateInfoCount = queueCreateInfoCount;
+    createInfo.pQueueCreateInfos = queueCreateInfos.data();
+    createInfo.pEnabledFeatures = &features;
+    createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+    createInfo.ppEnabledExtensionNames = deviceExtensions.data();
+
+    if (!vkOk(vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_), "vkCreateDevice")) {
+        return false;
+    }
+
+    vkGetDeviceQueue(device_, graphicsFamily_, 0, &graphicsQueue_);
+    vkGetDeviceQueue(device_, presentFamily_, 0, &presentQueue_);
+    loadDebugUtils();
+    setObjectName(reinterpret_cast<std::uint64_t>(device_), VK_OBJECT_TYPE_DEVICE, "NovaCore Logical Device");
+    return true;
+}
+
+void VulkanDeviceContext::loadDebugUtils() {
+    if (!debugUtilsRequested_ || device_ == VK_NULL_HANDLE) {
+        return;
+    }
+
+    setDebugUtilsObjectName_ = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
+        vkGetDeviceProcAddr(device_, "vkSetDebugUtilsObjectNameEXT"));
+    cmdBeginDebugUtilsLabel_ = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+        vkGetDeviceProcAddr(device_, "vkCmdBeginDebugUtilsLabelEXT"));
+    cmdEndDebugUtilsLabel_ = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+        vkGetDeviceProcAddr(device_, "vkCmdEndDebugUtilsLabelEXT"));
+    debugLabelsAvailable_ =
+        setDebugUtilsObjectName_ != nullptr &&
+        cmdBeginDebugUtilsLabel_ != nullptr &&
+        cmdEndDebugUtilsLabel_ != nullptr;
+    if (debugLabelsAvailable_) {
+        core::logInfo("render", "Vulkan debug labels available");
+    }
+}
+
+void VulkanDeviceContext::setObjectName(std::uint64_t handle, VkObjectType type, std::string_view name) {
+    if (!debugLabelsAvailable_ || setDebugUtilsObjectName_ == nullptr || handle == 0 || name.empty()) {
+        return;
+    }
+
+    const std::string ownedName{name};
+    VkDebugUtilsObjectNameInfoEXT info{};
+    info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    info.objectType = type;
+    info.objectHandle = handle;
+    info.pObjectName = ownedName.c_str();
+    if (setDebugUtilsObjectName_(device_, &info) == VK_SUCCESS) {
+        ++debugObjectNameCount_;
+    }
+}
+
+void VulkanDeviceContext::beginDebugRegion(
+    VkCommandBuffer commandBuffer,
+    std::string_view name,
+    std::array<float, 4> color) {
+    if (!debugLabelsAvailable_ || cmdBeginDebugUtilsLabel_ == nullptr || commandBuffer == VK_NULL_HANDLE || name.empty()) {
+        return;
+    }
+
+    const std::string ownedName{name};
+    VkDebugUtilsLabelEXT label{};
+    label.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+    label.pLabelName = ownedName.c_str();
+    label.color[0] = color[0];
+    label.color[1] = color[1];
+    label.color[2] = color[2];
+    label.color[3] = color[3];
+    cmdBeginDebugUtilsLabel_(commandBuffer, &label);
+    ++debugRegionCount_;
+}
+
+void VulkanDeviceContext::endDebugRegion(VkCommandBuffer commandBuffer) const {
+    if (!debugLabelsAvailable_ || cmdEndDebugUtilsLabel_ == nullptr || commandBuffer == VK_NULL_HANDLE) {
+        return;
+    }
+    cmdEndDebugUtilsLabel_(commandBuffer);
+}
+
+void VulkanDeviceContext::shutdown() {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDestroyDevice(device_, nullptr);
+        device_ = VK_NULL_HANDLE;
+    }
+    if (surface_ != VK_NULL_HANDLE && instance_ != VK_NULL_HANDLE) {
+        vkDestroySurfaceKHR(instance_, surface_, nullptr);
+        surface_ = VK_NULL_HANDLE;
+    }
+    if (instance_ != VK_NULL_HANDLE) {
+        vkDestroyInstance(instance_, nullptr);
+        instance_ = VK_NULL_HANDLE;
+    }
+    physicalDevice_ = VK_NULL_HANDLE;
+    graphicsQueue_ = VK_NULL_HANDLE;
+    presentQueue_ = VK_NULL_HANDLE;
+    graphicsFamily_ = 0;
+    presentFamily_ = 0;
+    debugObjectNameCount_ = 0;
+    debugRegionCount_ = 0;
+    debugUtilsRequested_ = false;
+    debugLabelsAvailable_ = false;
+    setDebugUtilsObjectName_ = nullptr;
+    cmdBeginDebugUtilsLabel_ = nullptr;
+    cmdEndDebugUtilsLabel_ = nullptr;
+    selectedDeviceName_ = "none";
+}
+
+} // namespace novacore::render::detail
+
+#endif // NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
