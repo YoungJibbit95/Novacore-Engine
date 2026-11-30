@@ -1,5 +1,70 @@
 # Recovery progress
 
+## 2026-11-30 Studio production checkpoint 03
+
+Observed Main: NovaCore `5ec6f3ec783fc0e35bb7176429969a8c5e68acdc`,
+Nemisis `fed5a71dac62bd59a55daa05d88277689d4f6983`. Both actual game
+main pins still `d8dbcbccd8c7409ed4507acb3cb35152c5563ef5`.
+Engine #82–85 integrated; game #80/#81 integrated. Surface validation #84
+and obsolete migration #86 all three workflows green; do not merge obsolete
+or temporary pins. No Main writes or merges initiated by this checkpoint.
+
+- Nemisis [#87](https://github.com/YoungJibbit95/Nemisis/pull/87),
+  `0825482c813498b3e1afcbfe9c742790fdeaab18`: clean production migration
+  on actual Main, both pins to reachable integrated engine 5ec6f3e, exact
+  surface test blob `6cb945ce436c1b42149b938bfecef0bab398c1bd`. Only three
+  files changed. CI 46421572446/46421572576/46421572329 all passed; ready
+  for independent review. Preserve with playable #82 reconciliation
+  (73ddcad native/physics passed, headless failed at observation); no map,
+  gameplay or asset modifications. Supersede #84/#86 after production acceptance.
+- Engine [#89](https://github.com/YoungJibbit95/Novacore-Engine/pull/89),
+  `5f834ba1486830f45a6278eab4e8736c0b18f325`: native transform module
+  (document/TransformEdit and viewport/gizmos/TransformGizmo). Q/W/E/R
+  edit modes; axis/plane translation, true local/world rotation composition,
+  ray-plane rings, local/uniform scale, snapping, hover/active overlay and
+  single history transaction with exact cancellation. 18 paths. ImGui
+  v1.91.9b-docking inspected, external ImGuizmo pin not verifiable locally;
+  no extra renderer/dependency. Translation projected basis, X-ray overlays,
+  no depth occlusion or world-axis shear scaling. All three hosted workflows
+  46422402969/46422403012/46422403108 passed.
+- Exact native consumer Nemisis [#88](https://github.com/YoungJibbit95/Nemisis/pull/88),
+  `b4d3401129802e8412303116278de7cdbb9e989b`, stacked on #87. All three
+  workflows 46422721647/46422721553/46422721511 passed. Native job
+  141861736396 confirms actual X translation, Y ring rotation, uniform scale,
+  Save/Space isolation, Escape, one-step undo/redo, reopen and runtime
+  check; preserves earlier picking, grid and surface tests. Software Vulkan
+  only; no physical GPU/manual or independent review claim. Never merge
+  temporary pins.
+- Engine [#91](https://github.com/YoungJibbit95/Novacore-Engine/pull/91),
+  `569e1b62e6fe00d15b335e1a5f54b99dee027013`, stacked on #89. First native
+  two-click wall tool in construction/WallTool, snapped dominant X/Z,
+  height/thickness controls, exact wireframe, cancellation, repeated walls,
+  one blocking WorldBox/history edit, no new schema or runtime. 13 paths;
+  all three workflows 46423316877/46423316975/46423316970 passed.
+  Nemisis [#90](https://github.com/YoungJibbit95/Nemisis/pull/90)
+  `33d5607367cda84b32189d9f91eb319224e08937` adds separate real X11 wall
+  construction/save/reopen/game smoke and actual KCC sweep fixture of
+  identical dimensions. CI 46423605858/46423605715/46423605788 pending at
+  checkpoint. Temporary validation pins; do not merge.
+- C3.1 public AuthoredCollision.hpp and canonical builder inspected;
+  C3.2 #87 candidate upright yaw is separate engine-owner work. Coordinate
+  one versioned metadata/persistence contract with engine/game/artist
+  (PR comment 7279206361). Scientific asset IDs not found on current game
+  Main code search; no fabricated files or registration. Mesh proxies
+  remain non-persisted/non-integrated; do not infer blocking from visuals.
+  Multi-selection, active drag rotation, rooms, doors, modular kits and
+  mesh collision authoring remain open. Wall primitives already use actual
+  supported authored box contract.
+- Next executable steps: read #90 full logs and fix actual failures; obtain
+  independent review and local/physical acceptance, integrate #87 and
+  engine #89 then #91 in gated order, migrate exact consumer tests/pins to
+  integrated Main, and verify post-merge CI. Advance transactional group
+  editing and collision authoring after shared metadata/C3.2 agreement.
+  Local Windows workspace unavailable; direct git ls-remote failed DNS.
+  Account allowance unavailable; no fabricated remaining percentage.
+  Manual isolated candidate launch from Nemisis worktree at #90 head:
+  `tools/Launch-WorldEditor.ps1 -StudioUi -CandidateRef "editor/studio-wall-construction-cp03" -SaveAs "studio-cp03.world.json"`.
+
 ## 2026-11-30 Principal engineering checkpoint 06
 
 Observed Main: `0189ac26fd9598414f6bea82ef62d9bfdb773443`, including R4 #80 at
