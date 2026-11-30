@@ -192,6 +192,12 @@ depend on editor state, UI, dialogs or game code. Game repositories own authored
 content, asset catalog semantics and runtime loading. Preserve the executable
 target/path and the native readiness and subprocess protocols during extraction.
 
+Editor input policy lives in tools/world_editor/input: declarative bindings,
+context routing and document command dispatch. SDL sampling remains in the
+platform module, camera math in viewport, and shortcut presentation in UI.
+Reuse the public engine input snapshot; never put editor-specific bindings
+in the runtime input system or game action map. The app loop only orchestrates.
+
 ## Adding New Engine Features
 
 Follow the Feature Development Rule above. Document ownership and dependency boundaries in this document or the relevant subsystem document before implementation.

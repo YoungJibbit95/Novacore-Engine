@@ -1,6 +1,11 @@
 # Recovery progress
 
-## 2026-11-30 Integration of validated renderer stack onto current main
+input candidate
+
+- On modular editor #44 at `79a63a40a382a24db8027de93ba4b3bd3bc8384a`, add editor-local keymap/overrides, context routing, shared document commands, Space/RMB hold navigation, Shift speed boost, selection focus and shortcut guide. Existing schema, renderer and game bindings unchanged. Native sampling, camera policy and UI hints have separate owners. Dedicated CPU input CTest and current-head engine/consumer CI required. No hardware or independent review claim.
+
+
+## 2026-11-30 World Editor ## 2026-11-30 Integration of validated renderer stack onto current main
 
 - The studio and editor leads advanced branches during checkpoint 03. #44 is integrated; #45 was merged to main, #46–49 were merged on their original stacked branches, not all reachable from main. This candidate combines the actual integrated stack `dc014c3b1a2cfbb92f33b8082ddadb795d34b0e3` (tree identical to tested #49 `49d5d16889a4d18fc0a793a168955292c7201a86`) with latest main `e961ade2aa9b48125c64f04db79f94239c8790fb`, retaining editor/docs changes. Only the existing architecture/recovery sections were reconciled; all differing runtime, build, workflow and test blobs from the validated stack are exact copies.
 - Historical combined editor+B2 engine `37bd428e4121a992cef3ee8285b16422ec7f7dd1` and Nemisis #68 `9f2558a98a05480029b7a73300355cb69c4f288a` passed all hosted consumer workflows (46395214075, 46395214085, 46395214080). Studio #51 integrated at b630d099, identical tree to verified d0468426. Studio B2 forward-port #56 head `980be2a10594bb9e0fa32903d67620fa48fc1273` pending fresh CI. No studio/production pin changes by this session.
