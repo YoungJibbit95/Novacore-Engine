@@ -26,6 +26,9 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/project/PlaytestLaunch.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/EditorContracts.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/InputContracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/assets/AssetBrowser.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/assets/AssetPreview.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/tests/AssetBrowserContracts.cpp"
 )
 target_include_directories(novacore_world_editor PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 target_link_libraries(novacore_world_editor PRIVATE Novacore::Engine)
@@ -44,6 +47,7 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDockLayout.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioPanels.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioNumericField.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioAssetBrowser.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioUi.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/platform/StudioEventQueue.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioUiContracts.cpp"
@@ -54,6 +58,7 @@ if(NOVACORE_BUILD_TESTS)
     add_test(NAME novacore_world_editor_cpu COMMAND novacore_world_editor --self-test)
     add_test(NAME novacore_world_editor_help COMMAND novacore_world_editor --help)
     add_test(NAME novacore_world_editor_input COMMAND novacore_world_editor --input-test)
+    add_test(NAME novacore_world_editor_assets COMMAND novacore_world_editor --asset-test)
     if(NOVACORE_EDITOR_IMGUI)
         add_test(NAME novacore_world_editor_studio_ui COMMAND novacore_world_editor --studio-ui-test)
     endif()

@@ -1,0 +1,40 @@
+#pragma once
+
+#include "novacore/assets/AssetManifest.hpp"
+#include "novacore/math/Types.hpp"
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace novacore::assets { struct GltfMeshData; }
+namespace novacore::editor {
+
+struct PreviewBounds {
+    math::Vec3 center{};
+    math::Vec3 halfExtents{};
+};
+
+// View of the project's existing asset manifest, not a second asset registry.
+// A single explicitly selected project root resolves cooked project paths.
+class AssetBrowser final {
+public:
+    [[nodiscard]] std::optional<std::string> load(const std::filesystem::path& manifest,
+                                                  const std::filesystem::path& projectRoot);
+    [[nodiscard]] bool loaded() const { return manifest_.recordCount()!=0; }
+    [[nodiscard]] const assets::AssetRecord* find(std::string_view id) const { return manifest_.find(id); }
+    [[nodiscard]] const std::vector<assets::AssetRecord>& records() const { return manifest_.records(); }
+    [[nodiscard]] const std::vector<std::string>& tags() const { return tags_; }
+    [[nodiscard]] std::vector<std::size_t> filter(std::string_view query,
+        std::optional<assets::AssetKind> kind,std::string_view tag) const;
+    [[nodiscard]] std::optional<std::string> loadStaticPreview(std::string_view id,
+        assets::GltfMeshData& mesh,PreviewBounds& bounds) const;
+private:
+    assets::AssetManifest manifest_;
+    std::filesystem::path root_;
+    std::vector<std::string> searchable_;
+    std::vector<std::string> tags_;
+};
+
+} // namespace novacore::editor
