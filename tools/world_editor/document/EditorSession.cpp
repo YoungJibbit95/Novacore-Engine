@@ -153,35 +153,4 @@ void EditorSession::deleteObject() {
         commit(static_cast<std::size_t>(current-doc.objects.data()),*current,{},{},"OBJECT DELETED");
 }
 
-void EditorSession::beginDrag(unsigned axis,float mx,float my,float dx,float dy,float metres) {
-    if (auto* current=object()) {
-        numericRow.reset(); drag=AxisDrag{*current,axis,mx,my,dx,dy,metres};
-    }
-}
-
-void EditorSession::updateDrag(float mx,float my) {
-    if (!drag) return;
-    auto* current=object();
-    if (!current) return;
-    const auto& d=*drag;
-    const float length2=d.dx*d.dx+d.dy*d.dy;
-    if (length2<1) return;
-    const float delta=std::round(((mx-d.mouseX)*d.dx+(my-d.mouseY)*d.dy)/length2*d.metres/snap)*snap;
-    auto changed=d.original;
-    *component(changed,d.axis)+=delta;
-    if (valid(changed)) { *current=std::move(changed); status="TRANSLATE / RELEASE TO APPLY"; }
-}
-
-void EditorSession::finishDrag(bool cancel) {
-    if (!drag) return;
-    auto original=std::move(drag->original); drag.reset();
-    auto* current=object();
-    if (!current) return;
-    auto changed=*current;
-    *current=original;
-    if (cancel) { status="TRANSLATION CANCELLED"; return; }
-    if (math::length(changed.position-original.position)>0)
-        commit(static_cast<std::size_t>(current-doc.objects.data()),std::move(original),std::move(changed),selected,"TRANSLATED");
-}
-
 } // namespace novacore::editor

@@ -34,7 +34,10 @@ void keymapContracts() {
     require(map.label(A::SaveAs)=="Ctrl+Shift+S","default save as");
     Keys keys;
     key(keys,'S');
-    require(!map.command(keys),"WASD cannot invoke an editing command");
+    require(!map.command(keys),"S cannot invoke an editing command");
+    keys.clear(); key(keys,'W');
+    require(map.command(keys)==A::TranslateTool,"W selects translate in edit context");
+    keys.clear(); key(keys,'S');
     key(keys,keyCtrl);
     require(map.command(keys)==A::Save,"Ctrl S save");
     key(keys,keyShift);
@@ -80,7 +83,7 @@ void routingContracts() {
     key(keys,32); require(router.update(map,keys,c).beginCamera,"fresh Space re-arms");
     keys.beginFrame(); key(keys,'W'); c.leftDown=true;
     i=router.update(map,keys,c);
-    require(i.camera&&noEdit(i),"click during navigation cannot edit");
+    require(i.camera&&noEdit(i),"W movement and click during navigation cannot edit");
     key(keys,32,false);
     i=router.update(map,keys,c);
     require(i.endCamera&&noEdit(i),"release frame cannot select");

@@ -5,6 +5,10 @@ namespace novacore::editor {
 
 bool executeDocumentCommand(EditorSession& e,EditorAction action) {
     switch (action) {
+    case EditorAction::SelectTool: e.gizmo.mode=GizmoMode::Select; break;
+    case EditorAction::TranslateTool: e.gizmo.mode=GizmoMode::Translate; break;
+    case EditorAction::RotateTool: e.gizmo.mode=GizmoMode::Rotate; break;
+    case EditorAction::ScaleTool: e.gizmo.mode=GizmoMode::Scale; break;
     case EditorAction::AddBox: e.addBox(); break;
     case EditorAction::Duplicate: e.duplicateObject(); break;
     case EditorAction::Delete: e.deleteObject(); break;

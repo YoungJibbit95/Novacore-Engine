@@ -1,6 +1,7 @@
 #pragma once
 
 #include "novacore/world/WorldDocument.hpp"
+#include "document/TransformEdit.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -23,11 +24,6 @@ struct Edit {
     std::string beforeSelection, afterSelection;
     std::uint64_t beforeRevision{}, afterRevision{};
     unsigned beforeSchema{},afterSchema{};
-};
-struct AxisDrag {
-    WorldObject original;
-    unsigned axis{};
-    float mouseX{},mouseY{},dx{},dy{},metres{};
 };
 
 // Session-only placement controls. No authored schema or project settings change.
@@ -63,6 +59,7 @@ struct EditorSession {
     std::optional<AxisDrag> drag;
     std::optional<PendingMesh> pendingMesh;
     PlacementSettings placement;
+    GizmoSettings gizmo;
     std::uint64_t documentGeneration=0;
 
     WorldObject* object();
@@ -84,7 +81,9 @@ struct EditorSession {
     void duplicateObject();
     void deleteObject();
     void beginDrag(unsigned axis,float mx,float my,float dx,float dy,float metres);
+    void beginGizmoDrag(const GizmoConstraint& constraint,float mx,float my);
     void updateDrag(float mx,float my);
+    void updateRotationDrag(float degrees);
     void finishDrag(bool cancel);
     bool load(const std::filesystem::path& path);
     bool save();

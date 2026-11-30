@@ -176,7 +176,10 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                         mapInput,shownW,shownH,dt,ui,pickMeshes);
         services.dispatch(editor);
         const auto before=renderer.backendFrameStats().submittedFrames;
-        auto frame=frameFor(editor,camera,l,!options.enabled);
+        const bool hoverGizmo=mapInput&&!ui.pointerBlocked&&!ui.keyboardBlocked&&!controls.navigating()&&n.focused&&!n.relative;
+        const float hoverX=hoverGizmo&&n.width?n.mouseX*static_cast<float>(n.pixelWidth)/n.width:-1;
+        const float hoverY=hoverGizmo&&n.height?n.mouseY*static_cast<float>(n.pixelHeight)/n.height:-1;
+        auto frame=frameFor(editor,camera,l,!options.enabled,hoverX,hoverY);
 #if NOVACORE_EDITOR_IMGUI
         bool placementPreviewDrawn=false;
         if (studio) {

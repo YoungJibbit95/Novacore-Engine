@@ -1,4 +1,5 @@
 #include "viewport/EditorViewport.hpp"
+#include "viewport/gizmos/TransformGizmo.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "ui/EditorPanels.hpp"
@@ -16,50 +17,13 @@ using math::Vec3;
 namespace {
 using Color = std::array<float, 4>;
 constexpr Color gridColor{0.24F, 0.28F, 0.33F, 1};
-struct AxisHandle {
-    unsigned axis{};
-    float x{},y{},dx{},dy{},metres{};
-    Color color{};
-};
-std::vector<AxisHandle> axisHandles(const EditorSession& e,const render::RenderCamera3D& camera,const Layout& l) {
-    std::vector<AxisHandle> result;
-    const auto* object=findWorldObject(e.doc,e.selected);
-    if (!object || !l.w || !l.h) return result;
-    const auto frame=render::cameraFrame(camera);
-    const auto proj=render::cameraProjection(camera,static_cast<unsigned>(l.w),static_cast<unsigned>(l.h));
-    auto dot=[](Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;};
-    auto project=[&](Vec3 p)->std::optional<math::Vec2>{
-        const auto d=p-camera.position;
-        const auto z=dot(d,frame.forward);
-        if (z<=proj.nearPlane || z>=proj.farPlane) return {};
-        return math::Vec2{l.w*(0.5F+0.5F*dot(d,frame.right)/(z*proj.horizontalRayScale)),
-                          l.h*(0.5F-0.5F*dot(d,frame.up)/(z*proj.verticalRayScale))};
-    };
-    const auto start=project(object->position);
-    if (!start || !l.viewport().contains(start->x,start->y)) return result;
-    const float metres=std::clamp(dot(object->position-camera.position,frame.forward)*proj.verticalRayScale*150*l.s/l.h,0.2F,50.0F);
-    constexpr std::array<Vec3,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
-    constexpr std::array<Color,3> colors{{{0.95F,0.28F,0.28F,1},{0.28F,0.95F,0.42F,1},{0.28F,0.54F,0.95F,1}}};
-    for (unsigned i=0;i<3;++i) if (const auto end=project(object->position+axes[i]*metres)) {
-        const float dx=end->x-start->x,dy=end->y-start->y;
-        if (l.viewport().contains(end->x,end->y) && dx*dx+dy*dy>144*l.s*l.s)
-            result.push_back({i,start->x,start->y,dx,dy,metres,colors[i]});
-    }
-    return result;
-}
 } // namespace
 
 bool hitAxis(EditorSession& e,const render::RenderCamera3D& c,const Layout& l,float x,float y) {
-    for (const auto& a:axisHandles(e,c,l)) {
-        const float dx=x-a.x-a.dx,dy=y-a.y-a.dy;
-        if (dx*dx+dy*dy<=100*l.s*l.s) {
-            e.beginDrag(a.axis,x,y,a.dx,a.dy,a.metres); return true;
-        }
-    }
-    return false;
+    return hitGizmo(e,c,l,x,y);
 }
 
-render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l,bool legacyPanels) {
+render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l,bool legacyPanels,float mouseX,float mouseY) {
     render::RenderFrameInfo f;
     f.clearColor={0.12F,0.15F,0.20F,1}; f.camera3D=camera;
     f.lighting.ambientIntensity=0.52F;
@@ -82,10 +46,7 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
         // Assets remain unresolved references: never present a proxy as a loaded mesh.
     }
     // Screen-space handles use the same camera projection as world picking.
-    for (const auto& a:axisHandles(e,camera,l)) {
-        f.debugLines.push_back({a.x,a.y,a.x+a.dx,a.y+a.dy,a.color});
-        f.debugRects.push_back({a.x+a.dx-4*l.s,a.y+a.dy-4*l.s,8*l.s,8*l.s,a.color});
-    }
+    drawGizmo(e,camera,l,f,mouseX,mouseY);
     if (legacyPanels) drawPanels(f,e,l);
     return f;
 }
