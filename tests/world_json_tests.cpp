@@ -46,7 +46,7 @@ int main() {
         require(deserializeWorldJson(text, decoded).has_value(), "reject malformed document");
         require(decoded.id == "map" && decoded.objects.size() == 1 && decoded.objects[0].id == "box", "transactional load failure");
     };
-    for (const auto* bad : {"", "[]", "{}", "null", R"({"schemaVersion":2,"id":"map","objects":[]})",
+    for (const auto* bad : {"", "[]", "{}", "null", R"({"schemaVersion":3,"id":"map","objects":[]})",
         R"({"schemaVersion":"1","id":"map","objects":[]})", R"({"schemaVersion":1,"id":"map","objects":[],"id":"other"})",
         R"({"schemaVersion":1,"id":"map","objects":[],"extra":{}})", R"({"schemaVersion":1,"id":"map","objects":{},})",
         R"({"schemaVersion":1,"id":"map","objects":[]}) trailing", R"({"schemaVersion":1,"id":"map","objects":[] ,})",
@@ -77,5 +77,20 @@ int main() {
     invalid = doc; invalid.objects[0].position.x = std::numeric_limits<float>::infinity();
     require(serializeWorldJson(invalid, again).has_value() && again == "unchanged", "reject invalid geometry on save");
     require(!deserializeWorldJson(empty, decoded) && decoded.objects.empty(), "empty document");
+    const auto version1=json;
+    WorldDocument version2=doc;
+    version2.schemaVersion=kWorldMeshSchemaVersion;
+    version2.objects.push_back({"static-mesh","Static mesh",{1,2,3},WorldMeshInstance{"prop_table",{10,45,-20},{1,2,0.5F}}});
+    require(!serializeWorldJson(version2,json),"serialize version 2");
+    require(!deserializeWorldJson(json,decoded)&&decoded.schemaVersion==2,"deserialize version 2");
+    const auto& instance=std::get<WorldMeshInstance>(decoded.objects.back().data);
+    require(instance.assetId=="prop_table"&&instance.rotationDegrees.y==45&&instance.scale.z==0.5F,"mesh TRS fidelity");
+    require(!serializeWorldJson(decoded,again)&&again==json,"version 2 deterministic");
+    auto invalidVersion=json; invalidVersion.replace(invalidVersion.find("\"schemaVersion\":2"),17,"\"schemaVersion\":1");
+    require(deserializeWorldJson(invalidVersion,decoded).has_value()&&decoded.schemaVersion==2,"reject mesh in schema 1 transactionally");
+    require(deserializeWorldJson(R"({"schemaVersion":2,"id":"map","objects":[{"id":"a","name":"A","position":[0,0,0],"kind":"mesh","assetId":"prop","rotationDegrees":[0,0,0]}]})",decoded).has_value(),"missing scale rejected");
+    require(deserializeWorldJson(R"({"schemaVersion":2,"id":"map","objects":[{"id":"a","name":"A","position":[0,0,0],"kind":"mesh","assetId":"prop","rotationDegrees":[0,0,0],"scale":[1,1,1],"blocksMovement":true}]})",decoded).has_value(),"unsupported mesh blocking rejected");
+    require(!deserializeWorldJson(version1,decoded)&&decoded.schemaVersion==1&&
+        !serializeWorldJson(decoded,again)&&again==version1,"legacy exact byte round-trip preserved");
     std::cout << "World JSON: " << checks << " checks passed\n";
 }

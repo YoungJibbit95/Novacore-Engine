@@ -1,6 +1,11 @@
 #include "app/EditorApplication.hpp"
 #include "assets/AssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
+#include "assets/WorldMeshResources.hpp"
+#include "document/EditorSession.hpp"
+#include "viewport/MeshPlacement.hpp"
+#include "novacore/world/WorldJson.hpp"
+#include "novacore/render/WorldMeshDraw.hpp"
 #include "ui/EditorPanels.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include <array>
@@ -49,6 +54,29 @@ int assetBrowserTest() {
     if (mesh.vertexCount()!=3||mesh.indexCount()!=3||bounds.center.y!=1||bounds.halfExtents.x!=1) return 6;
     for (auto id:{"missing","escape","test_material","unknown"})
         if (!browser.loadStaticPreview(id,mesh,bounds)||mesh.vertexCount()!=3) return 7;
+    EditorSession editor;
+    render::Renderer renderer; // CPU mesh registration, no window/backend
+    WorldMeshResources resources(renderer);
+    if (!resources.arm(browser,editor,"test_mesh")||!editor.pendingMesh) return 8;
+    render::RenderCamera3D camera; camera.position={0,4,-4}; camera.pitchDegrees=-45;
+    const auto point=meshPlacementOnGrid(camera,1280,800,640,400,editor.pendingMesh->originHeight);
+    if (!point||point->x!=0||point->z!=0||point->y!=0) return 9;
+    if (!editor.addMesh("test_mesh",*point)||editor.doc.schemaVersion!=world::kWorldMeshSchemaVersion) return 10;
+    editor.setValue(4,45); editor.setValue(6,2);
+    editor.duplicateObject();
+    resources.refresh(browser,editor);
+    render::RenderFrameInfo frame;
+    resources.append(editor,frame);
+    if (frame.worldMeshes.size()!=2||resources.count()!=1||renderer.meshResourceStats().registeredResources!=1||
+        frame.worldMeshes[0].mesh!=frame.worldMeshes[1].mesh||frame.worldMeshes[0].yawDegrees!=45||frame.worldMeshes[1].scale.x!=2) return 11;
+    std::string json;
+    if (world::serializeWorldJson(editor.doc,json)) return 12;
+    world::WorldDocument reopened;
+    if (world::deserializeWorldJson(json,reopened)||reopened.schemaVersion!=2) return 13;
+    editor.undo(); editor.undo(); editor.undo(); editor.undo();
+    if (editor.doc.schemaVersion!=1||editor.dirty) return 14;
+    resources.refresh(browser,editor);
+    if (resources.count()!=0||renderer.meshResourceStats().registeredResources!=0) return 15;
     std::cout<<"Asset browser: manifest search, actual GLB import, bounds, missing/traversal rejection passed\n";
     return 0;
 }

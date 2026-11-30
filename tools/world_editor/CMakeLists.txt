@@ -17,6 +17,7 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/input/EditorCommands.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/input/EditorControls.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/viewport/EditorCamera.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/viewport/MeshPlacement.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/ui/InputHints.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/EditorSession.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/WorldFile.cpp"
@@ -28,6 +29,7 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/tests/InputContracts.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/assets/AssetBrowser.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/assets/AssetPreview.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/assets/WorldMeshResources.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/AssetBrowserContracts.cpp"
 )
 target_include_directories(novacore_world_editor PRIVATE "${CMAKE_CURRENT_LIST_DIR}")

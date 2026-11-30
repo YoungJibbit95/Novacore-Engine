@@ -56,7 +56,10 @@ public:
         WorldDocument doc;
         const unsigned fields = object([&](std::string_view key) -> unsigned {
             if (key == "schemaVersion") {
-                if (numberToken() != "1") fail("Unsupported schema version");
+                const auto version=numberToken();
+                if (version=="1") doc.schemaVersion=kWorldSchemaVersion;
+                else if (version=="2") doc.schemaVersion=kWorldMeshSchemaVersion;
+                else fail("Unsupported schema version");
                 return 1;
             }
             if (key == "id") { doc.id = string(); return 2; }
@@ -179,7 +182,7 @@ private:
         return {x, y, z};
     }
     WorldObject worldObject() {
-        WorldObject obj; WorldBox box; std::string kind, asset, marker;
+        WorldObject obj; WorldBox box; WorldMeshInstance mesh; std::string kind, asset, marker;
         const unsigned fields = object([&](std::string_view key) -> unsigned {
             if (key == "id") { obj.id = string(); return 1; }
             if (key == "name") { obj.name = string(); return 2; }
@@ -189,11 +192,16 @@ private:
             if (key == "blocksMovement") { box.blocksMovement = boolean(); return 32; }
             if (key == "assetId") { asset = string(); return 64; }
             if (key == "markerType") { marker = string(); return 128; }
+            if (key == "rotationDegrees") { mesh.rotationDegrees=vector(); return 256; }
+            if (key == "scale") { mesh.scale=vector(); return 512; }
             fail("Unknown object field");
         });
         if (kind == "box" && fields == 63) obj.data = box;
         else if (kind == "asset" && fields == 79) obj.data = WorldAssetReference{std::move(asset)};
         else if (kind == "marker" && fields == 143) obj.data = WorldMarker{std::move(marker)};
+        else if (kind == "mesh" && fields == (79|256|512)) {
+            mesh.assetId=std::move(asset); obj.data=std::move(mesh);
+        }
         else fail("Unknown object kind or incorrect fields");
         return obj;
     }
@@ -225,7 +233,7 @@ void vector(std::string& out, math::Vec3 v) {
 std::optional<std::string> serializeWorldJson(const WorldDocument& doc, std::string& out) {
     if (auto error = validateWorldDocument(doc)) return error;
     try {
-        std::string json = "{\"schemaVersion\":1,\"id\":"; quoted(json, doc.id); json += ",\"objects\":[";
+        std::string json = "{\"schemaVersion\":" + std::to_string(doc.schemaVersion) + ",\"id\":"; quoted(json, doc.id); json += ",\"objects\":[";
         bool first = true;
         for (const auto& obj : doc.objects) {
             if (!validUtf8(obj.name)) return "Invalid UTF-8 name: " + obj.id;
@@ -238,6 +246,10 @@ std::optional<std::string> serializeWorldJson(const WorldDocument& doc, std::str
                 json += ",\"blocksMovement\":"; json += box->blocksMovement ? "true" : "false";
             } else if (const auto* asset = std::get_if<WorldAssetReference>(&obj.data)) {
                 json += ",\"kind\":\"asset\",\"assetId\":"; quoted(json, asset->assetId);
+            } else if (const auto* mesh = std::get_if<WorldMeshInstance>(&obj.data)) {
+                json += ",\"kind\":\"mesh\",\"assetId\":"; quoted(json,mesh->assetId);
+                json += ",\"rotationDegrees\":"; vector(json,mesh->rotationDegrees);
+                json += ",\"scale\":"; vector(json,mesh->scale);
             } else {
                 json += ",\"kind\":\"marker\",\"markerType\":"; quoted(json, std::get<WorldMarker>(obj.data).type);
             }

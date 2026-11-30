@@ -22,6 +22,7 @@ struct Edit {
     std::optional<WorldObject> before, after;
     std::string beforeSelection, afterSelection;
     std::uint64_t beforeRevision{}, afterRevision{};
+    unsigned beforeSchema{},afterSchema{};
 };
 struct AxisDrag {
     WorldObject original;
@@ -29,6 +30,10 @@ struct AxisDrag {
     float mouseX{},mouseY{},dx{},dy{},metres{};
 };
 
+struct PendingMesh {
+    std::string assetId;
+    float originHeight{};
+};
 enum class FileRequest { None, Open, SaveAs, Play };
 
 struct EditorSession {
@@ -48,6 +53,8 @@ struct EditorSession {
     std::string numericText;
     bool replaceNumeric=false;
     std::optional<AxisDrag> drag;
+    std::optional<PendingMesh> pendingMesh;
+    std::uint64_t documentGeneration=0;
 
     WorldObject* object();
     void select(std::string id);
@@ -64,6 +71,7 @@ struct EditorSession {
     void toggleCollision();
     std::string newId();
     void addBox();
+    bool addMesh(std::string assetId,math::Vec3 position);
     void duplicateObject();
     void deleteObject();
     void beginDrag(unsigned axis,float mx,float my,float dx,float dy,float metres);

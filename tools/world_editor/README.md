@@ -248,3 +248,18 @@ a trusted local authoring workflow, not a sandbox for hostile files.
 Placement, transforms, serialization/runtime asset loading and collision parity
 are deliberately separate follow-up milestones; no unsupported asset can be
 saved through this browser. The actual game is still loaded through Play Map.
+
+
+## Static mesh placement (schema 2)
+
+Choose a valid static GLB in Asset Browser and click Place. Click the actual
+3D construction grid at Y=0 to place a nonblocking instance with its imported
+minimum Y aligned to that plane; X/Z snap to 0.25 m. Esc cancels. The first
+placement upgrades the document to schema 2 as an undoable edit. Inspector
+position, pitch/yaw/roll and scale fields, duplication, deletion and translation
+gizmo use the same existing command history. Select mesh objects through the
+hierarchy for this increment (triangle picking and direct drag-drop pending).
+Meshes sharing one catalog ID share one renderer resource. Collision remains
+explicit WorldBox geometry; no automatic collision is inferred from a mesh.
+Missing/unsupported assets report diagnostics; Studio needs the project manifest.
+Legacy primitive-only documents retain their exact schema and JSON.
