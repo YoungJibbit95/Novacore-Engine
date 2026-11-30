@@ -1,7 +1,14 @@
 name: Character geometry matched replay
 
 on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: 'Compatible baseline commit or ref for matched fixture'
+        required: true
+        type: string
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
       - 'engine/src/physics/**'
       - 'tests/physics_kcc_tests.cpp'
@@ -12,19 +19,20 @@ permissions:
 
 jobs:
   compare:
-    if: github.head_ref == 'architecture/physics-character-geometry-cp05'
+    # Explicit opt-in for behavior-preserving work; intentional behavior changes use normal CI.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.body, '[physics-replay-parity]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: f9f584b9c8fb3718262f0c580f091146f2a94ff9
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref }}
           path: baseline
       - name: Build the same KCC fixture against baseline and candidate
         shell: bash
@@ -39,7 +47,9 @@ jobs:
               build/ci-headless-linux/novacore_physics_kcc_tests | tee ../"$tree"-replay.log
             )
             grep '^KCC_TRACE ' "$tree"-replay.log > "$tree"-trace.txt
-            test "$(wc -l < "$tree"-trace.txt)" -eq 2
+            test -s "$tree"-trace.txt
+            grep -q '^KCC_TRACE corner ' "$tree"-trace.txt
+            grep -q '^KCC_TRACE replay ' "$tree"-trace.txt
           done
           diff -u baseline-trace.txt candidate-trace.txt
           cat candidate-trace.txt

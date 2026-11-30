@@ -164,4 +164,27 @@ namespace novacore::physics::detail::character {
     return {0.0F, 1.0F, 0.0F};
 }
 
+[[nodiscard]] inline bool isGroundSurface(SurfaceKind kind) {
+    return kind == SurfaceKind::Floor ||
+        kind == SurfaceKind::Ramp ||
+        kind == SurfaceKind::Cover ||
+        kind == SurfaceKind::Slide ||
+        kind == SurfaceKind::Ledge;
+}
+
+[[nodiscard]] inline bool isBlockingSideSurface(SurfaceKind kind) {
+    return kind == SurfaceKind::Wall ||
+        kind == SurfaceKind::Cover ||
+        kind == SurfaceKind::WallRun ||
+        kind == SurfaceKind::Ledge;
+}
+
+[[nodiscard]] inline bool isStandableTopSurface(SurfaceKind kind) {
+    return kind == SurfaceKind::Cover || kind == SurfaceKind::Ledge;
+}
+
+[[nodiscard]] inline bool isMantleSurface(SurfaceKind kind) {
+    return kind == SurfaceKind::Cover || kind == SurfaceKind::Ledge;
+}
+
 } // namespace novacore::physics::detail::character
