@@ -6,6 +6,10 @@ The [handbook](./Home.md) is the versioned source for a GitHub Wiki, including t
 
 The source pages include custom SVG illustrations served from the engine repository, a sidebar and footer. Merging them into the code repository does **not** publish the native Wiki. The separate default branch of the wiki Git repository must receive the pages. See the [GitHub Wiki tab](https://github.com/YoungJibbit95/Novacore-Engine/wiki) and the steps below; no CI changes are required.
 
+## Maintainer helper
+
+See [Repository administration](../branding/Repository-Settings.md) for a local preview/publish script that uses the real Wiki Git repository and an optional branch protection setup. It is deliberately not a CI workflow.
+
 ## Publish manually (repository maintainer)
 
 1. Verify the handbook PR is merged. Open the [Wiki tab](https://github.com/YoungJibbit95/Novacore-Engine/wiki); if it has never been initialized, use **Create the first page**. Preserve any existing pages. Only users with Wiki write access can publish.
