@@ -11,5 +11,6 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/Renderer.cpp
     engine/src/render/VulkanBackend.cpp
     engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
+    engine/src/render/vulkan/device/VulkanDeviceContext.cpp
     engine/src/render/VulkanRuntime.cpp
 )
