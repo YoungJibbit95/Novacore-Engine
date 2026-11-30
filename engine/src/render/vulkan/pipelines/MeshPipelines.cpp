@@ -1,0 +1,208 @@
+#include "VulkanPipelineBuilders.hpp"
+
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+
+#include "../VulkanShaderInterfaces.hpp"
+#include "../VulkanObjectHandle.hpp"
+#include "../../ShaderModule.hpp"
+#include "../../VulkanDiagnostics.hpp"
+#include "novacore/core/Log.hpp"
+
+#include <array>
+#include <filesystem>
+#include <string>
+
+#ifndef NOVACORE_SHADER_BINARY_DIR
+#define NOVACORE_SHADER_BINARY_DIR ""
+#endif
+
+namespace novacore::render::detail {
+
+[[nodiscard]] bool createWorldMeshPipeline(PipelineBuildTarget build, bool shadowed, bool textured, bool environment,
+    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline) {
+    build.beginPipelineCreate();
+    const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
+    const std::string stem = textured ? (shadowed ? "world_mesh_textured_shadowed" : "world_mesh_textured")
+                                      : (shadowed ? "world_mesh_shadowed" : "world_mesh");
+    const auto vertexShaderBytes = readBinaryFile(shaderDirectory / (stem + ".vert.spv"));
+    const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (stem + (environment ? "_environment.frag.spv" : ".frag.spv")));
+    if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
+        build.skipPipelineCreate();
+        core::logWarning("render", "Vulkan world mesh pipeline skipped because shader binaries are missing");
+        return false;
+    }
+
+    const VkShaderModule vertexShader = createShaderModule(build.device(), vertexShaderBytes);
+    const VkShaderModule fragmentShader = createShaderModule(build.device(), fragmentShaderBytes);
+    if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
+        if (vertexShader != VK_NULL_HANDLE) {
+            vkDestroyShaderModule(build.device(), vertexShader, nullptr);
+        }
+        if (fragmentShader != VK_NULL_HANDLE) {
+            vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
+        }
+        build.finishPipelineCreate(false);
+        return false;
+    }
+
+    VkPipelineShaderStageCreateInfo vertexStage{};
+    vertexStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertexStage.module = vertexShader;
+    vertexStage.pName = "main";
+
+    VkPipelineShaderStageCreateInfo fragmentStage{};
+    fragmentStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    fragmentStage.module = fragmentShader;
+    fragmentStage.pName = "main";
+
+    const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
+
+    VkVertexInputBindingDescription vertexBinding{};
+    vertexBinding.binding = 0;
+    vertexBinding.stride = sizeof(VulkanMeshVertex);
+    vertexBinding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+
+    std::array<VkVertexInputAttributeDescription, 4> vertexAttributes{};
+    vertexAttributes[0].binding = 0;
+    vertexAttributes[0].location = 0;
+    vertexAttributes[0].format = VK_FORMAT_R32G32B32_SFLOAT;
+    vertexAttributes[0].offset = offsetof(VulkanMeshVertex, position);
+    vertexAttributes[1].binding = 0;
+    vertexAttributes[1].location = 1;
+    vertexAttributes[1].format = VK_FORMAT_R32G32B32_SFLOAT;
+    vertexAttributes[1].offset = offsetof(VulkanMeshVertex, normal);
+    vertexAttributes[2].binding = 0;
+    vertexAttributes[2].location = 2;
+    vertexAttributes[2].format = VK_FORMAT_R32G32_SFLOAT;
+    vertexAttributes[2].offset = offsetof(VulkanMeshVertex, texcoord);
+    vertexAttributes[3] = {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VulkanMeshVertex, texcoord1)};
+
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = 1;
+    vertexInput.pVertexBindingDescriptions = &vertexBinding;
+    vertexInput.vertexAttributeDescriptionCount = textured ? 4U : 3U;
+    vertexInput.pVertexAttributeDescriptions = vertexAttributes.data();
+
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
+
+    VkViewport viewport{};
+    viewport.x = 0.0F;
+    viewport.y = 0.0F;
+    viewport.width = static_cast<float>(build.swapchainExtent.width);
+    viewport.height = static_cast<float>(build.swapchainExtent.height);
+    viewport.minDepth = 0.0F;
+    viewport.maxDepth = 1.0F;
+
+    VkRect2D scissor{};
+    scissor.offset = {0, 0};
+    scissor.extent = build.swapchainExtent;
+
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewportState.viewportCount = 1;
+    viewportState.pViewports = &viewport;
+    viewportState.scissorCount = 1;
+    viewportState.pScissors = &scissor;
+
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.rasterizerDiscardEnable = VK_FALSE;
+    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+    rasterizer.lineWidth = 1.0F;
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+    rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
+    rasterizer.depthBiasEnable = VK_FALSE;
+
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisampling.sampleShadingEnable = VK_FALSE;
+    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+    colorBlendAttachment.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT |
+        VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT |
+        VK_COLOR_COMPONENT_A_BIT;
+    colorBlendAttachment.blendEnable = VK_FALSE;
+
+    VkPipelineColorBlendStateCreateInfo colorBlending{};
+    colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    colorBlending.logicOpEnable = VK_FALSE;
+    colorBlending.attachmentCount = 1;
+    colorBlending.pAttachments = &colorBlendAttachment;
+
+    VkPipelineDepthStencilStateCreateInfo depthStencil{};
+    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthStencil.depthTestEnable = VK_TRUE;
+    depthStencil.depthWriteEnable = VK_TRUE;
+    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+    depthStencil.depthBoundsTestEnable = VK_FALSE;
+    depthStencil.stencilTestEnable = VK_FALSE;
+
+    VkPushConstantRange pushConstantRange{};
+    pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    pushConstantRange.offset = 0;
+    pushConstantRange.size = static_cast<std::uint32_t>(sizeof(WorldMeshPushConstants));
+
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipelineLayoutInfo.setLayoutCount = environment ? 3U : (textured ? 2U : (shadowed ? 1U : 0U));
+    pipelineLayoutInfo.pSetLayouts = textured || shadowed ? layouts.data() : nullptr;
+    pipelineLayoutInfo.pushConstantRangeCount = 1;
+    pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
+    if (!vkOk(vkCreatePipelineLayout(build.device(), &pipelineLayoutInfo, nullptr, &outputLayout),
+              "vkCreatePipelineLayout(worldMesh)")) {
+        vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
+        vkDestroyShaderModule(build.device(), vertexShader, nullptr);
+        build.finishPipelineCreate(false);
+        return false;
+    }
+    build.setObjectName(vulkanObjectHandle(outputLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
+                  "NovaCore WorldMesh PipelineLayout");
+
+    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipelineInfo.stageCount = 2;
+    pipelineInfo.pStages = shaderStages;
+    pipelineInfo.pVertexInputState = &vertexInput;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState = &multisampling;
+    pipelineInfo.pDepthStencilState = &depthStencil;
+    pipelineInfo.pColorBlendState = &colorBlending;
+    pipelineInfo.layout = outputLayout;
+    pipelineInfo.renderPass = build.renderPass;
+    pipelineInfo.subpass = 0;
+
+    const bool success =
+        vkOk(vkCreateGraphicsPipelines(build.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
+             "vkCreateGraphicsPipelines(worldMesh)");
+
+    vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
+    vkDestroyShaderModule(build.device(), vertexShader, nullptr);
+
+    if (success) {
+        build.setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldMesh Pipeline");
+        core::logInfo("render", "Vulkan world mesh graphics pipeline created");
+    }
+    if (!success) {
+        vkDestroyPipelineLayout(build.device(), outputLayout, nullptr);
+        outputLayout = VK_NULL_HANDLE;
+    }
+    build.finishPipelineCreate(success);
+    return success;
+
+}
+
+} // namespace novacore::render::detail
+
+#endif // NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
