@@ -25,6 +25,7 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/platform/EditorPlatform.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/project/PlaytestLaunch.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/EditorContracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/tests/InputContracts.cpp"
 )
 target_include_directories(novacore_world_editor PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 target_link_libraries(novacore_world_editor PRIVATE Novacore::Engine)
@@ -33,4 +34,5 @@ novacore_copy_mingw_runtime(novacore_world_editor)
 if(NOVACORE_BUILD_TESTS)
     add_test(NAME novacore_world_editor_cpu COMMAND novacore_world_editor --self-test)
     add_test(NAME novacore_world_editor_help COMMAND novacore_world_editor --help)
+    add_test(NAME novacore_world_editor_input COMMAND novacore_world_editor --input-test)
 endif()

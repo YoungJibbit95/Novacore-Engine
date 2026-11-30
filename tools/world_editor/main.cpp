@@ -12,6 +12,7 @@ using novacore::editor::selfTest;
 int main(int argc,char** argv) {
     novacore::editor::EditorKeymap bindings;
     if (argc==2 && std::string_view(argv[1])=="--self-test") return selfTest();
+    if (argc==2 && std::string_view(argv[1])=="--input-test") return novacore::editor::inputTest();
     if (argc==2 && std::string_view(argv[1])=="--vulkan-smoke") {
         EditorSession editor; return run(editor,bindings,true);
     }

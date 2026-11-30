@@ -12,8 +12,8 @@ the full camera framebuffer (not an independent docked viewport).
 From the engine checkout, with Visual Studio 2022 C++ tools, Vulkan SDK including
 glslc, and SDL3 available (or FetchContent access):
 
-    git fetch origin editor/phase-a-modular-editor
-    git worktree add --detach ../Novacore-Editor-Candidate origin/editor/phase-a-modular-editor
+    git fetch origin editor/phase-b-input-controls
+    git worktree add --detach ../Novacore-Editor-Candidate origin/editor/phase-b-input-controls
     cd ../Novacore-Editor-Candidate
     cmake --preset windows-msvc-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON
     cmake --build --preset windows-msvc-debug --target novacore_world_editor
@@ -29,7 +29,7 @@ For a headless compile and CPU contract check (not a graphical test):
 
 1. Launch the candidate. Confirm the actual Vulkan backend is logged, the
    floor, wall, partition, crate and marker are visible, and the grid is drawn.
-2. Hold RMB inside the viewport to look and fly (WASD, Q/E); release to select.
+2. Hold Space or RMB inside the viewport to look and fly (WASD, Q/E); Shift boosts speed; release to select.
    LMB a box and check the hierarchy/inspector selection. Click hierarchy rows.
 3. Click Add Box, use inspector +/- for XYZ position and half extents (0.25 m
    per step), and toggle the collision flag. Click an inspector value, type a number, and press Enter (Esc cancels).
@@ -116,7 +116,8 @@ and WorldJson remain in NovaCore's public world subsystem.
 | app/ | frame loop, input/focus orchestration, renderer lifetime and readiness |
 | document/ | session state, edit history, selection, transform transactions, file persistence |
 | ui/ | panel layout, hit testing, numeric input, inspector/hierarchy/toolbar drawing |
-| viewport/ | scene extraction, camera picking, grid and gizmo handles |
+| input/ | action bindings, context routing, shared edit commands and input controller |
+| viewport/ | scene extraction, camera navigation/focus, picking, grid and gizmo handles |
 | platform/ | SDL input sampling, file dialogs, close confirmation, child process lifetime |
 | project/ | project-neutral playtest path validation |
 | tests/ | CPU contract checks using the same production modules |
@@ -136,3 +137,39 @@ The public CameraProjection header now depends only on the engine math types
 and standard headers. Renderer.hpp continues to expose RenderCamera3D via
 that header. The CPU contracts also verify generic playtest path preparation
 without needing a Nemisis checkout or launching a fixture executable.
+
+
+## Editor controls and personal keymap
+
+Hold Space or RMB with the pointer over the 3D viewport. Move the mouse
+to look, use WASD to fly, Q/E down/up, and Shift for faster movement. Release
+to return to editing. Esc cancels camera capture, an active drag or numeric
+edit; otherwise it deselects. F centers the camera on the selected object.
+LMB selects geometry/hierarchy or drags the axis tip; click inspector values
+to enter numeric transforms. B adds a box, Ctrl+D duplicates, Delete removes,
+Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes. Ctrl+S saves, Ctrl+Shift+S opens
+Save As, Ctrl+O opens, Ctrl+R reloads. F1 toggles the in-editor shortcut guide.
+
+Copy config/default.keymap to a personal file outside the tracked checkout,
+modify the desired action=chord entries, then launch with --keymap FILE.
+Unspecified actions use defaults; invalid/duplicate/conflicting bindings
+are rejected before launch. Rebinding changes the displayed hints too.
+Camera activation and movement use unmodified hold keys; Shift can boost,
+editing chords support exact Ctrl/Shift/Alt modifiers. LMB and Esc remain
+fixed. There is no in-app rebinding dialog yet. The CLI works without a
+keymap file and retains the existing --map/--save-as/--game protocol.
+
+Capture is mutually exclusive with edit commands, numeric editing, active
+gizmo drag and the help overlay. A hold over the panels does not capture,
+and returning from focus loss/dialog/resize never captures an already held
+key. The editor-local physical-state sampler uses SDL's logical keyboard
+layout for shortcuts and the engine snapshot for mouse deltas/short taps.
+The native controller emits a flushed NOVACORE_EDITOR_CAMERA BEGIN/END
+line once per capture transition; actual camera motion is tested separately
+from the CPU routing contracts. No game keymap is modified.
+
+The new novacore_world_editor_input CTest covers the same production action
+map, context router, camera and document command paths without SDL/Vulkan.
+Native software CI still runs the existing startup smoke; the consumer
+round-trip exercises the real editor with these bindings. Physical GPU,
+HiDPI and human visual/interaction acceptance remain separate.

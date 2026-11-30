@@ -1,5 +1,10 @@
 # Recovery progress
 
+## 2026-11-30 World Editor input candidate
+
+- On modular editor #44 at `79a63a40a382a24db8027de93ba4b3bd3bc8384a`, add editor-local keymap/overrides, context routing, shared document commands, Space/RMB hold navigation, Shift speed boost, selection focus and shortcut guide. Existing schema, renderer and game bindings unchanged. Native sampling, camera policy and UI hints have separate owners. Dedicated CPU input CTest and current-head engine/consumer CI required. No hardware or independent review claim.
+
+
 ## 2026-11-30 World Editor modular extraction candidate
 
 - Baseline NovaCore `644355222ba622b6bd6d4383053d1dfb3d4d11a3`: all four main headless checks passed. The editor's 945-line translation unit is separated into an optional tool source list, app loop, session/history, file persistence, UI, viewport, platform services and existing CPU contracts.
