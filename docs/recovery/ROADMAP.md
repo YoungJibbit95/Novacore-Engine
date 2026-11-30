@@ -13,10 +13,6 @@ before resuming; never repeat completed work or merge without approval.
 | 4 Consolidation | Extract renderer/importer/KCC responsibilities individually behind stable APIs, with lifetime and behavioral validation. No render graph or rewrite. |
 | 5 Hygiene | Remove proven obsolete paths/artifacts; keep source assets recoverable and revalidate compatibility. |
 
-## Continuous structural modernization
-
-Continuous structural modernization is part of every significant engineering package, not a separate cleanup phase. At entry and exit inspect affected responsibilities, source/public/private headers, dependencies, CMake registration and directory organization. Extract cohesive responsibilities and group related implementations into subsystem-owned subdirectories where justified; apply the same rule to shaders, tests, tools and build files. Use 300–800 lines as advisory and investigate files above approximately 1,000 lines without fragmenting cohesive algorithms. Preserve efficient borrowed views, stable handles, contiguous storage, immutable resource sharing, batching and appropriate inline/templates; do not add copying, allocations, virtual dispatch or synchronization merely for appearance. Keep mechanical moves and semantic changes separately reviewable. Record deferred decomposition and actual tests/measurements; continue the technical roadmap rather than spending entire sessions on cleanup.
-
 ## Executable modernization backlog
 
 Use PROGRESS.md for actual states and exact revisions; the following are ordered
@@ -43,6 +39,24 @@ performance acceptance in docs/architecture/MODULAR_ARCHITECTURE.md. Advance
 features in separate commits where justified, not after an arbitrary complete
 engine rewrite. Preserve the usage reserve, tests, release artifacts and
 integration-lead review gates.
+
+## Continuous structural review
+
+Every backlog package includes a beginning/end ownership, source/header and
+directory review. Implement justified responsibility-owned folder changes
+alongside the capability or correctness work, with independently reviewable
+mechanical and semantic commits; verify CMake/API/dependencies and tests and
+record any deferred extraction. Use the permanent criteria in
+MODULAR_ARCHITECTURE.md rather than starting a separate cleanup phase.
+
+B4 sequence: confirm submission/completion and retirement; then bounded reuse
+and explicit fence-backed transfer ownership; measure and validate before
+async batching or wider residency changes. B5 sequence: private recording
+passes with borrowed inputs and explicit resource dependencies; preserve
+pass ordering, transitions, native UI and studio-specific capabilities.
+B6 follows actual remaining orchestration responsibilities, not a line quota.
+P0 must preserve the latest editor asset preview/placement/serialization work
+while reconciling the actual studio renderer and asset-owning game tree.
 
 ## Ownership
 

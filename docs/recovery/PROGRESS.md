@@ -1,6 +1,135 @@
 # Recovery progress
 
-## 2026-11-30 Principal checkpoint 04
+## 2026-11-30 Principal engineering checkpoint 04
+
+Actual remote state: engine main `cac2d00b112a4585019ba2595d2dd692829d30fd`
+includes editor #62 and #63 (asset browser, static GLB preview and placement);
+main still has the public B2 renderer. Engine studio
+`f191bc9843892da53d728c78e99e6ec873eca22f` includes B1–B4.3; its tree is
+identical to validated #65 head `80924d9d24487dd2d7baa83310dcf24237f49a91`
+(tree `486c9e1d19904d797dedf43eddf3e0451687c785`). Integration lead merged
+#64 at `74b7e5a7b5cbf8e86160b17840bb418e847d4d74` and #65 at f191bc9
+during this checkpoint. No merge or shared pin change was initiated by this
+agent. Nemisis main `45bc31abbbbde4147e2de2dce8ba4e39b1f3e467`, production
+pins observed at `b46eb7e589469374a6a2fe4a40467c202d59c679`; original game
+studio `0a268c8e7c55a5e9417900d1429fc85429efb5bd`, original pins
+`413f73997f6f498a6793fb999a104bd39f49c515`. Main/studio renderer unification
+and full consumer, independent and physical-GPU gates remain open.
+
+- B4.2 [#64](https://github.com/YoungJibbit95/Novacore-Engine/pull/64), exact
+  `835d77cc090ae2feeb3a8c512c04400da466d95b`: private TransferCompletion
+  policy separates accepted, rejected, device-lost and unknown submit/wait.
+  Never publish before confirmed completion. Retry unexpected wait results
+  (three attempts, not a bounded wall-clock wait); retain resources and
+  fail-stop on unresolved completion, consistent with existing texture
+  upload policy. Device loss is terminal, not successful publication.
+  Context/renderer/shutdown guards; fault-injected CPU policy tests.
+  Initial standalone exact test passed Clang 17 warnings-as-errors/ASan/UBSan.
+  Hosted green: 46406714239, 46406714195, 46406714296.
+- B4.3 [#65](https://github.com/YoungJibbit95/Novacore-Engine/pull/65), runtime
+  `4f555b4f157b6fcc16e0764822d3cdf4d97d697a`, head 80924d9 above: private
+  vulkan/resources buffer operations, transfer commands (reused command
+  buffer/fence), upload owner (geometrically grown coherent staging cache,
+  actual retained allocation cap 4 MiB), explicit visibility and error
+  handling. Oversized requests use transient staging; no asynchronous queue,
+  new thread or public API. All four previous buffer transfer call sites
+  migrated. Green: 46408800351, 46408800266, 46408800282. Native llvmpipe
+  (LLVM 20.1.2) run: 24 x 64 KiB, same fence implementation, cache off/on;
+  allocations 24/1, cumulative allocated bytes 1572864/65536; total ms
+  2.76596/1.92964, p50 ms 0.096775/0.0718795, p95 ms 0.125858/0.111601.
+  Exact device readback, one command allocation, 24 fence waits, zero
+  normal queue-idle fallbacks, budget and cleanup checks passed. This is
+  95.8% fewer staging allocations, not historical/hardware FPS or peak VRAM
+  evidence; sample ordering/warmup confounds latency.
+- B5.1 [#68](https://github.com/YoungJibbit95/Novacore-Engine/pull/68),
+  runtime `3631dfde8ef494e87410a478e425455dd9cfb75f`,
+  fixture head `4b02b838a4de73a7f206168ed01f18de852b899e`: first private
+  vulkan/passes/DebugOverlayPass, borrowed pipeline/layout/extent and
+  spans for rectangles, bitmap text and lines; preserves glyph table,
+  push constants, order, bloom, native UI and render-pass ownership.
+  Backend 2817 -> 2673 physical lines (not a performance metric).
+  Mechanical and test commits separate. Native 46410551818 and headless
+  46410552029 green; Jolt 46410551864 must be checked at exact head.
+  Native fixture exercises all three debug overlay inputs; no physical-GPU
+  image comparison. Remaining oversized backend/GLB parser/KCC ownership
+  boundaries are real follow-up packages, not arbitrary size quotas.
+- Nemisis #75 historic exact consumer c80302f1886385ca7e59fc4df09609193029326b
+  green. #74 original head c3418a04f521c5f1d098387ef3e972ba39b2ec90
+  failed missing observer index LOD payload and missing generated lore
+  map GLBs (runs 46402288859/46402288860). Unchanged-source/original-pin
+  control [#77](https://github.com/YoungJibbit95/Nemisis/pull/77)
+  fb68da3b78130b4fdcd628112a4a8917db9fc6e9 also failed
+  (46406341089/46406341090): missing LOD plus old engine API gaps in
+  animation, audio and renderer; cannot run the same Jolt fixture with
+  that stale pin. Missing assets are proven absent from the source tree.
+- Asset restoration [Nemisis #79](https://github.com/YoungJibbit95/Nemisis/pull/79),
+  head `64689a5ccc0376e1d302f32af2a26be935d95f62`: original normalized
+  observer and meshoptimizer v0.25 revision
+  6daea4695c48338363b08022d2fb15deaef6ac09 regenerate exact recorded
+  228303-byte zlib payload (SHA-256
+  aee3ef83baa3b748d730e394e0bbcca3956c807c34020c25f4c65cdacd6ef336).
+  Metadata unchanged. After this restore #74 B4.2 head 88e89b5436ef2523bbbf48a3e6d2233965e5f09e
+  exposed missing rifle finish; Jolt Ubuntu 44/45 tests passed, dev asset
+  bindings failed. Existing rifle bake recipe reproduced twice with
+  NumPy 2.2.6/Pillow 11.3.0 (reproducible chosen toolchain, historical
+  output hashes unavailable). Authored source blob 0cccde5bc5fe17eeec25bf99a12d648c0999c84b.
+  Restored normal PNG 1024x1024 SHA-256
+  1c0918d2e6e00bcf6a30f39771b4218e1d1037fa114c9e17146a53f03b3d31fe,
+  graphite JPG 2048x2048 SHA-256
+  28a423039a405233ca8ed6d552518c6f64cf517cce86b71139d309cda9c33351.
+  Recovery verification green 46410737779/46410737866. Consumer and
+  asset-owner visual acceptance still required. Validation-only #74 now
+  `95de5cbf81996ad52980ecc895aa0b9675871636` with B4.3 candidate pin and
+  all three restored binary blobs; rerun 46410883299/46410883285.
+  No test disabled, no placeholders, no production migration.
+- Remaining asset owner blocker: 81 lore-map metadata records and zero
+  corresponding GLBs in the preserved game studio Git tree; source texture
+  directories assets/source/textures/lore_industrial and lore_surfaces have
+  README only. Restore original source images/GLBs from the artist's local
+  archive (including leaf-spray inputs), run the existing
+  tools/assets/cook_lore_maps.py pipeline, verify stable IDs, metadata,
+  transforms/materials/triangle counts, near/far LOD and native dev asset
+  bindings. Do not regenerate substitute art from metadata.
+- Permanent continuous structural modernization rules are now recorded in
+  AGENTS.md, modular architecture, skill and executable roadmap on this
+  main-based documentation candidate. Sync into the unified studio baseline
+  alongside reconciliation without overwriting studio-only ownership rules.
+
+### Next local integration gate (checkpoint 04)
+
+No access to the studio workstation, physical GPU, independent reviewer or
+account-wide usage readings. Use bounded work, preserve the 5% reserve.
+On an independent clean checkout, fetch and check out the exact B5.1 head
+above. On Linux with SDL3/Vulkan dependencies and an actual hardware ICD:
+
+```sh
+git fetch origin architecture/studio-b51-debug-overlay-pass
+git switch --detach 4b02b838a4de73a7f206168ed01f18de852b899e
+cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON -DNOVACORE_BUILD_TESTS=ON
+cmake --build --preset linux-clang-debug --target novacore_vulkan_backend_lifetime_tests novacore_vulkan_skinning_parity_tests novacore_studio_pipeline_probe novacore_studio_swapchain_probe novacore_studio_upload_probe --parallel 2
+export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+build/linux-clang-debug/novacore_vulkan_backend_lifetime_tests --native
+build/linux-clang-debug/novacore_studio_pipeline_probe
+build/linux-clang-debug/novacore_studio_swapchain_probe
+build/linux-clang-debug/novacore_studio_upload_probe
+```
+
+Run in a real desktop session, select/record the hardware device (not
+llvmpipe), repeat the skinning test with the compiled shader path from
+studio-renderer-native.yml, check zero validation messages and manually
+compare fixed scene/bloom/overlay/resize/capture on the same hardware.
+Compare repeated p50/p95/p99 frame and upload timings, bytes, allocation
+counts and resident memory under matched settings. Validate exact candidate
+consumer in both dependency-light configurations, optional Jolt, installed
+SDK and native editor-to-game round trip after restoring authored maps;
+preserve existing tests and coordinate both pins only on reachable
+integrated engine revision. Next executable renderer package after gates:
+B5 world primitive/sky or skinning recording pass with explicit inputs;
+continue texture/resource retirement separately and then B6 coordination.
+No render-graph replacement. Reassess independent KCC/importer candidates
+with their owners, not a speculative parallel rewrite.
+
+## 2026-11-30 Principal checkpoint 04 — initial historical observations (superseded above)
 
 - Observed main cac2d00b112a4585019ba2595d2dd692829d30fd, studio fdd7cbc658245c2028e5cad4fcb7368d0902c434; #56/#60/#61 integrated into studio, #58/#59/#62 into main. Nemisis main 45bc31abbbbde4147e2de2dce8ba4e39b1f3e467 and studio 0a268c8e7c55a5e9417900d1429fc85429efb5bd.
 - B4.2 #66 candidate 876a05b764c39d8b83afa0dffbeb5c146e532949 checks transfer completion with bounded retries; success alone permits publication, device loss rejects upload, persistent unknown completion terminates without freeing pending objects. Backend shutdown follows same terminal policy. Five injected completion-state cases registered; fresh CI and independent review pending. No asynchronous staging or speedup claimed.

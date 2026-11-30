@@ -72,6 +72,26 @@ limits. Do not split coherent algorithms, tables, template implementations, or
 tightly coupled code merely to satisfy a line-count metric. Do not create
 hundreds of trivial files or one-function wrappers without architectural value.
 
+### Continuous source and directory modernization
+
+At the beginning and end of every significant subsystem package, inspect the
+implementation files, public/private headers, dependency direction and directory
+ownership. Make justified structural improvements in the same work package as
+the technical advancement; do not reserve them for a separate endless rewrite.
+Group related source, headers, shaders, tests, tools and build registration by
+actual responsibility in subsystem-owned directories; avoid both oversized
+monoliths and overcrowded flat folders. Create no speculative empty scaffolding.
+Use the 300–800 line advisory range and investigate files above roughly 1,000
+lines or combining substantial responsibilities, not as arbitrary split quotas.
+Keep coherent algorithms together, implementation detail private, and use
+consistent descriptive names. Preserve explicit lifetimes, borrowed views,
+stable handles, contiguous data, immutable sharing, batching and compiler
+optimization; avoid unnecessary copies, allocations, virtual calls,
+synchronization and conversions. Record justified deferred decomposition,
+CMake registration, dependencies, public compatibility and regression evidence.
+Separate reviewable mechanical moves from deliberate behavior/performance
+changes in commits. Keep the actual development roadmap moving.
+
 ### Dependency discipline
 
 Dependencies follow explicit, understandable directions. Prevent circular
@@ -92,10 +112,6 @@ Keep essential simulation independent of optional visual quality, choose
 hardware-supported paths with explicit fallbacks and measure representative
 quality tiers. Define authority, ownership, data contracts and dependency
 direction across ECS, physics, animation, rendering, assets, network and editor.
-
-### Continuous structural modernization
-
-Continuous structural modernization is part of every significant engineering package, not a separate cleanup phase. At entry and exit inspect affected responsibilities, source/public/private headers, dependencies, CMake registration and directory organization. Extract cohesive responsibilities and group related implementations into subsystem-owned subdirectories where justified; apply the same rule to shaders, tests, tools and build files. Use 300–800 lines as advisory and investigate files above approximately 1,000 lines without fragmenting cohesive algorithms. Preserve efficient borrowed views, stable handles, contiguous storage, immutable resource sharing, batching and appropriate inline/templates; do not add copying, allocations, virtual dispatch or synchronization merely for appearance. Keep mechanical moves and semantic changes separately reviewable. Record deferred decomposition and actual tests/measurements; continue the technical roadmap rather than spending entire sessions on cleanup.
 
 ### Feature development rule
 

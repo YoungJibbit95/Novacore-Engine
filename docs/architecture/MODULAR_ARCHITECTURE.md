@@ -46,6 +46,56 @@ Measured baseline (clean `main` at 962c3e9):
 | `engine/src/render/Renderer.cpp` | 494 | Public renderer facade |
 | `engine/src/physics/PhysicsSystem.cpp` | 493 | Physics system orchestration |
 
+## Continuous Structural Modernization
+
+This is a permanent rule for every significant engine feature, correctness fix,
+optimization or modernization package, not a separate prerequisite phase.
+Review at package entry and exit: identify affected ownership and responsibilities;
+inspect source files, public/private headers, dependencies and directory layout;
+extract justified boundaries alongside the technical work; verify CMake
+registration, API compatibility and regression tests; document the resulting
+structure and intentionally deferred decomposition. Preserve reviewable
+mechanical restructuring separately from semantic changes.
+
+Keep orchestration, algorithms, resource lifetime, data definitions and
+platform-specific implementation separate when they genuinely have independent
+responsibilities. Keep frequently changing implementation details out of broad
+public headers. Do not relocate oversized implementation into private header
+monoliths, create meaningless wrappers, arbitrary numbered files or fragment
+coherent algorithms. The 300–800 line advisory range and roughly 1,000-line
+investigation trigger are review guidance, not quotas.
+
+### Responsibility-owned directories
+
+Use coherent subsystem folders and subfolders as real implementation grows.
+The following are naming/ownership examples, not a mandate to create empty
+directories or to relocate everything at once.
+
+| Area | Candidate responsibility folders |
+| --- | --- |
+| Rendering | device, presentation, resources, pipelines, synchronization, commands, passes, lighting, materials, visibility, postprocessing, diagnostics |
+| Physics | collision, geometry, character, queries, rigidbody, constraints, backends |
+| ECS | entity, storage, queries, systems |
+| Networking | transport, protocol, serialization, replication, prediction, interpolation |
+| Animation | skeleton, pose, playback, blending, graph, IK, skinning |
+| Assets | import, glTF, registry, textures, materials, streaming |
+| World | document, serialization, validation, runtime, scene representation |
+
+Apply the same organization to shaders, tests, tools and build configuration
+where justified. Do not replace a single large source file with an overcrowded
+flat folder. Preserve existing public include paths or explicit compatibility
+during migrations.
+
+### Low-overhead module connections
+
+Choose narrow interfaces with explicit owners and lifetime dependencies,
+borrowed spans/views where safe, stable handles, contiguous data, shared
+immutable resources, batch processing and minimal copying. Do not add
+per-frame allocation, virtual dispatch, synchronization or conversions merely
+for a cleaner-looking interface. Preserve appropriate inline/template
+optimization and measure real hot-path changes. Continue concrete capability
+development rather than spending a whole session on structural cleanup.
+
 ## Dependency Discipline
 
 Dependencies follow explicit, understandable directions.
@@ -73,10 +123,6 @@ parallelizing. Hardware capabilities, quality tiers and budgets control
 optional work; do not make high-end effects essential to gameplay or promise
 identical FPS on different hardware. Public editor/runtime contracts must
 represent the same engine assets, transforms, materials and collisions.
-
-## Continuous structural modernization
-
-Continuous structural modernization is part of every significant engineering package, not a separate cleanup phase. At entry and exit inspect affected responsibilities, source/public/private headers, dependencies, CMake registration and directory organization. Extract cohesive responsibilities and group related implementations into subsystem-owned subdirectories where justified; apply the same rule to shaders, tests, tools and build files. Use 300–800 lines as advisory and investigate files above approximately 1,000 lines without fragmenting cohesive algorithms. Preserve efficient borrowed views, stable handles, contiguous storage, immutable resource sharing, batching and appropriate inline/templates; do not add copying, allocations, virtual dispatch or synchronization merely for appearance. Keep mechanical moves and semantic changes separately reviewable. Record deferred decomposition and actual tests/measurements; continue the technical roadmap rather than spending entire sessions on cleanup.
 
 ## Feature Development Rule
 
