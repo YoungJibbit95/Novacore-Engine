@@ -1,4 +1,10 @@
+#include "novacore/render/CameraProjection.hpp"
 #include "../engine/src/render/CameraMath.hpp"
+#include <type_traits>
+
+static_assert(std::is_same_v<novacore::render::CameraProjection, novacore::render::detail::CameraProjection>);
+static_assert(std::is_same_v<novacore::render::CameraFrame, novacore::render::detail::CameraFrame>);
+static_assert(std::is_same_v<novacore::render::SkyRayBasis, novacore::render::detail::SkyRayBasis>);
 #include "../engine/src/render/CameraCulling.hpp"
 #include "../engine/src/render/MaterialTextureMath.hpp"
 #include "../engine/src/render/SpatialIndexRanges.hpp"
