@@ -1,7 +1,9 @@
 # AGENTS.md
 
-NovaCore is a reusable C++23 engine consumed by Nemisis. New engine features
-require a current game blocker or concrete stability need.
+NovaCore is a reusable C++23 engine consumed by Nemisis. Engine development serves production needs, stability, measured performance, and
+the owner-approved capability roadmap in docs/architecture/MODULAR_ARCHITECTURE.md.
+Ship bounded, validated improvements; do not postpone all modernization until
+modularization is complete.
 
 ## Ownership
 
@@ -17,7 +19,9 @@ Do not add Nemisis headers, content, balance data, or per-asset axis repairs.
 Public API lives in `engine/include/novacore`; implementation in `engine/src`.
 Keep headers dependency-light, use forward declarations when practical, and do
 not leak private headers or Vulkan/SDL internals into game-facing APIs. Preserve
-working APIs unless a current need justifies changing them. No new render graph.
+working APIs unless a demonstrated production or roadmap need justifies changing
+them. No replacement render graph during B1–B6; evaluate a later incremental graph
+only with measured need, explicit lifetimes, compatible consumers and review.
 
 ## Contracts to preserve
 
@@ -77,6 +81,18 @@ public headers focused and independently compilable where practical. Do not
 introduce service locators, global managers, event buses, or speculative
 interfaces without a concrete need.
 
+### Performance, scalability and extensibility by design
+
+Consider CPU/GPU time, RAM/VRAM, cache locality, allocations, copies,
+synchronization and blocking before choosing boundaries. Preserve hot-loop
+efficiency and reuse immutable data, buffers and descriptors. Use batching,
+contiguous storage, bounded pools and parallel preparation only for demonstrated
+workloads. Do not introduce universal managers or speculative abstractions.
+Keep essential simulation independent of optional visual quality, choose
+hardware-supported paths with explicit fallbacks and measure representative
+quality tiers. Define authority, ownership, data contracts and dependency
+direction across ECS, physics, animation, rendering, assets, network and editor.
+
 ### Feature development rule
 
 Before implementing a significant new engine feature:
@@ -87,8 +103,9 @@ Before implementing a significant new engine feature:
    new coherent component.
 4. Document new ownership and dependency boundaries.
 5. Implement the feature in the appropriate module.
-6. Add or update contract tests.
-7. Verify integration and performance where relevant.
+6. Establish characterization tests and a reproducible performance baseline.
+7. Keep mechanical extraction separate from intentional correctness or performance changes.
+8. Verify exact-revision consumers, runtime behavior and relevant measurements.
 
 New rendering features must not automatically accumulate inside
 `VulkanBackend.cpp`. New physics features must not automatically accumulate
@@ -120,7 +137,8 @@ user changes and isolate work in a separate worktree when needed.
 * Add abstractions only for real, current ownership boundaries. Do not create
   managers, registries, frameworks, service locators, event buses, or generic
   interfaces for one-off problems.
-* Add features only for a current product need or concrete stability blocker.
+* Add features for a concrete product need, measured limitation, stability blocker
+  or approved capability-roadmap requirement with a real consumer and acceptance gate.
 * After implementation, search for obsolete code, duplicate paths, workarounds,
   tests, and documentation. Verify replacements before removing old behavior.
 * Do not combine broad renderer, KCC, networking, assets, and gameplay changes.

@@ -57,6 +57,23 @@ Dependencies follow explicit, understandable directions.
 - Keep public headers focused and independently compilable where practical.
 - Do not introduce service locators, global managers, event buses, or speculative interfaces without a concrete need.
 
+## Performance, Scalability and Integration by Design
+
+Modularity is one means to production readiness, not the sole goal. Every
+major package considers CPU/GPU time, memory, allocations and copies, cache
+behavior, synchronization, blocking and subsystem conversion costs. Prefer
+contiguous data, reusable storage, immutable resource sharing, bounded
+residency/upload work, batching and measured parallelism where useful; avoid
+per-frame allocations/resource creation and virtual dispatch in hot loops.
+Do not add a generic framework without an immediate consumer.
+
+Separate authoritative simulation from presentation snapshots and optional
+effects. Define read/write ownership and deterministic ordering before
+parallelizing. Hardware capabilities, quality tiers and budgets control
+optional work; do not make high-end effects essential to gameplay or promise
+identical FPS on different hardware. Public editor/runtime contracts must
+represent the same engine assets, transforms, materials and collisions.
+
 ## Feature Development Rule
 
 Before implementing a significant new engine feature:
@@ -66,8 +83,9 @@ Before implementing a significant new engine feature:
 3. Determine whether the feature belongs in an existing component or requires a new coherent component.
 4. Document new ownership and dependency boundaries.
 5. Implement the feature in the appropriate module.
-6. Add or update contract tests.
-7. Verify integration and performance where relevant.
+6. Establish characterization tests and relevant before/after workloads.
+7. Separate mechanical extraction from deliberate behavior or performance changes.
+8. Validate exact runtime consumers and measure the affected path; report limitations.
 
 Specific rules:
 - New rendering features must not automatically accumulate inside `VulkanBackend.cpp`.
@@ -206,7 +224,7 @@ Follow the Feature Development Rule above. Document ownership and dependency bou
 
 - New passes are extracted as coherent implementation units, not accumulated inside `VulkanBackend.cpp`.
 - Maintain existing pass ordering and render behavior.
-- Do not introduce a render graph as part of the initial refactor.
+- Do not introduce a render graph as part of the initial refactor. A later incremental graph requires concrete measured pass/resource complexity, explicit transition/lifetime contracts, working consumers and review.
 - Preserve shader interfaces, descriptor layouts, push constants, attachment formats, shader filenames, and compiled shader discovery.
 
 ## Extending Physics
@@ -229,6 +247,37 @@ Follow the Feature Development Rule above. Document ownership and dependency bou
 - Keep game-specific authority, combat, match rules, and player policy in Nemisis.
 - Do not force template implementations into incompatible translation-unit boundaries.
 - Preserve existing entity validity, component ownership, and generation behavior.
+
+## Long-term production capability requirements
+
+These are planned extension requirements and acceptance targets, not a claim
+that every listed capability exists. Evolve existing implementations in
+bounded packages when the dependency and concrete consumer are ready.
+
+| Area | Required extension boundaries and planned capabilities | Evidence |
+|---|---|---|
+| Rendering / shaders | Device capabilities, swapchain/render targets/offscreen viewports, resource residency and uploads, pass input/output/transitions, pipeline variants. PBR, linear lighting/color spaces, HDR/tone mapping, reusable material instances, mipmaps/compression, detailed meshes; directional/point/spot lights, IBL/reflections, scalable indirect lighting; cascaded or alternative shadows, soft/local/contact shadows, stable filtering, caster LOD/budgets; bloom, atmospheric/height fog, practical volumetrics, AO, AA, grading, optional advanced reflections/ray tracing. Evaluate forward/clustered/tiled/deferred against measured workloads. Frustum/spatial/optional occlusion culling, instancing, batching, LOD, pipeline cache, optional GPU-driven submission, resolution scaling and effect budgets. | Same-scene visual captures, validation layers, CPU/GPU frame percentiles, draw/geometry counts, RAM/VRAM, upload stalls, capability/quality fallbacks. Preserve studio features before replacing them. |
+| Physics / KCC | Collision shapes, broad/narrow phase, ray/sweep/overlap, contact filtering/response, grounding, slopes/steps, penetration, motor, kinematic/dynamic bodies, moving platforms, constraints/joints, triggers/sensors and surface materials. Reusable acceleration, momentum, ground/air control, slide/wallrun/mantle/vault mechanics, high-speed collision and rotated authored geometry; game owns ability/tuning policy. | Fixed-tick replays, position/velocity/contact hashes, high-speed/rotated geometry and multi-body fixtures, step time and latency, optional Jolt and headless parity. |
+| ECS | Stable generational entities, lifecycle, typed storage, cache-friendly iteration, multi-component queries, deferred structural changes, explicit read/write access, safe scheduling. Transform/render/physics/animation/replication/world/light/camera/hierarchy extraction; no duplicate authoritative transforms. Sparse/dense/archetype choices require measured benefit. | Entity-count/access-pattern benchmarks, invalid handle and lifecycle contracts, deterministic ordering, allocations/memory/iteration cost. |
+| Networking | Transport, serialization/validation, connection/sequence state, snapshot deltas/baselines, interpolation/prediction/reconciliation, clocks and diagnostics, bounded historical state, timestamped commands, generic historical hitbox/transform queries, lag compensation and interest management. Server authority; Nemisis owns damage, hitbox definitions, combat and scoring. | Latency/jitter/loss/reorder and multi-player controlled replay; tick cost, bandwidth, prediction/reconciliation errors and historical query/hit discrepancies. No claim of perfect hit registration under arbitrary networks. |
+| Animation / rigging | Skeleton validation, poses/clips/sampling/playback, blend layers/masks, states/graphs/blend spaces/additive/aim offsets, IK/constraints, retargeting, sockets, root motion boundaries, compression/cache/LOD, CPU/GPU skinning. Coherent FPS hand/weapon/camera transforms and third-person locomotion from authoritative state; visual evaluation not required on server. | Actual Nemisis rigs and cooked clips, matched poses/socket/IK captures, CPU/GPU parity, per-character and multi-character frame cost. Preserve coordinate conventions. |
+| Assets / world | glTF container/buffer/accessor/mesh/node/material/image/skin/animation/metadata validation, stable registry and cooked/CPU/GPU lifetime separation, Blender-exported detailed geometry/texture/LOD/collision proxies, reusable prefabs/instances, bounded async asset and world-section streaming as justified. Never ship direct Blender authoring-file loads. | Malformed/import parity, actual cooked fixtures, shared identity/residency budgets, load/upload latency and editor-to-game round trip. |
+| Editor / platform / shared runtime | Reusable world, assets, materials, lights, physics, hierarchy, markers, animation/rig/socket preview and diagnostics APIs; editor cannot depend on private Vulkan. Profiling scopes, allocation/timing telemetry, scratch storage and scheduling only with real consumers. | Native viewport and input, public installed SDK, exact editor/game round trip, headless simulation, real frame and resource lifecycle gates. |
+
+### Reproducible performance acceptance
+
+Record exact revisions, scene/cooked assets, hardware/driver, build flags,
+resolution/quality, warm-up and sample counts. Report CPU/GPU frame p50/p95/p99
+and consistency, peak/resident RAM, VRAM, draws/visible geometry, resource
+residency/allocations/uploads, animation/physics/server tick cost, bandwidth
+and streaming/loading latency as relevant. Compare matched scenes and separate
+profiling overhead from production timing. Representative workloads: empty
+baseline, detailed outdoor and indoor spaces, many repeated assets, dynamic
+lights/shadows, multiple animated characters, Nemisis 6v6 and native editor.
+Define low/medium/high capability-based profiles and budgets from real hardware
+measurements; no invented thresholds. Unknown hardware/metrics remain unknown.
+Never infer visual correctness, deterministic physics or speed from compilation
+alone. Preserve optional/headless paths and production releases.
 
 ## Validation Protocol
 

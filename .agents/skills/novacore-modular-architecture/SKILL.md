@@ -1,6 +1,6 @@
 ---
 name: novacore-modular-architecture
-description: Apply NovaCore's mandatory modular C++23 architecture workflow when extracting engine subsystem responsibilities, reorganizing files or CMake targets, or implementing substantial engine features. Preserve public APIs, ownership, lifetimes, determinism, and exact-revision engine and Nemisis validation gates.
+description: Apply NovaCore's mandatory modular, performance-oriented C++23 engineering workflow when extracting engine subsystems, reorganizing files or CMake targets, optimizing runtime behavior or implementing roadmap capabilities. Preserve ownership, public APIs, deterministic simulation, resource lifetimes and exact-revision consumer validation.
 ---
 
 # NovaCore Modular Architecture Skill
@@ -29,6 +29,19 @@ Approximately 300–800 lines is the advisory range for ordinary implementation 
 
 Dependencies follow explicit directions. Prevent circular subsystem dependencies. Keep implementation details private. Use forward declarations. Avoid unnecessary transitive includes. Keep public headers focused and independently compilable. Do not introduce service locators, global managers, event buses, or speculative interfaces without a concrete need.
 
+### Performance, scalability and integration
+
+Read the production capability requirements and measurable acceptance criteria
+in docs/architecture/MODULAR_ARCHITECTURE.md and the executable recovery roadmap.
+Consider CPU/GPU time, cache, RAM/VRAM, allocation/copy costs and synchronization
+when choosing boundaries. Prefer measured data-oriented/batched/bounded work
+and immutable resource sharing; no speculative managers. Keep essential
+authoritative simulation independent of optional visual quality. Define
+cross-system data ownership, hardware fallbacks and quality budgets. Evolve
+rendering, physics, ECS, networking, animation, assets and editor together via
+concrete consumers. Implement justified modernization alongside extraction in
+separate commits; no performance claims without comparable measurements.
+
 ### Feature Development Rule
 
 Before implementing a significant new engine feature:
@@ -38,8 +51,9 @@ Before implementing a significant new engine feature:
 3. Determine whether the feature belongs in an existing component or requires a new coherent component.
 4. Document new ownership and dependency boundaries.
 5. Implement the feature in the appropriate module.
-6. Add or update contract tests.
-7. Verify integration and performance where relevant.
+6. Establish contract tests and relevant before/after measurements.
+7. Separate extraction from deliberate correctness/performance changes.
+8. Verify exact runtime consumers and record actual performance/validation boundaries.
 
 New rendering features must not accumulate inside `VulkanBackend.cpp`. New physics features must not accumulate inside `CharacterController.cpp`. New asset formats must not accumulate inside a single importer.
 
@@ -50,7 +64,7 @@ New rendering features must not accumulate inside `VulkanBackend.cpp`. New physi
 - Public API in `engine/include/novacore`; implementation in `engine/src`.
 - Public CMake target: `Novacore::Engine`.
 - Preserve existing build presets, headless builds, dedicated server builds, compiler definitions, SDL3, Vulkan, optional Jolt, shader binary discovery, runtime dependency staging, installed SDK consumption.
-- Do not introduce C++ language modules, dynamic plugins, replacement ECS, render graph, or new physics backend.
+- Do not introduce C++ language modules, dynamic plugins, replacement ECS, render graph, or new physics backend during consolidation. Any later incremental render graph or storage change requires measured workload need and validated consumers.
 - Do not duplicate implementations across old and new paths. Remove obsolete code only after validation.
 
 ## Build System Organization
