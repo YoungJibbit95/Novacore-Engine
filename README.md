@@ -24,6 +24,7 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#getting-started">Build</a> ·
   <a href="#validation">Validation</a> ·
+  <a href="docs/wiki/Home.md">Handbook</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="https://github.com/YoungJibbit95/Nemisis">Project Nemisis ↗</a>
 </p>
@@ -141,6 +142,8 @@ The dependency-light suites cover runtime and ECS contracts, timing, configurati
 > Headless presets disable SDL3/Vulkan and do not validate GPU rendering. Actual graphics, device lifecycle, editor interaction and visual acceptance require separate graphical validation.
 
 ## Documentation
+
+**[📘 NovaCore Engine Handbook](docs/wiki/Home.md)** — a guided reference for engine architecture, World Editor, Vulkan rendering, physics, ECS, animation, assets, netcode and dedicated servers.
 
 | Start here | Deep dive |
 | :--- | :--- |
