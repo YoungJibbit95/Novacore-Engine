@@ -1,5 +1,11 @@
 # Rendering · Vulkan
 
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+
+<p align="center"><img src="../branding/diagrams/rendering.svg" alt="Rendering data flow: CPU assets → Resources → Frame data → Present" width="1040"></p>
+
+<sub>Presentation is extracted data, never authoritative gameplay.</sub>
+
 > Render extracted presentation data through explicitly owned GPU resources.
 
 [Handbook home](./Home.md) · [Getting started](./Getting-Started.md) · [Architecture](./Architecture.md) · [Validation](./Validation.md)

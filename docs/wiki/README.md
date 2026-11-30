@@ -2,6 +2,14 @@
 
 The [handbook](./Home.md) is the versioned source for a GitHub Wiki, including the native `_Sidebar.md` and `_Footer.md` files. It works immediately as repository documentation. Native Wiki publication is a separate Git operation; there is no CI or Pages deployment.
 
+## Native GitHub Wiki
+
+The source pages include custom SVG illustrations served from the engine repository, a sidebar and footer. Merging them into the code repository does **not** publish the native Wiki. The separate default branch of the wiki Git repository must receive the pages. See the [GitHub Wiki tab](https://github.com/YoungJibbit95/Novacore-Engine/wiki) and the steps below; no CI changes are required.
+
+## Maintainer helper
+
+See [Repository administration](../branding/Repository-Settings.md) for a local preview/publish script that uses the real Wiki Git repository and an optional branch protection setup. It is deliberately not a CI workflow.
+
 ## Publish manually (repository maintainer)
 
 1. Verify the handbook PR is merged. Open the [Wiki tab](https://github.com/YoungJibbit95/Novacore-Engine/wiki); if it has never been initialized, use **Create the first page**. Preserve any existing pages. Only users with Wiki write access can publish.
@@ -31,7 +39,8 @@ $pages = @(
 )
 foreach ($page in $pages) {
     $content = Get-Content -Raw -Encoding UTF8 (Join-Path $source $page)
-    $content = $content -replace '\]\(\./([A-Za-z0-9_-]+)\.md\)', ']($1)'
+    $content = $content -replace '\]\(\./([A-Za-z0-9_-]+)\.md\)', '](https://github.com/YoungJibbit95/Novacore-Engine/wiki/$1)'
+    $content = $content -replace 'src="\.\./branding/', 'src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/'
     [System.IO.File]::WriteAllText((Join-Path $target $page), $content, [System.Text.UTF8Encoding]::new($false))
 }
 git -C $target status --short

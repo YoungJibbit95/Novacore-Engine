@@ -1,5 +1,11 @@
 # NovaCore World Editor — first native candidate
 
+<p align="center"><img src="../../docs/branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](../../docs/wiki/Home.md) · [Repository home](../../README.md)</sub>
+
+<p align="center"><img src="../../docs/branding/diagrams/world-editor.svg" alt="Conceptual world-editor system flow; see detailed technical text below" width="1040"></p>
+
 This is a Phase A development candidate, not a release or a playable Nemisis map
 loader. The executable uses the existing SDL3 window and Vulkan world renderer;
 it refuses the null and SDL debug fallbacks. The compact dark hierarchy,

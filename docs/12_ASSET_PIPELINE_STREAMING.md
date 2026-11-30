@@ -1,5 +1,11 @@
 # 12 Asset Pipeline & Streaming
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/animation-and-assets.svg" alt="Conceptual animation and assets system flow; see the technical text below" width="1040"></p>
+
 ## Pipeline Goal
 
 NovaCore uses a deterministic asset pipeline designed for reproducible builds, asynchronous loading, efficient streaming, and clean separation between authoring tools and runtime systems.

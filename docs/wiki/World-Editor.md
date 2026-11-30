@@ -1,5 +1,11 @@
 # World Editor · Map Editor
 
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+
+<p align="center"><img src="../branding/diagrams/world-editor.svg" alt="World authoring lifecycle: Edit → Document → Save → Playtest" width="1040"></p>
+
+<sub>The game adapter validates marker semantics and actual playability.</sub>
+
 > Author a small world using the native editor candidate without putting game policy into the engine.
 
 [Handbook home](./Home.md) · [Getting started](./Getting-Started.md) · [Architecture](./Architecture.md) · [Validation](./Validation.md)
@@ -74,6 +80,10 @@ For an existing example, use `--map tools/world_editor/examples/room.world.json`
 ```
 
 This illustrates the inspected v1 format; structural validity does not prove spawn clearance, asset resolution or playability. Use [the versioned room example](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tools/world_editor/examples/room.world.json) as the starting fixture.
+
+## Modular tool organization
+
+The current tool separates application orchestration, document/history, UI, viewport, platform, project-neutral playtest validation and contract tests into private modules under `tools/world_editor`. Camera selection and drawing reuse the public [CameraProjection API](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/render/CameraProjection.hpp). This is not a claim that the graphical acceptance checklist has been completed.
 
 ## Developer entry points
 

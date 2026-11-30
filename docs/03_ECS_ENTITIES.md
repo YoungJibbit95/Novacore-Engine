@@ -1,5 +1,11 @@
 # 03 ECS Entities
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/runtime-and-ecs.svg" alt="Conceptual runtime and ecs system flow; see the technical text below" width="1040"></p>
+
 ## ECS Goal
 
 NovaCore uses a custom Entity Component System designed for deterministic simulation, multiplayer replication, streaming, and cache-efficient execution.

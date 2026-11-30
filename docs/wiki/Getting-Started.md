@@ -1,5 +1,7 @@
 # Getting started
 
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+
 > Configure the engine, choose the correct backend and reproduce a local baseline.
 
 [Handbook home](./Home.md) · [Getting started](./Getting-Started.md) · [Architecture](./Architecture.md) · [Validation](./Validation.md)
