@@ -110,3 +110,9 @@ See MODULAR_ARCHITECTURE.md, ../00_REPOSITORY_ARCHITECTURE.md,
 docs/ui/UI_ROADMAP.md. The existing renderer UI geometry adapter and documented
 RmlUi/FreeType showcase are relevant reuse points, not completed visual UI
 authoring tools.
+
+## Detailed studio production specification
+
+See [Studio production plan](studio/STUDIO_PRODUCTION_PLAN.md) for the shared
+workspace UX, Map Design, Skeleton & Animation, Item Rigging, First Person
+Design, UI/gameplay authoring and concrete phased acceptance criteria.
