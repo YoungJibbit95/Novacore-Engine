@@ -1,5 +1,9 @@
 #include "VulkanBackend.hpp"
 #include "VulkanDiagnostics.hpp"
+#include "vulkan/VulkanShaderInterfaces.hpp"
+#include "vulkan/VulkanObjectHandle.hpp"
+#include "vulkan/pipelines/VulkanPipelineBuilders.hpp"
+#include "vulkan/pipelines/SkinningPipeline.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -57,10 +61,6 @@
 #include <cstring>
 #endif
 
-#ifndef NOVACORE_SHADER_BINARY_DIR
-#define NOVACORE_SHADER_BINARY_DIR ""
-#endif
-
 namespace novacore::render {
 
 namespace {
@@ -99,107 +99,19 @@ template <typename Operation>
     return std::forward<Operation>(operation)();
 }
 
-template <typename Handle>
-[[nodiscard]] std::uint64_t vulkanObjectHandle(Handle handle) {
-    if constexpr (std::is_pointer_v<Handle>) {
-        return reinterpret_cast<std::uint64_t>(handle);
-    } else {
-        return static_cast<std::uint64_t>(handle);
-    }
-}
-
-[[nodiscard]] std::vector<char> readBinaryFile(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::ate | std::ios::binary);
-    if (!file) {
-        core::logWarning("render", "Failed to open shader binary: " + path.generic_string());
-        return {};
-    }
-
-    const auto size = static_cast<std::size_t>(file.tellg());
-    if (size == 0) {
-        core::logWarning("render", "Shader binary is empty: " + path.generic_string());
-        return {};
-    }
-
-    std::vector<char> buffer(size);
-    file.seekg(0);
-    file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    return buffer;
-}
+using detail::vulkanObjectHandle;
 
 using detail::Mat4;
 using detail::identity;
 using detail::multiply;
 
-struct SkyPushConstants final {
-    std::array<float, 4> zenithColor{};
-    std::array<float, 4> horizonColor{};
-    std::array<float, 4> groundColor{};
-    std::array<float, 4> parameters{};
-    std::array<float, 4> sunDirectionSize{};
-    std::array<float, 4> rayForwardHaze{};
-    std::array<float, 4> rayRightCloud{};
-    std::array<float, 4> rayDown{};
-};
-
-struct TranslucentQuadPushConstants final {
-    std::array<float, 16> viewProjection{};
-    std::array<float, 4> centerSoftness{}; // Negative softness selects additive emission.
-    std::array<float, 4> right{};
-    std::array<float, 4> up{};
-    std::array<float, 4> color{};
-};
-
-struct WorldBoxPushConstants final {
-    std::array<float, 16> viewProjection{};
-    std::array<float, 4> center{};
-    std::array<float, 4> halfExtents{};
-    std::array<float, 4> color{};
-    std::array<float, 4> lightDirectionAmbient{};
-};
-
-struct WorldMeshPushConstants final {
-    std::array<float, 16> worldViewProjection{};
-    std::array<float, 4> color{};
-    std::array<float, 4> normalRotation{};
-    std::array<float, 3> inverseScale{};
-    std::uint32_t sunDirection = 0;
-    std::array<std::uint32_t, 4> lightingMaterial{};
-};
-
-struct WorldLinePushConstants final {
-    std::array<float, 16> viewProjection{};
-    std::array<float, 4> start{};
-    std::array<float, 4> end{};
-    std::array<float, 4> color{};
-};
-
-struct UiPushConstants final {
-    std::array<float, 2> viewport{};
-    std::array<std::uint32_t, 2> glyphRows{};
-    std::array<float, 4> rectOrLine{};
-    std::array<float, 4> color{};
-};
-
-struct VulkanMeshVertex final {
-    float position[3]{};
-    float normal[3]{0.0F, 1.0F, 0.0F};
-    float texcoord[2]{};
-    float texcoord1[2]{};
-};
-static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof(float));
-
-static_assert(sizeof(SkyPushConstants) <= 128, "Sky push constants must stay under the Vulkan minimum limit");
-static_assert(sizeof(TranslucentQuadPushConstants) == 128);
-static_assert(sizeof(WorldBoxPushConstants) <= 128, "World box push constants must stay under the Vulkan minimum limit");
-static_assert(sizeof(WorldMeshPushConstants) <= 128, "World mesh push constants must stay under the Vulkan minimum limit");
-static_assert(offsetof(WorldMeshPushConstants, normalRotation) == 80);
-static_assert(offsetof(WorldMeshPushConstants, inverseScale) == 96);
-static_assert(offsetof(WorldMeshPushConstants, sunDirection) == 108);
-static_assert(offsetof(WorldMeshPushConstants, lightingMaterial) == 112);
-static_assert(sizeof(WorldLinePushConstants) <= 128, "World line push constants must stay under the Vulkan minimum limit");
-static_assert(sizeof(UiPushConstants) <= 128, "UI push constants must stay under the Vulkan minimum limit");
-static_assert(offsetof(UiPushConstants, glyphRows) == 8 && offsetof(UiPushConstants, rectOrLine) == 16);
+using detail::SkyPushConstants;
+using detail::TranslucentQuadPushConstants;
+using detail::WorldBoxPushConstants;
+using detail::WorldMeshPushConstants;
+using detail::WorldLinePushConstants;
+using detail::UiPushConstants;
+using detail::VulkanMeshVertex;
 
 [[nodiscard]] std::array<std::uint8_t, 7> glyphRows(char raw) {
     const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(raw)));
@@ -754,14 +666,7 @@ struct VulkanBackend::Impl final {
 #endif
     RenderCpuTimings cpuTimings{};
     std::uint64_t measuredCpuFrameCount = 0;
-    VkDescriptorSetLayout skinningDescriptors = VK_NULL_HANDLE;
-    VkPipelineLayout skinningLayout = VK_NULL_HANDLE;
-    VkPipeline skinningPipeline = VK_NULL_HANDLE;
-    bool triedSkinning = false;
-    VkDeviceSize gpuSkinningBudgetBytes = 0;
     VkDeviceSize gpuSkinningResidentBytes = 0;
-    std::uint32_t skinningMaxBufferRange = 0;
-    std::uint32_t skinningMaxWorkgroups = 0;
     std::vector<MeshResourceHandle> pendingGpuSkinning;
     std::size_t lastGpuSkinningDispatchCount = 0;
     std::size_t lastGpuSkinnedVertexCount = 0;
@@ -781,10 +686,8 @@ struct VulkanBackend::Impl final {
     std::uint64_t skippedFrameCount = 0;
     std::uint64_t swapchainRecreateCount = 0;
     std::uint64_t swapchainExtentMismatchCount = 0;
-    std::uint64_t pipelineCreateAttemptCount = 0;
-    std::uint64_t pipelineCreateSuccessCount = 0;
-    std::uint64_t pipelineCreateFailureCount = 0;
-    std::uint64_t pipelineCreateSkippedCount = 0;
+    detail::PipelineBuildCounters pipelineBuildCounters;
+    detail::SkinningPipeline skinning;
     std::uint64_t gpuUploadAttemptCount = 0;
     std::uint64_t gpuUploadSuccessCount = 0;
     std::uint64_t gpuUploadFailureCount = 0;
@@ -839,20 +742,8 @@ struct VulkanBackend::Impl final {
         return extent;
     }
 
-    void beginPipelineCreate() {
-        ++pipelineCreateAttemptCount;
-    }
-
-    void skipPipelineCreate() {
-        ++pipelineCreateSkippedCount;
-    }
-
-    void finishPipelineCreate(bool success) {
-        if (success) {
-            ++pipelineCreateSuccessCount;
-        } else {
-            ++pipelineCreateFailureCount;
-        }
+    [[nodiscard]] detail::PipelineBuildTarget pipelineBuildTarget() {
+        return {deviceContext, renderPass, swapchainExtent, pipelineBuildCounters};
     }
 
     [[nodiscard]] bool createSwapchain(platform::Window& window) {
@@ -1184,712 +1075,18 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] VkShaderModule createShaderModule(const std::vector<char>& bytes) {
-        if (bytes.empty() || (bytes.size() % sizeof(std::uint32_t)) != 0) {
-            core::logWarning("render", "Invalid SPIR-V bytecode size");
-            return VK_NULL_HANDLE;
-        }
-
-        VkShaderModuleCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        createInfo.codeSize = bytes.size();
-        createInfo.pCode = reinterpret_cast<const std::uint32_t*>(bytes.data());
-
-        VkShaderModule module = VK_NULL_HANDLE;
-        if (!vkOk(vkCreateShaderModule(deviceContext.device(), &createInfo, nullptr, &module), "vkCreateShaderModule")) {
-            return VK_NULL_HANDLE;
-        }
-        return module;
-    }
-
-    void destroySkinningPipeline() {
-        if (skinningPipeline) vkDestroyPipeline(deviceContext.device(), skinningPipeline, nullptr);
-        if (skinningLayout) vkDestroyPipelineLayout(deviceContext.device(), skinningLayout, nullptr);
-        if (skinningDescriptors) vkDestroyDescriptorSetLayout(deviceContext.device(), skinningDescriptors, nullptr);
-        skinningPipeline = VK_NULL_HANDLE;
-        skinningLayout = VK_NULL_HANDLE;
-        skinningDescriptors = VK_NULL_HANDLE;
-    }
-
-    [[nodiscard]] bool ensureSkinningPipeline() {
-        if (triedSkinning) return skinningPipeline != VK_NULL_HANDLE;
-        triedSkinning = true;
-        std::uint32_t familyCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(deviceContext.physicalDevice(), &familyCount, nullptr);
-        std::vector<VkQueueFamilyProperties> families(familyCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(deviceContext.physicalDevice(), &familyCount, families.data());
-        if (deviceContext.graphicsFamily() >= familyCount || !(families[deviceContext.graphicsFamily()].queueFlags & VK_QUEUE_COMPUTE_BIT)) return false;
-
-        VkPhysicalDeviceProperties properties{};
-        vkGetPhysicalDeviceProperties(deviceContext.physicalDevice(), &properties);
-        const auto& limits = properties.limits;
-        if (limits.maxPerStageDescriptorStorageBuffers < 3 || limits.maxDescriptorSetStorageBuffers < 3 ||
-            limits.maxComputeWorkGroupInvocations < detail::kSkinningWorkgroupSize ||
-            limits.maxComputeWorkGroupSize[0] < detail::kSkinningWorkgroupSize) return false;
-        skinningMaxBufferRange = limits.maxStorageBufferRange;
-        skinningMaxWorkgroups = limits.maxComputeWorkGroupCount[0];
-        VkPhysicalDeviceMemoryProperties memory{};
-        vkGetPhysicalDeviceMemoryProperties(deviceContext.physicalDevice(), &memory);
-        VkDeviceSize deviceLocalHeap = 0;
-        for (std::uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
-            if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
-                deviceLocalHeap = std::max(deviceLocalHeap, memory.memoryHeaps[i].size);
-            }
-        }
-        constexpr VkDeviceSize maxBudget = 192ULL * 1024 * 1024;
-        gpuSkinningBudgetBytes = std::min(maxBudget, deviceLocalHeap / 32);
-        if (gpuSkinningBudgetBytes == 0) return false;
-
-        const auto shaderFile = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR) / "skin_mesh.comp.spv";
-        const auto shader = createShaderModule(readBinaryFile(shaderFile));
-        if (!shader) return false;
-
-        std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
-        for (std::uint32_t i = 0; i < bindings.size(); ++i) {
-            bindings[i].binding = i;
-            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            bindings[i].descriptorCount = 1;
-            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        }
-        VkDescriptorSetLayoutCreateInfo descriptorInfo{};
-        descriptorInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        descriptorInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
-        descriptorInfo.pBindings = bindings.data();
-        const VkPushConstantRange pushConstants{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(std::uint32_t)};
-        VkPipelineLayoutCreateInfo layoutInfo{};
-        layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layoutInfo.setLayoutCount = 1;
-        layoutInfo.pSetLayouts = &skinningDescriptors;
-        layoutInfo.pushConstantRangeCount = 1;
-        layoutInfo.pPushConstantRanges = &pushConstants;
-
-        VkComputePipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        pipelineInfo.stage.module = shader;
-        pipelineInfo.stage.pName = "main";
-        const bool created = vkOk(vkCreateDescriptorSetLayout(deviceContext.device(), &descriptorInfo, nullptr, &skinningDescriptors),
-                                  "vkCreateDescriptorSetLayout(skinning)") &&
-            vkOk(vkCreatePipelineLayout(deviceContext.device(), &layoutInfo, nullptr, &skinningLayout), "vkCreatePipelineLayout(skinning)") &&
-            ([&] {
-                pipelineInfo.layout = skinningLayout;
-                return vkOk(vkCreateComputePipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &skinningPipeline),
-                            "vkCreateComputePipelines(skinning)");
-            })();
-        vkDestroyShaderModule(deviceContext.device(), shader, nullptr);
-        if (!created) destroySkinningPipeline();
-        return created;
-    }
-
     [[nodiscard]] bool createFullscreenPipeline(bool forBloom = false) {
-        beginPipelineCreate();
         auto& pipeline = forBloom ? bloomPipeline : skyPipeline;
         auto& layout = forBloom ? bloomPipelineLayout : skyPipelineLayout;
-        const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
-        const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "sky.vert.spv");
-        const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (forBloom ? "bloom.frag.spv" : "sky.frag.spv"));
-        if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
-            skipPipelineCreate();
-            core::logWarning("render", "Fullscreen pipeline skipped because shader binaries are missing");
-            return false;
-        }
-
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
-        if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
-            if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            }
-            if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            }
-            finishPipelineCreate(false);
-            return false;
-        }
-
-        VkPipelineShaderStageCreateInfo vertexStage{};
-        vertexStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-        vertexStage.module = vertexShader;
-        vertexStage.pName = "main";
-
-        VkPipelineShaderStageCreateInfo fragmentStage{};
-        fragmentStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        fragmentStage.module = fragmentShader;
-        fragmentStage.pName = "main";
-
-        const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
-
-        VkPipelineVertexInputStateCreateInfo vertexInput{};
-        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-        VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-        inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-        VkViewport viewport{};
-        viewport.x = 0.0F;
-        viewport.y = 0.0F;
-        viewport.width = static_cast<float>(swapchainExtent.width);
-        viewport.height = static_cast<float>(swapchainExtent.height);
-        viewport.minDepth = 0.0F;
-        viewport.maxDepth = 1.0F;
-
-        VkRect2D scissor{};
-        scissor.offset = {0, 0};
-        scissor.extent = swapchainExtent;
-
-        VkPipelineViewportStateCreateInfo viewportState{};
-        viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = 1;
-        viewportState.pViewports = &viewport;
-        viewportState.scissorCount = 1;
-        viewportState.pScissors = &scissor;
-
-        VkPipelineRasterizationStateCreateInfo rasterizer{};
-        rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterizer.depthClampEnable = VK_FALSE;
-        rasterizer.rasterizerDiscardEnable = VK_FALSE;
-        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-        rasterizer.lineWidth = 1.0F;
-        rasterizer.cullMode = VK_CULL_MODE_NONE;
-        rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-        rasterizer.depthBiasEnable = VK_FALSE;
-
-        VkPipelineMultisampleStateCreateInfo multisampling{};
-        multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.sampleShadingEnable = VK_FALSE;
-        multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-        VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-        colorBlendAttachment.colorWriteMask =
-            VK_COLOR_COMPONENT_R_BIT |
-            VK_COLOR_COMPONENT_G_BIT |
-            VK_COLOR_COMPONENT_B_BIT |
-            VK_COLOR_COMPONENT_A_BIT;
-        colorBlendAttachment.blendEnable = forBloom;
-        if (forBloom) {
-            colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-            colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-            colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-            colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        }
-
-        VkPipelineColorBlendStateCreateInfo colorBlending{};
-        colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        colorBlending.logicOpEnable = VK_FALSE;
-        colorBlending.attachmentCount = 1;
-        colorBlending.pAttachments = &colorBlendAttachment;
-
-        VkPipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depthStencil.depthTestEnable = forBloom ? VK_FALSE : VK_TRUE;
-        depthStencil.depthWriteEnable = VK_FALSE;
-        depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-        depthStencil.depthBoundsTestEnable = VK_FALSE;
-        depthStencil.stencilTestEnable = VK_FALSE;
-
-        VkPushConstantRange pushConstantRange{};
-        pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushConstantRange.offset = 0;
-        if (forBloom) pushConstantRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushConstantRange.size = forBloom ? 2U * sizeof(float) : static_cast<std::uint32_t>(sizeof(SkyPushConstants));
-
-        VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-        pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        pipelineLayoutInfo.pushConstantRangeCount = 1;
-        pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        const auto descriptor = bloom.descriptorLayout();
-        if (forBloom) {
-            pipelineLayoutInfo.setLayoutCount = 1;
-            pipelineLayoutInfo.pSetLayouts = &descriptor;
-        }
-        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &layout), "vkCreatePipelineLayout(fullscreen)")) {
-            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            finishPipelineCreate(false);
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(layout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, forBloom ? "NovaCore Bloom Layout" : "NovaCore Sky Layout");
-
-        VkGraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineInfo.stageCount = 2;
-        pipelineInfo.pStages = shaderStages;
-        pipelineInfo.pVertexInputState = &vertexInput;
-        pipelineInfo.pInputAssemblyState = &inputAssembly;
-        pipelineInfo.pViewportState = &viewportState;
-        pipelineInfo.pRasterizationState = &rasterizer;
-        pipelineInfo.pMultisampleState = &multisampling;
-        pipelineInfo.pDepthStencilState = &depthStencil;
-        pipelineInfo.pColorBlendState = &colorBlending;
-        pipelineInfo.layout = layout;
-        pipelineInfo.renderPass = renderPass;
-        pipelineInfo.subpass = 0;
-
-        const bool success = vkOk(
-            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline),
-            "vkCreateGraphicsPipelines(fullscreen)");
-
-        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-
-        if (success) {
-            deviceContext.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE, forBloom ? "NovaCore Bloom Pipeline" : "NovaCore Sky Pipeline");
-            core::logInfo("render", forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan sky graphics pipeline created");
-        }
-        finishPipelineCreate(success);
-        return success;
-    }
-
-    [[nodiscard]] bool createContactShadowPipeline() {
-        beginPipelineCreate();
-        const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
-        const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "contact_shadow.vert.spv");
-        const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / "contact_shadow.frag.spv");
-        if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
-            skipPipelineCreate();
-            core::logWarning("render", "Vulkan contact shadow pipeline skipped because shader binaries are missing");
-            return false;
-        }
-
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
-        if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
-            if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            }
-            if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            }
-            finishPipelineCreate(false);
-            return false;
-        }
-
-        std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
-        stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-        stages[0].module = vertexShader;
-        stages[0].pName = "main";
-        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].module = fragmentShader;
-        stages[1].pName = "main";
-
-        VkPipelineVertexInputStateCreateInfo vertexInput{};
-        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-        inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-        VkViewport viewport{};
-        viewport.width = static_cast<float>(swapchainExtent.width);
-        viewport.height = static_cast<float>(swapchainExtent.height);
-        viewport.maxDepth = 1.0F;
-        VkRect2D scissor{{0, 0}, swapchainExtent};
-        VkPipelineViewportStateCreateInfo viewportState{};
-        viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = 1;
-        viewportState.pViewports = &viewport;
-        viewportState.scissorCount = 1;
-        viewportState.pScissors = &scissor;
-
-        VkPipelineRasterizationStateCreateInfo rasterizer{};
-        rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-        rasterizer.lineWidth = 1.0F;
-        rasterizer.cullMode = VK_CULL_MODE_NONE;
-        rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-        rasterizer.depthBiasEnable = VK_TRUE;
-        rasterizer.depthBiasConstantFactor = -1.0F;
-        rasterizer.depthBiasSlopeFactor = -1.0F;
-
-        VkPipelineMultisampleStateCreateInfo multisampling{};
-        multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-        VkPipelineColorBlendAttachmentState blendAttachment{};
-        blendAttachment.colorWriteMask =
-            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-            VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        blendAttachment.blendEnable = VK_TRUE;
-        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-        VkPipelineColorBlendStateCreateInfo colorBlending{};
-        colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        colorBlending.attachmentCount = 1;
-        colorBlending.pAttachments = &blendAttachment;
-
-        VkPipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depthStencil.depthTestEnable = VK_TRUE;
-        depthStencil.depthWriteEnable = VK_FALSE;
-        depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-
-        VkPushConstantRange pushRange{};
-        pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushRange.size = static_cast<std::uint32_t>(sizeof(TranslucentQuadPushConstants));
-        VkPipelineLayoutCreateInfo layoutInfo{};
-        layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layoutInfo.pushConstantRangeCount = 1;
-        layoutInfo.pPushConstantRanges = &pushRange;
-        if (!vkOk(
-                vkCreatePipelineLayout(deviceContext.device(), &layoutInfo, nullptr, &contactShadowPipelineLayout),
-                "vkCreatePipelineLayout(contactShadow)")) {
-            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            finishPipelineCreate(false);
-            return false;
-        }
-
-        VkGraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineInfo.stageCount = static_cast<std::uint32_t>(stages.size());
-        pipelineInfo.pStages = stages.data();
-        pipelineInfo.pVertexInputState = &vertexInput;
-        pipelineInfo.pInputAssemblyState = &inputAssembly;
-        pipelineInfo.pViewportState = &viewportState;
-        pipelineInfo.pRasterizationState = &rasterizer;
-        pipelineInfo.pMultisampleState = &multisampling;
-        pipelineInfo.pDepthStencilState = &depthStencil;
-        pipelineInfo.pColorBlendState = &colorBlending;
-        pipelineInfo.layout = contactShadowPipelineLayout;
-        pipelineInfo.renderPass = renderPass;
-        const bool success = vkOk(
-            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &contactShadowPipeline),
-            "vkCreateGraphicsPipelines(contactShadow)");
-
-        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-        if (success) {
-            deviceContext.setObjectName(vulkanObjectHandle(contactShadowPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore Contact Shadow Pipeline");
-            deviceContext.setObjectName(vulkanObjectHandle(contactShadowPipelineLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, "NovaCore Contact Shadow PipelineLayout");
-            core::logInfo("render", "Vulkan contact shadow graphics pipeline created");
-        }
-        finishPipelineCreate(success);
-        return success;
+        return detail::createFullscreenPipeline(pipelineBuildTarget(), forBloom, bloom.descriptorLayout(), layout, pipeline);
     }
 
     [[nodiscard]] bool createWorldBoxPipeline(bool shadowed = false) {
         auto& outputLayout = shadowed ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout;
         auto& outputPipeline = shadowed ? worldBoxShadowedPipeline : worldBoxPipeline;
-        beginPipelineCreate();
-        const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
-        const auto vertexShaderBytes =
-            readBinaryFile(shaderDirectory / (shadowed ? "world_box_shadowed.vert.spv" : "world_box.vert.spv"));
-        const auto fragmentShaderBytes =
-            readBinaryFile(shaderDirectory / (shadowed ? "world_box_shadowed.frag.spv" : "world_box.frag.spv"));
-        if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
-            skipPipelineCreate();
-            core::logWarning("render", "Vulkan world box pipeline skipped because shader binaries are missing");
-            return false;
-        }
-
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
-        if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
-            if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            }
-            if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            }
-            finishPipelineCreate(false);
-            return false;
-        }
-
-        VkPipelineShaderStageCreateInfo vertexStage{};
-        vertexStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-        vertexStage.module = vertexShader;
-        vertexStage.pName = "main";
-
-        VkPipelineShaderStageCreateInfo fragmentStage{};
-        fragmentStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        fragmentStage.module = fragmentShader;
-        fragmentStage.pName = "main";
-
-        const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
-
-        VkPipelineVertexInputStateCreateInfo vertexInput{};
-        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-        VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-        inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-        VkViewport viewport{};
-        viewport.x = 0.0F;
-        viewport.y = 0.0F;
-        viewport.width = static_cast<float>(swapchainExtent.width);
-        viewport.height = static_cast<float>(swapchainExtent.height);
-        viewport.minDepth = 0.0F;
-        viewport.maxDepth = 1.0F;
-
-        VkRect2D scissor{};
-        scissor.offset = {0, 0};
-        scissor.extent = swapchainExtent;
-
-        VkPipelineViewportStateCreateInfo viewportState{};
-        viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = 1;
-        viewportState.pViewports = &viewport;
-        viewportState.scissorCount = 1;
-        viewportState.pScissors = &scissor;
-
-        VkPipelineRasterizationStateCreateInfo rasterizer{};
-        rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterizer.depthClampEnable = VK_FALSE;
-        rasterizer.rasterizerDiscardEnable = VK_FALSE;
-        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-        rasterizer.lineWidth = 1.0F;
-        rasterizer.cullMode = VK_CULL_MODE_NONE;
-        rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-        rasterizer.depthBiasEnable = VK_FALSE;
-
-        VkPipelineMultisampleStateCreateInfo multisampling{};
-        multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.sampleShadingEnable = VK_FALSE;
-        multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-        VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-        colorBlendAttachment.colorWriteMask =
-            VK_COLOR_COMPONENT_R_BIT |
-            VK_COLOR_COMPONENT_G_BIT |
-            VK_COLOR_COMPONENT_B_BIT |
-            VK_COLOR_COMPONENT_A_BIT;
-        colorBlendAttachment.blendEnable = VK_FALSE;
-
-        VkPipelineColorBlendStateCreateInfo colorBlending{};
-        colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        colorBlending.logicOpEnable = VK_FALSE;
-        colorBlending.attachmentCount = 1;
-        colorBlending.pAttachments = &colorBlendAttachment;
-
-        VkPipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depthStencil.depthTestEnable = VK_TRUE;
-        depthStencil.depthWriteEnable = VK_TRUE;
-        depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
-        depthStencil.depthBoundsTestEnable = VK_FALSE;
-        depthStencil.stencilTestEnable = VK_FALSE;
-
-        VkPushConstantRange pushConstantRange{};
-        pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushConstantRange.offset = 0;
-        pushConstantRange.size = static_cast<std::uint32_t>(sizeof(WorldBoxPushConstants));
-
-        VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-        pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         const std::array layouts{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
                                  materialTextureOwner.frameLayout()};
-        pipelineLayoutInfo.setLayoutCount = static_cast<std::uint32_t>(layouts.size());
-        pipelineLayoutInfo.pSetLayouts = layouts.data();
-        pipelineLayoutInfo.pushConstantRangeCount = 1;
-        pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &outputLayout),
-                  "vkCreatePipelineLayout(worldBox)")) {
-            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            finishPipelineCreate(false);
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(outputLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
-                      "NovaCore WorldBox PipelineLayout");
-
-        VkGraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineInfo.stageCount = 2;
-        pipelineInfo.pStages = shaderStages;
-        pipelineInfo.pVertexInputState = &vertexInput;
-        pipelineInfo.pInputAssemblyState = &inputAssembly;
-        pipelineInfo.pViewportState = &viewportState;
-        pipelineInfo.pRasterizationState = &rasterizer;
-        pipelineInfo.pMultisampleState = &multisampling;
-        pipelineInfo.pDepthStencilState = &depthStencil;
-        pipelineInfo.pColorBlendState = &colorBlending;
-        pipelineInfo.layout = outputLayout;
-        pipelineInfo.renderPass = renderPass;
-        pipelineInfo.subpass = 0;
-
-        const bool success =
-            vkOk(vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
-                 "vkCreateGraphicsPipelines(worldBox)");
-
-        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-
-        if (success) {
-            deviceContext.setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldBox Pipeline");
-            core::logInfo("render", "Vulkan world box graphics pipeline created");
-        }
-        if (!success) {
-            vkDestroyPipelineLayout(deviceContext.device(), outputLayout, nullptr);
-            outputLayout = VK_NULL_HANDLE;
-        }
-        finishPipelineCreate(success);
-        return success;
-    }
-
-    [[nodiscard]] bool createWorldLinePipeline() {
-        beginPipelineCreate();
-        const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
-        const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "world_line.vert.spv");
-        const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / "world_line.frag.spv");
-        if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
-            skipPipelineCreate();
-            core::logWarning("render", "Vulkan world line pipeline skipped because shader binaries are missing");
-            return false;
-        }
-
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
-        if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
-            if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            }
-            if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            }
-            finishPipelineCreate(false);
-            return false;
-        }
-
-        VkPipelineShaderStageCreateInfo vertexStage{};
-        vertexStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-        vertexStage.module = vertexShader;
-        vertexStage.pName = "main";
-
-        VkPipelineShaderStageCreateInfo fragmentStage{};
-        fragmentStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        fragmentStage.module = fragmentShader;
-        fragmentStage.pName = "main";
-
-        const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
-
-        VkPipelineVertexInputStateCreateInfo vertexInput{};
-        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-        VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-        inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-        inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-        VkViewport viewport{};
-        viewport.x = 0.0F;
-        viewport.y = 0.0F;
-        viewport.width = static_cast<float>(swapchainExtent.width);
-        viewport.height = static_cast<float>(swapchainExtent.height);
-        viewport.minDepth = 0.0F;
-        viewport.maxDepth = 1.0F;
-
-        VkRect2D scissor{};
-        scissor.offset = {0, 0};
-        scissor.extent = swapchainExtent;
-
-        VkPipelineViewportStateCreateInfo viewportState{};
-        viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = 1;
-        viewportState.pViewports = &viewport;
-        viewportState.scissorCount = 1;
-        viewportState.pScissors = &scissor;
-
-        VkPipelineRasterizationStateCreateInfo rasterizer{};
-        rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterizer.depthClampEnable = VK_FALSE;
-        rasterizer.rasterizerDiscardEnable = VK_FALSE;
-        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-        rasterizer.lineWidth = 1.0F;
-        rasterizer.cullMode = VK_CULL_MODE_NONE;
-        rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-        rasterizer.depthBiasEnable = VK_FALSE;
-
-        VkPipelineMultisampleStateCreateInfo multisampling{};
-        multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.sampleShadingEnable = VK_FALSE;
-        multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-        VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-        colorBlendAttachment.colorWriteMask =
-            VK_COLOR_COMPONENT_R_BIT |
-            VK_COLOR_COMPONENT_G_BIT |
-            VK_COLOR_COMPONENT_B_BIT |
-            VK_COLOR_COMPONENT_A_BIT;
-        colorBlendAttachment.blendEnable = VK_FALSE;
-
-        VkPipelineColorBlendStateCreateInfo colorBlending{};
-        colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        colorBlending.logicOpEnable = VK_FALSE;
-        colorBlending.attachmentCount = 1;
-        colorBlending.pAttachments = &colorBlendAttachment;
-
-        VkPipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depthStencil.depthTestEnable = VK_TRUE;
-        depthStencil.depthWriteEnable = VK_FALSE;
-        depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-        depthStencil.depthBoundsTestEnable = VK_FALSE;
-        depthStencil.stencilTestEnable = VK_FALSE;
-
-        VkPushConstantRange pushConstantRange{};
-        pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushConstantRange.offset = 0;
-        pushConstantRange.size = static_cast<std::uint32_t>(sizeof(WorldLinePushConstants));
-
-        VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-        pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        pipelineLayoutInfo.pushConstantRangeCount = 1;
-        pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &worldLinePipelineLayout), "vkCreatePipelineLayout(worldLine)")) {
-            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            finishPipelineCreate(false);
-            return false;
-        }
-        deviceContext.setObjectName(
-            vulkanObjectHandle(worldLinePipelineLayout),
-            VK_OBJECT_TYPE_PIPELINE_LAYOUT,
-            "NovaCore WorldLine PipelineLayout");
-
-        VkGraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineInfo.stageCount = 2;
-        pipelineInfo.pStages = shaderStages;
-        pipelineInfo.pVertexInputState = &vertexInput;
-        pipelineInfo.pInputAssemblyState = &inputAssembly;
-        pipelineInfo.pViewportState = &viewportState;
-        pipelineInfo.pRasterizationState = &rasterizer;
-        pipelineInfo.pMultisampleState = &multisampling;
-        pipelineInfo.pDepthStencilState = &depthStencil;
-        pipelineInfo.pColorBlendState = &colorBlending;
-        pipelineInfo.layout = worldLinePipelineLayout;
-        pipelineInfo.renderPass = renderPass;
-        pipelineInfo.subpass = 0;
-
-        const bool success = vkOk(
-            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &worldLinePipeline),
-            "vkCreateGraphicsPipelines(worldLine)");
-
-        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-
-        if (success) {
-            deviceContext.setObjectName(vulkanObjectHandle(worldLinePipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldLine Pipeline");
-            core::logInfo("render", "Vulkan world line graphics pipeline created");
-        }
-        finishPipelineCreate(success);
-        return success;
+        return detail::createWorldBoxPipeline(pipelineBuildTarget(), shadowed, layouts, outputLayout, outputPipeline);
     }
 
     [[nodiscard]] bool createWorldMeshPipeline(bool shadowed = false, bool textured = false, bool environment = false) {
@@ -1900,373 +1097,10 @@ struct VulkanBackend::Impl final {
         auto& outputPipeline = environment ? (shadowed ? worldMeshEnvironmentShadowedPipeline : worldMeshEnvironmentPipeline) :
                                textured ? (shadowed ? worldMeshTexturedShadowedPipeline : worldMeshTexturedPipeline)
                                         : (shadowed ? worldMeshShadowedPipeline : worldMeshPipeline);
-        beginPipelineCreate();
-        const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
-        const std::string stem = textured ? (shadowed ? "world_mesh_textured_shadowed" : "world_mesh_textured")
-                                          : (shadowed ? "world_mesh_shadowed" : "world_mesh");
-        const auto vertexShaderBytes = readBinaryFile(shaderDirectory / (stem + ".vert.spv"));
-        const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (stem + (environment ? "_environment.frag.spv" : ".frag.spv")));
-        if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
-            skipPipelineCreate();
-            core::logWarning("render", "Vulkan world mesh pipeline skipped because shader binaries are missing");
-            return false;
-        }
-
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
-        if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
-            if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            }
-            if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            }
-            finishPipelineCreate(false);
-            return false;
-        }
-
-        VkPipelineShaderStageCreateInfo vertexStage{};
-        vertexStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-        vertexStage.module = vertexShader;
-        vertexStage.pName = "main";
-
-        VkPipelineShaderStageCreateInfo fragmentStage{};
-        fragmentStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        fragmentStage.module = fragmentShader;
-        fragmentStage.pName = "main";
-
-        const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
-
-        VkVertexInputBindingDescription vertexBinding{};
-        vertexBinding.binding = 0;
-        vertexBinding.stride = sizeof(VulkanMeshVertex);
-        vertexBinding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-        std::array<VkVertexInputAttributeDescription, 4> vertexAttributes{};
-        vertexAttributes[0].binding = 0;
-        vertexAttributes[0].location = 0;
-        vertexAttributes[0].format = VK_FORMAT_R32G32B32_SFLOAT;
-        vertexAttributes[0].offset = offsetof(VulkanMeshVertex, position);
-        vertexAttributes[1].binding = 0;
-        vertexAttributes[1].location = 1;
-        vertexAttributes[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-        vertexAttributes[1].offset = offsetof(VulkanMeshVertex, normal);
-        vertexAttributes[2].binding = 0;
-        vertexAttributes[2].location = 2;
-        vertexAttributes[2].format = VK_FORMAT_R32G32_SFLOAT;
-        vertexAttributes[2].offset = offsetof(VulkanMeshVertex, texcoord);
-        vertexAttributes[3] = {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VulkanMeshVertex, texcoord1)};
-
-        VkPipelineVertexInputStateCreateInfo vertexInput{};
-        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        vertexInput.vertexBindingDescriptionCount = 1;
-        vertexInput.pVertexBindingDescriptions = &vertexBinding;
-        vertexInput.vertexAttributeDescriptionCount = textured ? 4U : 3U;
-        vertexInput.pVertexAttributeDescriptions = vertexAttributes.data();
-
-        VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-        inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-        VkViewport viewport{};
-        viewport.x = 0.0F;
-        viewport.y = 0.0F;
-        viewport.width = static_cast<float>(swapchainExtent.width);
-        viewport.height = static_cast<float>(swapchainExtent.height);
-        viewport.minDepth = 0.0F;
-        viewport.maxDepth = 1.0F;
-
-        VkRect2D scissor{};
-        scissor.offset = {0, 0};
-        scissor.extent = swapchainExtent;
-
-        VkPipelineViewportStateCreateInfo viewportState{};
-        viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = 1;
-        viewportState.pViewports = &viewport;
-        viewportState.scissorCount = 1;
-        viewportState.pScissors = &scissor;
-
-        VkPipelineRasterizationStateCreateInfo rasterizer{};
-        rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterizer.depthClampEnable = VK_FALSE;
-        rasterizer.rasterizerDiscardEnable = VK_FALSE;
-        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-        rasterizer.lineWidth = 1.0F;
-        rasterizer.cullMode = VK_CULL_MODE_NONE;
-        rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-        rasterizer.depthBiasEnable = VK_FALSE;
-
-        VkPipelineMultisampleStateCreateInfo multisampling{};
-        multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.sampleShadingEnable = VK_FALSE;
-        multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-        VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-        colorBlendAttachment.colorWriteMask =
-            VK_COLOR_COMPONENT_R_BIT |
-            VK_COLOR_COMPONENT_G_BIT |
-            VK_COLOR_COMPONENT_B_BIT |
-            VK_COLOR_COMPONENT_A_BIT;
-        colorBlendAttachment.blendEnable = VK_FALSE;
-
-        VkPipelineColorBlendStateCreateInfo colorBlending{};
-        colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        colorBlending.logicOpEnable = VK_FALSE;
-        colorBlending.attachmentCount = 1;
-        colorBlending.pAttachments = &colorBlendAttachment;
-
-        VkPipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depthStencil.depthTestEnable = VK_TRUE;
-        depthStencil.depthWriteEnable = VK_TRUE;
-        depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
-        depthStencil.depthBoundsTestEnable = VK_FALSE;
-        depthStencil.stencilTestEnable = VK_FALSE;
-
-        VkPushConstantRange pushConstantRange{};
-        pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushConstantRange.offset = 0;
-        pushConstantRange.size = static_cast<std::uint32_t>(sizeof(WorldMeshPushConstants));
-
-        VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-        pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         const std::array layouts{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
                                  textured ? materialTextureOwner.layout() : materialTextureOwner.frameLayout(),
                                  materialTextureOwner.environmentLayout()};
-        pipelineLayoutInfo.setLayoutCount = environment ? 3U : 2U;
-        pipelineLayoutInfo.pSetLayouts = layouts.data();
-        pipelineLayoutInfo.pushConstantRangeCount = 1;
-        pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &outputLayout),
-                  "vkCreatePipelineLayout(worldMesh)")) {
-            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            finishPipelineCreate(false);
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(outputLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
-                      "NovaCore WorldMesh PipelineLayout");
-
-        VkGraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineInfo.stageCount = 2;
-        pipelineInfo.pStages = shaderStages;
-        pipelineInfo.pVertexInputState = &vertexInput;
-        pipelineInfo.pInputAssemblyState = &inputAssembly;
-        pipelineInfo.pViewportState = &viewportState;
-        pipelineInfo.pRasterizationState = &rasterizer;
-        pipelineInfo.pMultisampleState = &multisampling;
-        pipelineInfo.pDepthStencilState = &depthStencil;
-        pipelineInfo.pColorBlendState = &colorBlending;
-        pipelineInfo.layout = outputLayout;
-        pipelineInfo.renderPass = renderPass;
-        pipelineInfo.subpass = 0;
-
-        const bool success =
-            vkOk(vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
-                 "vkCreateGraphicsPipelines(worldMesh)");
-
-        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-
-        if (success) {
-            deviceContext.setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldMesh Pipeline");
-            core::logInfo("render", "Vulkan world mesh graphics pipeline created");
-        }
-        if (!success) {
-            vkDestroyPipelineLayout(deviceContext.device(), outputLayout, nullptr);
-            outputLayout = VK_NULL_HANDLE;
-        }
-        finishPipelineCreate(success);
-        return success;
-    }
-
-    [[nodiscard]] bool createUiPipeline(
-        std::string_view vertexShaderName,
-        VkPrimitiveTopology topology,
-        VkPipelineLayout& outPipelineLayout,
-        VkPipeline& outPipeline,
-        std::string_view label) {
-        beginPipelineCreate();
-        const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
-        const auto vertexShaderBytes = readBinaryFile(shaderDirectory / std::string(vertexShaderName));
-        const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / "ui_flat.frag.spv");
-        if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
-            skipPipelineCreate();
-            core::logWarning("render", "Vulkan " + std::string(label) + " pipeline skipped because shader binaries are missing");
-            return false;
-        }
-
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
-        if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
-            if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            }
-            if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            }
-            finishPipelineCreate(false);
-            return false;
-        }
-
-        VkPipelineShaderStageCreateInfo vertexStage{};
-        vertexStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-        vertexStage.module = vertexShader;
-        vertexStage.pName = "main";
-
-        VkPipelineShaderStageCreateInfo fragmentStage{};
-        fragmentStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        fragmentStage.module = fragmentShader;
-        fragmentStage.pName = "main";
-
-        const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
-
-        VkPipelineVertexInputStateCreateInfo vertexInput{};
-        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-        VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-        inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssembly.topology = topology;
-        inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-        VkViewport viewport{};
-        viewport.x = 0.0F;
-        viewport.y = 0.0F;
-        viewport.width = static_cast<float>(swapchainExtent.width);
-        viewport.height = static_cast<float>(swapchainExtent.height);
-        viewport.minDepth = 0.0F;
-        viewport.maxDepth = 1.0F;
-
-        VkRect2D scissor{};
-        scissor.offset = {0, 0};
-        scissor.extent = swapchainExtent;
-
-        VkPipelineViewportStateCreateInfo viewportState{};
-        viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = 1;
-        viewportState.pViewports = &viewport;
-        viewportState.scissorCount = 1;
-        viewportState.pScissors = &scissor;
-
-        VkPipelineRasterizationStateCreateInfo rasterizer{};
-        rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterizer.depthClampEnable = VK_FALSE;
-        rasterizer.rasterizerDiscardEnable = VK_FALSE;
-        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-        rasterizer.lineWidth = 1.0F;
-        rasterizer.cullMode = VK_CULL_MODE_NONE;
-        rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-        rasterizer.depthBiasEnable = VK_FALSE;
-
-        VkPipelineMultisampleStateCreateInfo multisampling{};
-        multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.sampleShadingEnable = VK_FALSE;
-        multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-        VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-        colorBlendAttachment.colorWriteMask =
-            VK_COLOR_COMPONENT_R_BIT |
-            VK_COLOR_COMPONENT_G_BIT |
-            VK_COLOR_COMPONENT_B_BIT |
-            VK_COLOR_COMPONENT_A_BIT;
-        colorBlendAttachment.blendEnable = VK_TRUE;
-        colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-        colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-
-        VkPipelineColorBlendStateCreateInfo colorBlending{};
-        colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        colorBlending.logicOpEnable = VK_FALSE;
-        colorBlending.attachmentCount = 1;
-        colorBlending.pAttachments = &colorBlendAttachment;
-
-        VkPipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depthStencil.depthTestEnable = VK_FALSE;
-        depthStencil.depthWriteEnable = VK_FALSE;
-        depthStencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
-        depthStencil.depthBoundsTestEnable = VK_FALSE;
-        depthStencil.stencilTestEnable = VK_FALSE;
-
-        VkPushConstantRange pushConstantRange{};
-        pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushConstantRange.offset = 0;
-        pushConstantRange.size = static_cast<std::uint32_t>(sizeof(UiPushConstants));
-
-        VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-        pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        pipelineLayoutInfo.pushConstantRangeCount = 1;
-        pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &outPipelineLayout), "vkCreatePipelineLayout(" + std::string(label) + ")")) {
-            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-            finishPipelineCreate(false);
-            return false;
-        }
-        deviceContext.setObjectName(
-            vulkanObjectHandle(outPipelineLayout),
-            VK_OBJECT_TYPE_PIPELINE_LAYOUT,
-            "NovaCore " + std::string(label) + " PipelineLayout");
-
-        VkGraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineInfo.stageCount = 2;
-        pipelineInfo.pStages = shaderStages;
-        pipelineInfo.pVertexInputState = &vertexInput;
-        pipelineInfo.pInputAssemblyState = &inputAssembly;
-        pipelineInfo.pViewportState = &viewportState;
-        pipelineInfo.pRasterizationState = &rasterizer;
-        pipelineInfo.pMultisampleState = &multisampling;
-        pipelineInfo.pDepthStencilState = &depthStencil;
-        pipelineInfo.pColorBlendState = &colorBlending;
-        pipelineInfo.layout = outPipelineLayout;
-        pipelineInfo.renderPass = renderPass;
-        pipelineInfo.subpass = 0;
-
-        const bool success = vkOk(
-            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outPipeline),
-            "vkCreateGraphicsPipelines(" + std::string(label) + ")");
-
-        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
-        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
-
-        if (success) {
-            deviceContext.setObjectName(
-                vulkanObjectHandle(outPipeline),
-                VK_OBJECT_TYPE_PIPELINE,
-                "NovaCore " + std::string(label) + " Pipeline");
-            core::logInfo("render", "Vulkan " + std::string(label) + " graphics pipeline created");
-        }
-        finishPipelineCreate(success);
-        return success;
-    }
-
-    [[nodiscard]] bool createUiRectPipeline() {
-        return createUiPipeline(
-            "ui_rect.vert.spv",
-            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-            uiRectPipelineLayout,
-            uiRectPipeline,
-            "ui rect");
-    }
-
-    [[nodiscard]] bool createUiLinePipeline() {
-        return createUiPipeline(
-            "ui_line.vert.spv",
-            VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
-            uiLinePipelineLayout,
-            uiLinePipeline,
-            "ui line");
+        return detail::createWorldMeshPipeline(pipelineBuildTarget(), shadowed, textured, environment, layouts, outputLayout, outputPipeline);
     }
 
     [[nodiscard]] bool createCommandPoolAndBuffers() {
@@ -2667,7 +1501,7 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] bool writeSkinningDescriptors(const GpuSkinningAsset& skin, GpuSkinningPrimitive& primitive) {
         std::array<VkDescriptorSetLayout, kMaxFramesInFlight> layouts{};
-        layouts.fill(skinningDescriptors);
+        layouts.fill(skinning.descriptors());
         VkDescriptorSetAllocateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         info.descriptorPool = skin.descriptorPool;
@@ -2725,15 +1559,15 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] bool uploadSkinningAsset(const GpuMeshAsset& asset, GpuSkinningAsset& skin) {
         const auto& sources = asset.textureSource->primitives;
-        const auto remaining = [&] { return gpuSkinningBudgetBytes - gpuSkinningResidentBytes - skin.allocationBytes; };
+        const auto remaining = [&] { return skinning.budgetBytes() - gpuSkinningResidentBytes - skin.allocationBytes; };
         const auto paletteBytes = static_cast<VkDeviceSize>(skin.palette.size() * sizeof(animation::Mat4));
         VkDeviceSize requiredBytes = paletteBytes * kMaxFramesInFlight;
         std::size_t skinnedPrimitiveCount = 0;
         for (const auto& source : sources) {
             if (source.skinIndex < 0 || static_cast<std::size_t>(source.skinIndex) != skin.skinIndex) continue;
             const auto count = source.positions.size();
-            if (!detail::hasGpuSkinningInputs(source) || count > skinningMaxBufferRange / sizeof(detail::GpuBindSkinVertex) ||
-                (count + detail::kSkinningWorkgroupSize - 1) / detail::kSkinningWorkgroupSize > skinningMaxWorkgroups) {
+            if (!detail::hasGpuSkinningInputs(source) || count > skinning.maxBufferRange() / sizeof(detail::GpuBindSkinVertex) ||
+                (count + detail::kSkinningWorkgroupSize - 1) / detail::kSkinningWorkgroupSize > skinning.maxWorkgroups()) {
                 return false;
             }
             requiredBytes += count * sizeof(VulkanMeshVertex) * kMaxFramesInFlight;
@@ -2741,7 +1575,7 @@ struct VulkanBackend::Impl final {
             if (requiredBytes > remaining()) return false;
             ++skinnedPrimitiveCount;
         }
-        if (!skinnedPrimitiveCount || paletteBytes > skinningMaxBufferRange || requiredBytes > remaining() ||
+        if (!skinnedPrimitiveCount || paletteBytes > skinning.maxBufferRange() || requiredBytes > remaining() ||
             skinnedPrimitiveCount > std::numeric_limits<std::uint32_t>::max() / (3 * kMaxFramesInFlight)) return false;
 
         skin.primitives.resize(sources.size());
@@ -2998,7 +1832,7 @@ struct VulkanBackend::Impl final {
         const auto found = gpuMeshes.find(resourceKey(handle));
         if (found == gpuMeshes.end() || found->second.state != GpuMeshState::Resident ||
             found->second.usage != MeshResourceUsage::DynamicVertices || found->second.gpuSkinningRejected ||
-            !ensureSkinningPipeline() || palette.size() > skinningMaxBufferRange / sizeof(animation::Mat4) ||
+            !skinning.ensure(deviceContext) || palette.size() > skinning.maxBufferRange() / sizeof(animation::Mat4) ||
             !detail::validGpuSkinningPalette(palette)) return reject();
         auto& asset = found->second;
         if (!asset.skinning) {
@@ -3044,13 +1878,13 @@ struct VulkanBackend::Impl final {
             std::memcpy(target.persistentMapping, skin.palette.data(), static_cast<std::size_t>(target.size));
             if (!lastGpuSkinningDispatchCount) {
                 deviceContext.beginDebugRegion(command, "Mesh Skinning", {0.32F, 0.65F, 0.40F, 1.0F});
-                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinningPipeline);
+                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.pipeline());
             }
             for (const auto& primitive : skin.primitives) {
                 if (!primitive.vertexCount) continue;
-                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinningLayout, 0, 1,
+                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.layout(), 0, 1,
                                         &primitive.descriptors[currentFrame], 0, nullptr);
-                vkCmdPushConstants(command, skinningLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                vkCmdPushConstants(command, skinning.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0,
                                    sizeof(primitive.vertexCount), &primitive.vertexCount);
                 constexpr auto group = detail::kSkinningWorkgroupSize;
                 vkCmdDispatch(command, (primitive.vertexCount + group - 1) / group, 1, 1);
@@ -4070,11 +2904,11 @@ struct VulkanBackend::Impl final {
         (void)directionalShadowMap.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight);
         (void)createFullscreenPipeline();
         (void)createWorldBoxPipeline();
-        (void)createContactShadowPipeline();
-        (void)createWorldLinePipeline();
+        (void)detail::createContactShadowPipeline(pipelineBuildTarget(), contactShadowPipelineLayout, contactShadowPipeline);
+        (void)detail::createWorldLinePipeline(pipelineBuildTarget(), worldLinePipelineLayout, worldLinePipeline);
         (void)createWorldMeshPipeline();
-        (void)createUiRectPipeline();
-        (void)createUiLinePipeline();
+        (void)detail::createUiRectPipeline(pipelineBuildTarget(), uiRectPipelineLayout, uiRectPipeline);
+        (void)detail::createUiLinePipeline(pipelineBuildTarget(), uiLinePipelineLayout, uiLinePipeline);
         uiGeometryReady = uiRenderer.create(deviceContext.physicalDevice(), deviceContext.device(), renderPass, swapchainFormat);
         return true;
     }
@@ -4392,7 +3226,7 @@ bool VulkanBackend::updateMeshResourceVertices(
 
 bool VulkanBackend::supportsGpuSkinning() const {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->ensureSkinningPipeline();
+    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->skinning.ensure(impl_->deviceContext);
 #else
     return false;
 #endif
@@ -4438,7 +3272,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastGpuSkinningDispatchCount = impl_->lastGpuSkinningDispatchCount;
     stats.lastGpuSkinnedVertexCount = impl_->lastGpuSkinnedVertexCount;
     stats.gpuSkinningResidentBytes = impl_->gpuSkinningResidentBytes;
-    stats.gpuSkinningBudgetBytes = impl_->gpuSkinningBudgetBytes;
+    stats.gpuSkinningBudgetBytes = impl_->skinning.budgetBytes();
     stats.gpuSkinningFallbackCount = impl_->gpuSkinningFallbackCount;
     stats.lastUiGeometryDrawCount = impl_->lastUiGeometryDrawCount;
     stats.submittedFrames = impl_->submittedFrameCount;
@@ -4447,10 +3281,10 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.swapchainExtentMismatchCount = impl_->swapchainExtentMismatchCount;
     stats.debugObjectNameCount = impl_->deviceContext.debugObjectNameCount();
     stats.debugRegionCount = impl_->deviceContext.debugRegionCount();
-    stats.pipelineCreateAttemptCount = impl_->pipelineCreateAttemptCount;
-    stats.pipelineCreateSuccessCount = impl_->pipelineCreateSuccessCount;
-    stats.pipelineCreateFailureCount = impl_->pipelineCreateFailureCount;
-    stats.pipelineCreateSkippedCount = impl_->pipelineCreateSkippedCount;
+    stats.pipelineCreateAttemptCount = impl_->pipelineBuildCounters.attempts;
+    stats.pipelineCreateSuccessCount = impl_->pipelineBuildCounters.successes;
+    stats.pipelineCreateFailureCount = impl_->pipelineBuildCounters.failures;
+    stats.pipelineCreateSkippedCount = impl_->pipelineBuildCounters.skipped;
     stats.swapchainWidth = impl_->swapchainExtent.width;
     stats.swapchainHeight = impl_->swapchainExtent.height;
     stats.requestedSwapchainWidth = impl_->requestedSwapchainWidth;
@@ -4509,7 +3343,7 @@ void VulkanBackend::shutdown() {
     impl_->presentTiming.write(impl_->submittedFrameCount);
 #endif
     impl_->destroyGpuMeshes();
-    impl_->destroySkinningPipeline();
+    impl_->skinning.destroy(impl_->deviceContext);
     impl_->materialTextureOwner.shutdown();
     impl_->materialTextureOwnerInitialized = false;
 
@@ -4542,18 +3376,14 @@ void VulkanBackend::shutdown() {
     impl_->submittedFrameCount = 0;
     impl_->cpuTimings = {};
     impl_->measuredCpuFrameCount = 0;
-    impl_->triedSkinning = false;
-    impl_->gpuSkinningBudgetBytes = 0;
+    impl_->skinning.resetAttempt();
     impl_->gpuSkinningFallbackCount = 0;
     impl_->lastGpuSkinningDispatchCount = 0;
     impl_->lastGpuSkinnedVertexCount = 0;
     impl_->skippedFrameCount = 0;
     impl_->swapchainRecreateCount = 0;
     impl_->swapchainExtentMismatchCount = 0;
-    impl_->pipelineCreateAttemptCount = 0;
-    impl_->pipelineCreateSuccessCount = 0;
-    impl_->pipelineCreateFailureCount = 0;
-    impl_->pipelineCreateSkippedCount = 0;
+    impl_->pipelineBuildCounters = {};
     impl_->gpuUploadAttemptCount = 0;
     impl_->gpuUploadSuccessCount = 0;
     impl_->gpuUploadFailureCount = 0;

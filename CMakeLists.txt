@@ -98,6 +98,13 @@ add_library(novacore_engine
     engine/src/render/VulkanDiagnostics.cpp
     engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
     engine/src/render/vulkan/device/VulkanDeviceContext.cpp
+    engine/src/render/ShaderModule.cpp
+    engine/src/render/vulkan/pipelines/SkyPipelines.cpp
+    engine/src/render/vulkan/pipelines/ShadowPipelines.cpp
+    engine/src/render/vulkan/pipelines/WorldGeometryPipelines.cpp
+    engine/src/render/vulkan/pipelines/MeshPipelines.cpp
+    engine/src/render/vulkan/pipelines/UiPipelines.cpp
+    engine/src/render/vulkan/pipelines/SkinningPipeline.cpp
     engine/src/render/VulkanRuntime.cpp
     engine/src/sandbox/EngineSandbox.cpp
 )
