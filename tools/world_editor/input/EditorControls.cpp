@@ -76,9 +76,9 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (intent.click && !ui.pointerBlocked) {
         const bool sceneClick=ui.legacyPanels?!clickPanels(e,layout,mx,my):layout.viewport().contains(mx,my);
         if (sceneClick&&e.pendingMesh) {
-            if (const auto point=meshPlacementOnGrid(shownCamera,shownWidth,shownHeight,mx,my,e.pendingMesh->originHeight))
-                (void)e.addMesh(e.pendingMesh->assetId,*point);
-            else e.status="CLICK A VISIBLE POINT ON THE CONSTRUCTION GRID";
+            if (const auto point=meshPlacementPosition(e,meshes,shownCamera,shownWidth,shownHeight,mx,my))
+                (void)e.addMesh(e.pendingMesh->assetId,*point,e.placement.rotation());
+            else e.status=e.placement.surface?"NO VISIBLE HORIZONTAL SUPPORT SURFACE":"CLICK A VISIBLE POINT ON THE CONSTRUCTION GRID";
             return;
         }
         if (sceneClick && !hitAxis(e,shownCamera,layout,mx,my)) {

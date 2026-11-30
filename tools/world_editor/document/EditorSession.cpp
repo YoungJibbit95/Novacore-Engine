@@ -127,10 +127,10 @@ void EditorSession::addBox() {
     commit(doc.objects.size(),{},WorldObject{id,"New box",{0,0.5F,2},WorldBox{}},id,"BOX ADDED");
 }
 
-bool EditorSession::addMesh(std::string assetId,Vec3 position) {
+bool EditorSession::addMesh(std::string assetId,Vec3 position,Vec3 rotationDegrees) {
     if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return false; }
     const auto id=newId();
-    WorldObject mesh{id,assetId,position,WorldMeshInstance{assetId}};
+    WorldObject mesh{id,assetId,position,WorldMeshInstance{assetId,rotationDegrees}};
     if (!valid(mesh)) return false;
     commit(doc.objects.size(),{},std::move(mesh),id,"STATIC MESH PLACED - NONBLOCKING");
     pendingMesh.reset();

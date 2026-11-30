@@ -39,6 +39,14 @@ public:
         p={cz_*p.x+sz_*p.y,-sz_*p.x+cz_*p.y,p.z};
         return {p.x/scale_.x,p.y/scale_.y,p.z/scale_.z};
     }
+    DVec normal(DVec p) const {
+        // Inverse transpose: R_y * R_x * R_z * inverse(S).
+        p={p.x/scale_.x,p.y/scale_.y,p.z/scale_.z};
+        p={cz_*p.x-sz_*p.y,sz_*p.x+cz_*p.y,p.z};
+        p={p.x,cx_*p.y-sx_*p.z,sx_*p.y+cx_*p.z};
+        p={cy_*p.x+sy_*p.z,p.y,-sy_*p.x+cy_*p.z};
+        return p;
+    }
 private:
     DVec scale_;
     double sx_,cx_,sy_,cy_,sz_,cz_;
@@ -82,7 +90,7 @@ std::optional<double> triangleDistance(DVec origin,DVec direction,DVec a,DVec b,
 }
 } // namespace
 
-std::optional<double> meshRayDistance(const world::WorldObject& object,
+std::optional<MeshRayHit> meshRayHit(const world::WorldObject& object,
     const assets::GltfMeshData& geometry,const assets::StaticMeshBounds& bounds,
     math::Vec3 origin,math::Vec3 direction,double maxDistance) {
     const auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);
@@ -100,17 +108,35 @@ std::optional<double> meshRayDistance(const world::WorldObject& object,
     if (!finite(localOrigin)||!finite(localDirection)||
         !intersectsBounds(localOrigin,localDirection,bounds,maxDistance)) return {};
     std::optional<double> best;
+    DVec bestNormal{};
     for (const auto& primitive:geometry.primitives) {
         const auto& indices=primitive.indices;
         const auto& positions=primitive.positions;
         for (std::size_t i=0;i+2<indices.size();i+=3) {
             const auto a=indices[i],b=indices[i+1],c=indices[i+2];
             if (a>=positions.size()||b>=positions.size()||c>=positions.size()) continue;
-            const auto t=triangleDistance(localOrigin,localDirection,asDouble(positions[a]),
-                asDouble(positions[b]),asDouble(positions[c]),best?*best:maxDistance);
-            if (t) best=t;
+            const auto pa=asDouble(positions[a]),pb=asDouble(positions[b]),pc=asDouble(positions[c]);
+            const auto t=triangleDistance(localOrigin,localDirection,pa,pb,pc,best?*best:maxDistance);
+            // Stable first triangle on equal distances (shared edges).
+            if (t&&(!best||*t<*best)) {
+                best=t;
+                bestNormal=cross(pb-pa,pc-pa);
+            }
         }
     }
-    return best;
+    if (!best) return {};
+    auto n=transform.normal(bestNormal);
+    const double normalLength=std::hypot(n.x,n.y,n.z);
+    if (!finite(n)||!std::isfinite(normalLength)||normalLength==0) return {};
+    n=n*(1.0/normalLength);
+    if (dot(n,d)>0) n=n*(-1.0);
+    return MeshRayHit{*best,{static_cast<float>(n.x),static_cast<float>(n.y),static_cast<float>(n.z)}};
+}
+std::optional<double> meshRayDistance(const world::WorldObject& object,
+    const assets::GltfMeshData& geometry,const assets::StaticMeshBounds& bounds,
+    math::Vec3 origin,math::Vec3 direction,double maxDistance) {
+    if (const auto hit=meshRayHit(object,geometry,bounds,origin,direction,maxDistance))
+        return hit->distance;
+    return {};
 }
 } // namespace novacore::editor

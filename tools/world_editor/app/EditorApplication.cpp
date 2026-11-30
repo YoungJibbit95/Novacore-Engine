@@ -50,6 +50,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     WorldMeshResources mapMeshes(renderer);
     MeshPlacementGesture meshDrag;
     std::size_t reportedInstances=0;
+    bool reportedPlacementPreview=false;
     std::string reportedAsset;
     std::string uiError,lastProbeReport;
     if (options.enabled) {
@@ -139,7 +140,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 meshDrag.begin(armed);
                 if (armed) {
                     assetPreview.close();
-                    editor.status="DRAG TO GRID / RELEASE TO PLACE / ESC CANCEL";
+                    editor.status="DRAG TO TARGET / RELEASE TO PLACE / ESC CANCEL";
                 }
             }
             // Suppress normal routing on every drag frame, including release
@@ -157,15 +158,15 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                     editor.doc.objects.size()<world::kWorldObjectLimit&&
                     matchingRegion&&shownW==n.pixelWidth&&shownH==n.pixelHeight&&
                     !studioFrame.dropBlocked&&l.viewport().contains(mx,my)) {
-                    dragPoint=meshPlacementOnGrid(shownCamera,shownW,shownH,mx,my,editor.pendingMesh->originHeight);
+                    dragPoint=meshPlacementPosition(editor,&mapMeshes,shownCamera,shownW,shownH,mx,my);
                 }
                 const auto outcome=meshDrag.advance(n.left,dragPoint.has_value(),abort);
                 if (outcome==MeshPlacementGesture::Result::Place&&editor.pendingMesh&&dragPoint) {
-                    (void)editor.addMesh(editor.pendingMesh->assetId,*dragPoint);
+                    (void)editor.addMesh(editor.pendingMesh->assetId,*dragPoint,editor.placement.rotation());
                     editor.pendingMesh.reset();
                 } else if (outcome==MeshPlacementGesture::Result::Cancel&&editor.pendingMesh) {
                     editor.pendingMesh.reset();
-                    editor.status="ASSET DROP CANCELLED - NO VALID GRID POINT";
+                    editor.status="ASSET DROP CANCELLED - NO VALID PLACEMENT TARGET";
                 }
                 if (!n.left||!meshDrag.previewAllowed()) dragPoint.reset();
             }
@@ -177,16 +178,23 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         const auto before=renderer.backendFrameStats().submittedFrames;
         auto frame=frameFor(editor,camera,l,!options.enabled);
 #if NOVACORE_EDITOR_IMGUI
+        bool placementPreviewDrawn=false;
         if (studio) {
+            // Click-to-Place uses the same target and transform as drag.
+            const bool clickPreview=!dragFrame&&editor.pendingMesh&&!controls.navigating()&&
+                !n.relative&&n.focused&&matchingRegion&&shownW==n.pixelWidth&&shownH==n.pixelHeight&&
+                !studioFrame.pointerBlocked&&!studioFrame.keyboardBlocked&&l.viewport().contains(mx,my);
+            if (clickPreview)
+                dragPoint=meshPlacementPosition(editor,&mapMeshes,shownCamera,shownW,shownH,mx,my);
             mapMeshes.refresh(assetBrowser,editor);
             if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
             else {
                 mapMeshes.append(editor,frame);
-                const bool ghost=dragPoint&&mapMeshes.appendPlacementPreview(editor,*dragPoint,frame);
-                if (dragFrame&&n.left&&matchingRegion&&l.viewport().contains(mx,my)&&!studioFrame.dropBlocked) {
+                placementPreviewDrawn=dragPoint&&mapMeshes.appendPlacementPreview(editor,*dragPoint,frame);
+                if ((clickPreview||(dragFrame&&n.left))&&matchingRegion&&l.viewport().contains(mx,my)&&!studioFrame.dropBlocked) {
                     // The same framebuffer coordinates as picking. The
                     // cross indicates validity even for a ray that misses Y=0.
-                    const std::array<float,4> color=ghost?
+                    const std::array<float,4> color=placementPreviewDrawn?
                         std::array<float,4>{0.35F,1.0F,0.55F,1.0F}:
                         std::array<float,4>{1.0F,0.36F,0.32F,1.0F};
                     frame.debugLines.push_back({mx-7,my,mx+7,my,color});
@@ -230,7 +238,17 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                          <<" indices="<<resources.totalIndices<<'\n'<<std::flush;
             }
         } else if (!assetPreview.active()) reportedAsset.clear();
-        if (frameReady&&studio&&!assetPreview.active()&&!dragFrame) {
+        if (!placementPreviewDrawn) reportedPlacementPreview=false;
+        if (frameReady&&studio&&options.probe&&placementPreviewDrawn&&!reportedPlacementPreview&&
+            stats.lastWorldMeshCount==frame.worldMeshes.size()) {
+            const auto resources=renderer.meshResourceStats();
+            if (resources.failedResources==0&&resources.residentResources==mapMeshes.count()) {
+                std::cout<<"NOVACORE_STUDIO_PLACEMENT_PREVIEW asset="<<editor.pendingMesh->assetId
+                    <<" yaw="<<editor.placement.yawDegrees<<'\n'<<std::flush;
+                reportedPlacementPreview=true;
+            }
+        }
+        if (frameReady&&studio&&!assetPreview.active()&&!dragFrame&&!placementPreviewDrawn) {
             const auto resources=renderer.meshResourceStats();
             if (mapMeshes.error().empty()&&resources.failedResources==0&&resources.residentResources==mapMeshes.count()&&
                 stats.lastWorldMeshCount==frame.worldMeshes.size()&&reportedInstances!=frame.worldMeshes.size()) {

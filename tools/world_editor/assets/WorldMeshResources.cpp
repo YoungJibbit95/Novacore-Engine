@@ -54,22 +54,28 @@ void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
         if (!ensure(browser,id)) { e.status=error_; break; }
     }
 }
-std::optional<world::WorldBoxHit> WorldMeshResources::pickMesh(const world::WorldDocument& doc,
+std::optional<WorldSurfaceHit> WorldMeshResources::pickMeshSurface(const world::WorldDocument& doc,
     math::Vec3 origin,math::Vec3 direction,double maxDistance) const {
-    std::optional<world::WorldBoxHit> best;
+    std::optional<WorldSurfaceHit> best;
     for (const auto& object:doc.objects) {
         const auto* instance=std::get_if<world::WorldMeshInstance>(&object.data);
         if (!instance) continue;
         const auto found=entries_.find(instance->assetId);
         if (found==entries_.end()) continue;
         const auto& entry=found->second;
-        const auto distance=meshRayDistance(object,*entry.geometry,entry.bounds,origin,direction,
+        const auto hit=meshRayHit(object,*entry.geometry,entry.bounds,origin,direction,
             best?best->distance:maxDistance);
-        if (distance&&(!best||*distance<best->distance||
-            (*distance==best->distance&&object.id<best->objectId)))
-            best=world::WorldBoxHit{object.id,*distance};
+        if (hit&&(!best||hit->distance<best->distance||
+            (hit->distance==best->distance&&object.id<best->objectId)))
+            best=WorldSurfaceHit{object.id,hit->distance,hit->normal};
     }
     return best;
+}
+std::optional<world::WorldBoxHit> WorldMeshResources::pickMesh(const world::WorldDocument& doc,
+    math::Vec3 origin,math::Vec3 direction,double maxDistance) const {
+    if (const auto hit=pickMeshSurface(doc,origin,direction,maxDistance))
+        return world::WorldBoxHit{hit->objectId,hit->distance};
+    return {};
 }
 
 void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& frame) const {
@@ -91,7 +97,7 @@ bool WorldMeshResources::appendPlacementPreview(const EditorSession& e,math::Vec
     if (found==entries_.end()) return false;
     // Transient draw only: no authored ID allocation, schema change,
     // document mutation, extra import or extra mesh resource.
-    const world::WorldObject ghost{"placement-preview",id,position,world::WorldMeshInstance{id}};
+    const world::WorldObject ghost{"placement-preview",id,position,world::WorldMeshInstance{id,e.placement.rotation()}};
     auto draw=render::worldMeshDraw(ghost,found->second.handle);
     if (!draw) return false;
     draw->color={0.62F,1.0F,0.70F,1.0F};

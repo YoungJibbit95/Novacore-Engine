@@ -25,9 +25,20 @@ private:
     bool active_=false,cancelled_=false;
 };
 
-// First placement tool: intersect the actual framebuffer ray with the
-// construction plane Y=0 and snap X/Z. Surface snapping is a later tool.
+struct EditorSession;
+class WorldMeshResources;
+
+// Intersect the actual framebuffer ray with Y=0 and snap X/Z.
 [[nodiscard]] std::optional<math::Vec3> meshPlacementOnGrid(
     const render::RenderCamera3D& camera,unsigned width,unsigned height,
-    float x,float y,float originHeight);
+    float x,float y,float originHeight,float gridStep=0.25F);
+
+// First surface slice: nearest visible box or imported mesh geometry.
+// Only upward horizontal support is accepted; a wall or slope occluding
+// a floor is an invalid target, not a reason to place through it.
+// Surface mode uses exact unsnapped X/Z and the same local bottom offset.
+// Both click placement and drag preview/release call this shared function.
+[[nodiscard]] std::optional<math::Vec3> meshPlacementPosition(
+    const EditorSession& editor,const WorldMeshResources* meshes,
+    const render::RenderCamera3D& camera,unsigned width,unsigned height,float x,float y);
 } // namespace novacore::editor

@@ -7,6 +7,7 @@
 #include "imgui.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -188,6 +189,34 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         menuCommand(e,keys,A::AddBox,"Add Box");
         menuCommand(e,keys,A::Duplicate,"Duplicate",e.object()!=nullptr);
         menuCommand(e,keys,A::Delete,"Delete",e.object()!=nullptr);
+        ImGui::EndMenu();
+    }
+    if (preview&&ImGui::BeginMenu("Placement")) {
+        auto& p=e.placement;
+        if (ImGui::MenuItem("Construction grid",nullptr,!p.surface)) p.surface=false;
+        if (ImGui::MenuItem("Visible horizontal surface",nullptr,p.surface)) p.surface=true;
+        probeStudioWidget(state,"placement-surface");
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Grid increment")) {
+            for (const float step:{0.125F,0.25F,0.5F,1.0F,2.0F}) {
+                const auto label=std::to_string(step)+" m";
+                if (ImGui::MenuItem(label.c_str(),nullptr,p.gridStep==step)) p.gridStep=step;
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Angle increment")) {
+            for (const float step:{5.0F,15.0F,30.0F,45.0F,90.0F}) {
+                const auto label=std::to_string(static_cast<int>(step))+" deg";
+                if (ImGui::MenuItem(label.c_str(),nullptr,p.angleStep==step)) p.angleStep=step;
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::TextDisabled("Yaw: %.0f deg",p.yawDegrees);
+        if (ImGui::MenuItem("Rotate left")) p.yawDegrees=std::remainder(p.yawDegrees-p.angleStep,360.0F);
+        if (ImGui::MenuItem("Rotate right")) p.yawDegrees=std::remainder(p.yawDegrees+p.angleStep,360.0F);
+        probeStudioWidget(state,"placement-rotate-right");
+        if (ImGui::MenuItem("Reset orientation")) p.yawDegrees=0;
+        ImGui::TextDisabled("Surface mode: exact hit, upright");
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {

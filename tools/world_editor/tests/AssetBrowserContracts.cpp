@@ -122,6 +122,48 @@ int assetBrowserTest() {
     selection.objects.push_back({"wall","Wall",{0,1,-2},world::WorldBox{}});
     selected=pick(selection,pickCamera,1280,800,640,400,&resources);
     if (!selected||selected->objectId!="wall") return 19;
+    // Real imported triangle rotated onto a raised horizontal surface.
+    // A nonuniform scale must preserve the world-space hit and unit normal.
+    world::WorldObject platform{"platform","Platform",{0,3,0},world::WorldMeshInstance{"test_mesh",{90,0,0},{2,3,0.5F}}};
+    const auto surfaceHit=meshRayHit(platform,mesh,bounds,{0,8,2},{0,-2,0},10);
+    if (!surfaceHit||std::abs(surfaceHit->distance-5)>1.e-5||
+        std::abs(surfaceHit->normal.y-1)>1.e-5) return 29;
+    EditorSession placement;
+    placement.doc={world::kWorldMeshSchemaVersion,"placement",{
+        {"floor","Floor",{0,0,2},world::WorldBox{{5,0.5F,5},true}},platform}};
+    placement.pendingMesh=PendingMesh{"test_mesh",0.75F};
+    placement.placement.surface=true;
+    placement.placement.yawDegrees=30;
+    render::RenderCamera3D above;
+    above.position={0,8,2}; above.pitchDegrees=-90;
+    auto surfacePoint=meshPlacementPosition(placement,&resources,above,1280,800,640,400);
+    if (!surfacePoint||std::abs(surfacePoint->y-3.75F)>1.e-4||
+        std::abs(surfacePoint->z-2)>1.e-4) return 30;
+    placement.doc.objects.pop_back();
+    surfacePoint=meshPlacementPosition(placement,&resources,above,1280,800,640,400);
+    if (!surfacePoint||std::abs(surfacePoint->y-1.25F)>1.e-4) return 31;
+    // The nearest wall occludes a floor: do not place through it.
+    placement.doc.objects.push_back({"wall","Wall",{0,3,0},world::WorldBox{{5,3,0.1F},true}});
+    render::RenderCamera3D oblique;
+    oblique.position={0,5,-4}; oblique.pitchDegrees=-45;
+    if (meshPlacementPosition(placement,&resources,oblique,1280,800,640,400)) return 32;
+    placement.doc.objects.pop_back();
+    placement.placement.surface=false;
+    placement.placement.gridStep=1;
+    above.position.x=0.6F;
+    const auto gridPoint=meshPlacementPosition(placement,&resources,above,1280,800,640,400);
+    if (!gridPoint||gridPoint->x!=1||gridPoint->y!=0.75F) return 33;
+    render::RenderFrameInfo rotatedGhost;
+    if (!resources.appendPlacementPreview(placement,*gridPoint,rotatedGhost)||
+        rotatedGhost.worldMeshes.size()!=1||rotatedGhost.worldMeshes[0].yawDegrees!=30||
+        placement.cursor!=0||placement.dirty) return 34;
+    if (!placement.addMesh("test_mesh",*gridPoint,placement.placement.rotation())||
+        placement.cursor!=1||std::get<world::WorldMeshInstance>(placement.object()->data).rotationDegrees.y!=30)
+        return 35;
+    placement.undo();
+    if (placement.doc.objects.size()!=1||placement.dirty) return 36;
+    placement.redo();
+    if (std::get<world::WorldMeshInstance>(placement.object()->data).rotationDegrees.y!=30) return 37;
     const auto handle=frame.worldMeshes[0].mesh;
     const auto snapshot=renderer.staticMeshData(handle);
     if (!snapshot||snapshot->vertexCount()!=3) return 20;
