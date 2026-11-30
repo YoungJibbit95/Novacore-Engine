@@ -1,7 +1,10 @@
 #include "novacore/render/Renderer.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "../engine/src/render/vulkan/device/VulkanDeviceContext.hpp"
+#include "../engine/src/render/vulkan/resources/VulkanBufferOperations.hpp"
 #include <SDL3/SDL.h>
+#include <cstring>
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -9,6 +12,40 @@
 
 namespace {
 using namespace novacore;
+
+// Exercise explicit ownership, allocation limit rollback, coherent host write
+// and persistent mapping teardown against the same native driver as the probe.
+bool bufferContracts(platform::Window& window) {
+    using namespace render::detail;
+    VulkanDeviceContext context;
+    if (!context.initialize(window)) return false;
+    GpuBuffer buffer{};
+    constexpr auto usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    constexpr auto host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    auto empty = [&] {
+        return buffer.buffer == VK_NULL_HANDLE && buffer.memory == VK_NULL_HANDLE &&
+            buffer.persistentMapping == nullptr && buffer.size == 0 && buffer.allocationBytes == 0;
+    };
+    bool ok = !createGpuBuffer(context, 0, usage, host, buffer) && empty();
+    ok = ok && !createGpuBuffer(context, 64, usage, host, buffer, 1) && empty();
+    constexpr std::array<std::uint32_t, 4> pattern{0x11223344U, 7U, 42U, 0xAABBCCDDU};
+    if (ok) {
+        ok = createGpuBuffer(context, sizeof(pattern), usage, host, buffer) &&
+            buffer.size == sizeof(pattern) && buffer.allocationBytes >= buffer.size &&
+            writeHostVisibleGpuBuffer(context, pattern.data(), sizeof(pattern), buffer);
+    }
+    if (ok) {
+        ok = vkMapMemory(context.device(), buffer.memory, 0, buffer.size, 0,
+                         &buffer.persistentMapping) == VK_SUCCESS &&
+            std::memcmp(buffer.persistentMapping, pattern.data(), sizeof(pattern)) == 0;
+    }
+    destroyGpuBuffer(context, buffer);
+    ok = ok && empty();
+    destroyGpuBuffer(context, buffer);
+    ok = ok && empty();
+    context.shutdown();
+    return ok;
+}
 
 template<class Predicate>
 bool pollUntil(platform::Window& window, platform::InputSystem& input, Predicate predicate) {
@@ -58,8 +95,10 @@ int main() {
     platform::Window window;
     platform::InputSystem input;
     render::Renderer renderer;
-    if (!window.create({"Studio swapchain fixture", 640, 360, true}) || window.isHeadless() ||
-        !renderer.create(window, {.preferVulkan = true, .requireVulkan = true}) ||
+    if (!window.create({"Studio swapchain fixture", 640, 360, true}) || window.isHeadless()) return 1;
+    if (!bufferContracts(window)) return 8;
+    std::cout << "GPU buffer allocation, mapping and rollback contracts passed\n";
+    if (!renderer.create(window, {.preferVulkan = true, .requireVulkan = true}) ||
         renderer.backendName() != "vulkan-world") return 1;
     auto* native = static_cast<SDL_Window*>(window.nativeHandle());
     render::RenderFrameInfo frame;
