@@ -1,5 +1,11 @@
 # 13 Testing and Acceptance
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/validation.svg" alt="Conceptual validation system flow; see the technical text below" width="1040"></p>
+
 NovaCore tests protect reusable engine behavior. Nemisis owns game acceptance.
 This document distinguishes executed CPU coverage from requirements that still
 need dedicated tests, a usable graphics environment, or game-side validation.

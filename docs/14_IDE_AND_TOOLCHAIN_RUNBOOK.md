@@ -1,5 +1,9 @@
 # 14 IDE and Toolchain Runbook
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
 ## Goal
 
 NovaCore should be buildable and debuggable from any modern CMake-aware IDE without restructuring the repository.

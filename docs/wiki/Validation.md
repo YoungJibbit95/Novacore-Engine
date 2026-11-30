@@ -1,5 +1,11 @@
 # Testing · Diagnostics
 
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+
+<p align="center"><img src="../branding/diagrams/validation.svg" alt="Evidence ladder: Headless → Graphical → Integration → Review" width="1040"></p>
+
+<sub>Headless success does not establish physical GPU or manual acceptance.</sub>
+
 > Make claims only at the level actually demonstrated by reproducible evidence.
 
 [Handbook home](./Home.md) · [Getting started](./Getting-Started.md) · [Architecture](./Architecture.md) · [Validation](./Validation.md)

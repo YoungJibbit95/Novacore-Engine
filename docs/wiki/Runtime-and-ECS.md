@@ -1,5 +1,11 @@
 # Runtime · ECS
 
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+
+<p align="center"><img src="../branding/diagrams/runtime-and-ecs.svg" alt="Simulation and presentation: Input → Fixed step → Entity state → Frame" width="1040"></p>
+
+<sub>Variable-rate frames do not own simulation time.</sub>
+
 > Separate simulation time, stable identity and component data from presentation.
 
 [Handbook home](./Home.md) · [Getting started](./Getting-Started.md) · [Architecture](./Architecture.md) · [Validation](./Validation.md)

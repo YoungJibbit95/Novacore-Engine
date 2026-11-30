@@ -27,7 +27,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev glslc mesa-vulkan-drivers vulkan-validationlayers xvfb xauth libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libudev-dev libasound2-dev
       - name: Configure mandatory native editor
-        run: cmake --preset linux-clang-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON -DNOVACORE_REQUIRE_EDITOR_NATIVE=ON
+        run: cmake --preset linux-clang-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON -DNOVACORE_REQUIRE_EDITOR_NATIVE=ON -DNOVACORE_EDITOR_IMGUI=ON
       - name: Build native code and Vulkan shaders
         run: cmake --build --preset linux-clang-debug --target novacore_world_editor novacore_vulkan_backend_lifetime_tests novacore_surface_inspection_probe --parallel 2
       - name: CPU editor contracts in native build

@@ -1,5 +1,11 @@
 # UI geometry adapter
 
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](../wiki/Home.md) · [Repository home](../../README.md)</sub>
+
+<p align="center"><img src="../branding/diagrams/rendering.svg" alt="Conceptual rendering system flow; see the technical text below" width="1040"></p>
+
 `RenderFrameInfo::ui` is an ordered, premultiplied-alpha indexed triangle list.
 Coordinates and scissor rectangles use UiDrawData's logical width/height; the
 backend maps both to the active swapchain extent. UiDrawData::valid rejects

@@ -1,0 +1,26 @@
+# NovaCore World Editor - copy to a personal file and use --keymap FILE.
+# Unspecified actions use defaults. Use uppercase letters, digits, Space,
+# Delete, F1 or RMB (only camera activation). Hold controls have no modifiers.
+# Editing chords support Ctrl, Shift and Alt. Bare Shift is reserved for boost.
+# Escape and LMB are fixed safety/selection controls.
+camera=Space
+camera_alternate=RMB
+forward=W
+backward=S
+left=A
+right=D
+up=E
+down=Q
+boost=Shift
+add_box=B
+duplicate=Ctrl+D
+delete=Delete
+undo=Ctrl+Z
+redo=Ctrl+Y
+redo_alternate=Ctrl+Shift+Z
+save=Ctrl+S
+save_as=Ctrl+Shift+S
+open=Ctrl+O
+reload=Ctrl+R
+focus=F
+help=F1

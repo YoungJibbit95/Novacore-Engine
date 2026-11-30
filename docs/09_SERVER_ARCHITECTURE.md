@@ -1,5 +1,11 @@
 # 09 Server Architecture
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/dedicated-server.svg" alt="Conceptual dedicated server system flow; see the technical text below" width="1040"></p>
+
 ## Server Goal
 
 The NovaCore server is the authoritative owner of simulation state and executes all gameplay-critical logic independently of rendering.
