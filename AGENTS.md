@@ -72,6 +72,26 @@ limits. Do not split coherent algorithms, tables, template implementations, or
 tightly coupled code merely to satisfy a line-count metric. Do not create
 hundreds of trivial files or one-function wrappers without architectural value.
 
+### Continuous source and directory modernization
+
+At the beginning and end of every significant subsystem package, inspect the
+implementation files, public/private headers, dependency direction and directory
+ownership. Make justified structural improvements in the same work package as
+the technical advancement; do not reserve them for a separate endless rewrite.
+Group related source, headers, shaders, tests, tools and build registration by
+actual responsibility in subsystem-owned directories; avoid both oversized
+monoliths and overcrowded flat folders. Create no speculative empty scaffolding.
+Use the 300–800 line advisory range and investigate files above roughly 1,000
+lines or combining substantial responsibilities, not as arbitrary split quotas.
+Keep coherent algorithms together, implementation detail private, and use
+consistent descriptive names. Preserve explicit lifetimes, borrowed views,
+stable handles, contiguous data, immutable sharing, batching and compiler
+optimization; avoid unnecessary copies, allocations, virtual calls,
+synchronization and conversions. Record justified deferred decomposition,
+CMake registration, dependencies, public compatibility and regression evidence.
+Separate reviewable mechanical moves from deliberate behavior/performance
+changes in commits. Keep the actual development roadmap moving.
+
 ### Dependency discipline
 
 Dependencies follow explicit, understandable directions. Prevent circular

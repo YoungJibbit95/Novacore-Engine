@@ -25,6 +25,24 @@ Each source file, class, and internal module has a clearly identifiable primary 
 
 Approximately 300–800 lines is the advisory range for ordinary implementation files. Investigate files approaching or exceeding 1,000 lines. Do not split coherent algorithms merely to satisfy a line-count metric. Do not create trivial one-function wrappers without architectural value.
 
+### Continuous Structural Modernization
+
+At entry and exit of each significant package review source/header/dependency
+and directory ownership; implement justified structural changes with the
+technical advancement, not in a separate prolonged rewrite. Keep 300–800
+lines advisory and investigate approximately 1,000+ lines or multiple
+substantial responsibilities. Group real related implementations, private
+headers, shaders, tests, tools and CMake lists into meaningfully named
+subsystem folders (see the architecture document's ownership table). Avoid
+flat-folder crowding, oversized private-header implementations, speculative
+scaffolding and trivial wrappers. Prefer explicit ownership/lifetimes,
+borrowed views, stable handles, contiguous data, immutable sharing, batching
+and compiler-friendly inline/template hot paths. Avoid gratuitous copies,
+allocation, dispatch, synchronization and conversion. Verify registration,
+dependencies, public compatibility and tests; record deferred decomposition
+and distinguish mechanical commits from semantic commits. Keep the approved
+production roadmap moving.
+
 ### Dependency Discipline
 
 Dependencies follow explicit directions. Prevent circular subsystem dependencies. Keep implementation details private. Use forward declarations. Avoid unnecessary transitive includes. Keep public headers focused and independently compilable. Do not introduce service locators, global managers, event buses, or speculative interfaces without a concrete need.

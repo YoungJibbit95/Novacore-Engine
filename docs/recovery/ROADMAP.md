@@ -40,6 +40,24 @@ features in separate commits where justified, not after an arbitrary complete
 engine rewrite. Preserve the usage reserve, tests, release artifacts and
 integration-lead review gates.
 
+## Continuous structural review
+
+Every backlog package includes a beginning/end ownership, source/header and
+directory review. Implement justified responsibility-owned folder changes
+alongside the capability or correctness work, with independently reviewable
+mechanical and semantic commits; verify CMake/API/dependencies and tests and
+record any deferred extraction. Use the permanent criteria in
+MODULAR_ARCHITECTURE.md rather than starting a separate cleanup phase.
+
+B4 sequence: confirm submission/completion and retirement; then bounded reuse
+and explicit fence-backed transfer ownership; measure and validate before
+async batching or wider residency changes. B5 sequence: private recording
+passes with borrowed inputs and explicit resource dependencies; preserve
+pass ordering, transitions, native UI and studio-specific capabilities.
+B6 follows actual remaining orchestration responsibilities, not a line quota.
+P0 must preserve the latest editor asset preview/placement/serialization work
+while reconciling the actual studio renderer and asset-owning game tree.
+
 ## Ownership
 
 | Responsibility | NovaCore | Nemisis |
