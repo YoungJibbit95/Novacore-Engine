@@ -5,6 +5,7 @@
 #include "ui/InputHints.hpp"
 #if NOVACORE_EDITOR_IMGUI
 #include "ui/studio/StudioUi.hpp"
+#include "assets/AssetPreview.hpp"
 #include <sstream>
 #include <iomanip>
 #include <locale>
@@ -38,8 +39,14 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     NativeServices services(window);
 #if NOVACORE_EDITOR_IMGUI
     std::unique_ptr<StudioUi> studio;
+    AssetBrowser assetBrowser;
+    AssetPreview assetPreview(renderer);
+    std::string reportedAsset;
     std::string uiError,lastProbeReport;
     if (options.enabled) {
+        if (!options.assetManifest.empty()) if (auto error=assetBrowser.load(options.assetManifest,options.projectRoot)) {
+            std::cerr<<"Asset catalog: "<<*error<<'\n'; return 7;
+        }
         studio=std::make_unique<StudioUi>();
         if (!studio->initialize(window,options.layoutFile,options.probe,uiError)) {
             std::cerr<<uiError<<'\n'; return 6;
@@ -86,7 +93,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
 #if NOVACORE_EDITOR_IMGUI
         StudioFrame studioFrame;
         if (studio) {
-            if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError)) {
+            if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr)) {
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
@@ -101,12 +109,17 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 std::abs(v.h-shownViewport.h)<0.5F;
         }
 #endif
+        bool mapInput=matchingRegion;
+#if NOVACORE_EDITOR_IMGUI
+        if (assetPreview.active()) mapInput=false;
+#endif
         controls.update(window,editor,camera,shownCamera,n,editorKeys,l,
-                        matchingRegion,shownW,shownH,dt,ui);
+                        mapInput,shownW,shownH,dt,ui);
         services.dispatch(editor);
         const auto before=renderer.backendFrameStats().submittedFrames;
         auto frame=frameFor(editor,camera,l,!options.enabled);
 #if NOVACORE_EDITOR_IMGUI
+        if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
         if (studio) frame.ui=std::move(studioFrame.geometry);
 #endif
         if (!options.enabled) drawInputHints(frame,l,bindings,controls.navigating(),controls.helpVisible());
@@ -131,6 +144,18 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             stats.lastWorldLineCount==frame.worldLines.size() && stats.lastWorldLineCount>0 &&
             uiReady && !stats.pipelineCreateFailureCount;
 #if NOVACORE_EDITOR_IMGUI
+        if (frameReady&&assetPreview.active()) {
+            const auto resources=renderer.meshResourceStats();
+            if (resources.failedResources) {
+                assetPreview.close();
+                editor.status="Asset preview GPU upload failed";
+            } else if (resources.residentResources==1&&stats.lastWorldMeshCount==1&&reportedAsset!=assetPreview.assetId()) {
+                reportedAsset=assetPreview.assetId();
+                std::cout<<"NOVACORE_STUDIO_ASSET_PREVIEW asset="<<reportedAsset
+                         <<" resident="<<resources.residentResources<<" vertices="<<resources.totalVertices
+                         <<" indices="<<resources.totalIndices<<'\n'<<std::flush;
+            }
+        } else if (!assetPreview.active()) reportedAsset.clear();
         if (frameReady&&studio&&options.probe) {
             std::ostringstream report;
             report.imbue(std::locale::classic());

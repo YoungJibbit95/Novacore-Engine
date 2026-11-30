@@ -1,5 +1,6 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "ui/studio/StudioNumericField.hpp"
+#include "assets/AssetPreview.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorCommands.hpp"
 #include "input/EditorKeymap.hpp"
@@ -11,15 +12,15 @@
 #include <vector>
 
 namespace novacore::editor {
-namespace {
-using A=EditorAction;
-using namespace world;
-void probe(StudioPanelState& state,std::string id) {
+void probeStudioWidget(StudioPanelState& state,std::string id) {
     if (!state.probe||!ImGui::IsItemVisible()) return;
     const auto p=ImGui::GetItemRectMin(),q=ImGui::GetItemRectMax();
     const auto origin=ImGui::GetMainViewport()->Pos;
     state.probes.push_back({std::move(id),{p.x-origin.x,p.y-origin.y,q.x-p.x,q.y-p.y}});
 }
+namespace {
+using A=EditorAction;
+using namespace world;
 bool menuCommand(EditorSession& e,const EditorKeymap& keys,A action,const char* label,bool enabled=true) {
     if (!ImGui::MenuItem(label,keys.label(action).c_str(),false,enabled)) return false;
     return executeDocumentCommand(e,action);
@@ -42,7 +43,7 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
         ImGui::BeginDisabled(!enabled);
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##search","Search names or IDs...",state.search.data(),state.search.size());
-        probe(state,"hierarchy-search");
+        probeStudioWidget(state,"hierarchy-search");
         const auto query=folded(state.search.data());
         std::vector<std::size_t> matches;
         if (!query.empty()) {
@@ -66,7 +67,7 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
                 name+=o.name.empty()?o.id:o.name;
                 std::replace(name.begin(),name.end(),'#','?');
                 if (ImGui::Selectable(name.c_str(),o.id==e.selected)) e.select(o.id);
-                if (state.probe) probe(state,"object."+o.id);
+                if (state.probe) probeStudioWidget(state,"object."+o.id);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",o.id.c_str());
                 ImGui::PopID();
             }
@@ -91,7 +92,7 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
                     const float committed=*EditorSession::component(*e.object(),i);
                     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.46F);
                     if (const auto value=studioNumericField(labels[i],committed)) e.setValue(i,*value);
-                    if (state.probe) probe(state,"transform."+std::to_string(i)+"."+object->id);
+                    if (state.probe) probeStudioWidget(state,"transform."+std::to_string(i)+"."+object->id);
                 }
                 ImGui::TextDisabled("Enter to apply; Esc to cancel.");
             }
@@ -99,7 +100,7 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
                 if (ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
                     bool blocking=b->blocksMovement;
                     if (ImGui::Checkbox("Blocks movement",&blocking)) e.toggleCollision();
-                    if (state.probe) probe(state,"collision."+object->id);
+                    if (state.probe) probeStudioWidget(state,"collision."+object->id);
                     ImGui::TextDisabled("Axis-aligned box");
                 }
             } else if (const auto* asset=std::get_if<WorldAssetReference>(&object->data)) {
@@ -124,7 +125,7 @@ void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,b
         ImGui::TextWrapped("%s",pathLabel(e.source).c_str());
         ImGui::BeginDisabled(!enabled);
         if (ImGui::Button("Add Box")) (void)executeDocumentCommand(e,A::AddBox);
-        probe(state,"add-box");
+        probeStudioWidget(state,"add-box");
         ImGui::SameLine();
         ImGui::BeginDisabled(!e.object());
         if (ImGui::Button("Duplicate")) (void)executeDocumentCommand(e,A::Duplicate);
@@ -162,7 +163,7 @@ void shortcuts(const EditorKeymap& keys,StudioPanelState& state) {
 }
 } // namespace
 
-void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled) {
+void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,AssetPreview* preview) {
     if (!ImGui::BeginMainMenuBar()) return;
     ImGui::TextColored({0.75F,0.65F,0.98F,1},"NOVACORE STUDIO");
     ImGui::Separator();
@@ -193,10 +194,15 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
     ImGui::BeginDisabled(e.game.empty()||e.source.empty()||e.dirty);
     ImGui::PushStyleColor(ImGuiCol_Button,{0.16F,0.39F,0.30F,1});
     if (ImGui::Button("Play Map")) e.request=FileRequest::Play;
-    probe(state,"play-map");
+    probeStudioWidget(state,"play-map");
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    if (preview&&preview->active()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Return to Map")) preview->close();
+        probeStudioWidget(state,"asset-return");
+    }
     ImGui::EndMainMenuBar();
 }
 void drawStudioPanels(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,bool navigating) {

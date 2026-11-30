@@ -4,7 +4,7 @@
 
 namespace novacore::editor {
 
-Rect drawStudioDock(bool reset) {
+Rect drawStudioDock(bool reset,bool assetBrowser) {
     // All use of the pinned internal DockBuilder API stays in this module.
     constexpr ImGuiID id=0x4E435354U;
     constexpr ImGuiDockNodeFlags flags=ImGuiDockNodeFlags_PassthruCentralNode |
@@ -22,6 +22,7 @@ Rect drawStudioDock(bool reset) {
         ImGui::DockBuilderDockWindow("Scene Hierarchy",left);
         ImGui::DockBuilderDockWindow("Inspector",right);
         ImGui::DockBuilderDockWindow("Project",bottom);
+        if (assetBrowser) ImGui::DockBuilderDockWindow("Asset Browser",bottom);
         ImGui::DockBuilderFinish(id);
     }
     ImGui::DockSpaceOverViewport(id,viewport,flags);

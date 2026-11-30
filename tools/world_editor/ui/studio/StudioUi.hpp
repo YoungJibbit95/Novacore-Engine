@@ -9,6 +9,8 @@
 namespace novacore::platform { class Window; }
 namespace novacore::editor {
 class EditorKeymap;
+class AssetBrowser;
+class AssetPreview;
 struct EditorSession;
 struct NativeInput;
 
@@ -29,7 +31,8 @@ public:
     StudioUi& operator=(const StudioUi&)=delete;
     bool initialize(platform::Window& window,const std::filesystem::path& layoutFile,bool probe,std::string& error);
     bool build(EditorSession& editor,const EditorKeymap& keys,const NativeInput& native,
-               bool navigating,bool help,StudioFrame& frame,std::string& error);
+               bool navigating,bool help,StudioFrame& frame,std::string& error,
+               const AssetBrowser* browser=nullptr,AssetPreview* preview=nullptr);
     void discardInput();
 private:
     struct Impl;

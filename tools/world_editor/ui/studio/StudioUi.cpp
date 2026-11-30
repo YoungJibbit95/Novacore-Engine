@@ -1,4 +1,6 @@
 #include "ui/studio/StudioUi.hpp"
+#include "ui/studio/StudioAssetBrowser.hpp"
+#include "assets/AssetPreview.hpp"
 #include "ui/studio/StudioDockLayout.hpp"
 #include "ui/studio/StudioDrawData.hpp"
 #include "ui/studio/StudioPanels.hpp"
@@ -19,6 +21,7 @@ struct StudioUi::Impl {
     std::unique_ptr<StudioEventQueue> events;
     std::shared_ptr<const render::UiTexture> font;
     StudioPanelState panels;
+    AssetBrowserState assets;
     std::string layoutPath;
     ~Impl() {
         if (!context) return;
@@ -77,7 +80,8 @@ void StudioUi::discardInput() {
     p.accepting=false;
 }
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
-    bool navigating,bool help,StudioFrame& frame,std::string& error) {
+    bool navigating,bool help,StudioFrame& frame,std::string& error,
+    const AssetBrowser* browser,AssetPreview* preview) {
     auto& p=*impl_;
     ImGui::SetCurrentContext(p.context);
     auto& io=ImGui::GetIO();
@@ -94,10 +98,12 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     ImGui::NewFrame();
     p.panels.help=help;
     p.panels.probes.clear();
-    drawStudioMenu(e,keys,p.panels,accept);
-    const auto region=drawStudioDock(p.panels.resetLayout);
+    const bool mapEditing=accept&&!(preview&&preview->active());
+    drawStudioMenu(e,keys,p.panels,mapEditing,preview);
+    const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr);
     p.panels.resetLayout=false;
-    drawStudioPanels(e,keys,p.panels,accept,navigating);
+    drawStudioPanels(e,keys,p.panels,mapEditing,navigating);
+    if (browser&&preview) drawStudioAssets(*browser,*preview,p.assets,p.panels,accept&&!p.panels.help);
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
     frame.probes=std::move(p.panels.probes);

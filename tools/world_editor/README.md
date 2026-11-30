@@ -219,3 +219,26 @@ use actual InputText validation, exact finite float parsing and the existing
 undoable session command. Only Enter commits; Escape or leaving a field
 without validation discards the draft. The CPU UI contract constructs the
 selected-object inspector so startup-only smoke cannot miss this again.
+
+
+## Project Asset Browser and static mesh preview
+
+With the optional Studio build, supply the actual trusted project manifest
+and root:
+
+    novacore_world_editor --studio-ui --project-root . --asset-manifest configs/assets/nemisis_assets.json
+
+The Asset Browser tab shares the Project dock. Search by ID or tag, filter by
+type/tag, select a mesh, and choose Preview mesh. The real cooked GLB is
+imported through NovaCore and registered with the existing renderer. The map
+is not modified: a temporary preview camera and one mesh resource replace
+the visible scene until Return to Map. Adjust view yaw, pitch and distance;
+the map camera and document/history are preserved. The catalog adapter never
+owns game policy, Vulkan resources or a duplicate asset registry. The importer
+supports static GLB in this slice; skinned/animated assets and missing files
+report errors. Project paths are canonicalized under the selected root, the
+manifest and preview file sizes and resulting geometry are bounded. This is
+a trusted local authoring workflow, not a sandbox for hostile files.
+Placement, transforms, serialization/runtime asset loading and collision parity
+are deliberately separate follow-up milestones; no unsupported asset can be
+saved through this browser. The actual game is still loaded through Play Map.
