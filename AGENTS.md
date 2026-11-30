@@ -6,8 +6,10 @@ On the shared Windows workstation, launch automated windowed tests and recording
 
 Consumer-backed rendering, animation, character-controller, performance and networking increments can enter the studio backlog. The integration lead serializes public API and consumer changes, then verifies the exact engine and game working trees together. In the paired workspace use the [production board](../Nemisis/docs/recovery/studio/BOARD.md) and [native roster](../Nemisis/docs/recovery/studio/ROSTER.md). Start a shared studio session from this checkout using `pwsh -File ..\Nemisis\tools\studio_workspace.ps1 -Mode Start`. NovaCore builds independently.
 
-NovaCore is a reusable C++23 engine consumed by Nemisis. New engine features
-require a current game blocker or concrete stability need.
+NovaCore is a reusable C++23 engine consumed by Nemisis. Engine development serves production needs, stability, measured performance, and
+the owner-approved capability roadmap in docs/architecture/MODULAR_ARCHITECTURE.md.
+Ship bounded, validated improvements; do not postpone all modernization until
+modularization is complete.
 
 ## Ownership
 
@@ -23,7 +25,9 @@ Do not add Nemisis headers, content, balance data, or per-asset axis repairs.
 Public API lives in `engine/include/novacore`; implementation in `engine/src`.
 Keep headers dependency-light, use forward declarations when practical, and do
 not leak private headers or Vulkan/SDL internals into game-facing APIs. Preserve
-working APIs unless a current need justifies changing them. No new render graph.
+working APIs unless a demonstrated production or roadmap need justifies changing
+them. No replacement render graph during B1–B6; evaluate a later incremental graph
+only with measured need, explicit lifetimes, compatible consumers and review.
 
 ## Contracts to preserve
 
@@ -47,6 +51,102 @@ working APIs unless a current need justifies changing them. No new render graph.
 After engine implementation changes, build/test Nemisis against the exact changed
 engine revision and record it. Tests for TTK, weapon tuning, objective scoring,
 and spawn safety belong in Nemisis.
+## Modular Architecture Workflow
+
+NovaCore follows a permanent modular engine architecture workflow defined in
+`docs/architecture/MODULAR_ARCHITECTURE.md`. The agent skill
+`.agents/skills/novacore-modular-architecture/SKILL.md` encodes the same rules
+for tool-assisted work. These rules apply to all future engine feature
+development, not only the current modularization initiative. They supplement,
+and do not replace, the existing ownership, contract, and recovery rules below.
+
+Mandatory principles:
+
+### Responsibility-based decomposition
+
+Each source file, class, and internal module has a clearly identifiable primary
+responsibility. Separate subsystem orchestration from detailed implementation.
+Avoid adding unrelated functionality to already oversized files. Prefer
+meaningful, cohesive implementation units over giant monolithic classes.
+
+### File size guidelines
+
+Use approximately 300–800 lines as an advisory range for ordinary
+implementation files. Investigate files approaching or exceeding 1,000 lines for
+possible responsibility boundaries. These are review guidelines, not hard
+limits. Do not split coherent algorithms, tables, template implementations, or
+tightly coupled code merely to satisfy a line-count metric. Do not create
+hundreds of trivial files or one-function wrappers without architectural value.
+
+### Continuous source and directory modernization
+
+At the beginning and end of every significant subsystem package, inspect the
+implementation files, public/private headers, dependency direction and directory
+ownership. Make justified structural improvements in the same work package as
+the technical advancement; do not reserve them for a separate endless rewrite.
+Group related source, headers, shaders, tests, tools and build registration by
+actual responsibility in subsystem-owned directories; avoid both oversized
+monoliths and overcrowded flat folders. Create no speculative empty scaffolding.
+Use the 300–800 line advisory range and investigate files above roughly 1,000
+lines or combining substantial responsibilities, not as arbitrary split quotas.
+Keep coherent algorithms together, implementation detail private, and use
+consistent descriptive names. Preserve explicit lifetimes, borrowed views,
+stable handles, contiguous data, immutable sharing, batching and compiler
+optimization; avoid unnecessary copies, allocations, virtual calls,
+synchronization and conversions. Record justified deferred decomposition,
+CMake registration, dependencies, public compatibility and regression evidence.
+Separate reviewable mechanical moves from deliberate behavior/performance
+changes in commits. Keep the actual development roadmap moving.
+
+### Dependency discipline
+
+Dependencies follow explicit, understandable directions. Prevent circular
+subsystem dependencies. Keep implementation details private. Use forward
+declarations where appropriate. Avoid unnecessary transitive includes. Keep
+public headers focused and independently compilable where practical. Do not
+introduce service locators, global managers, event buses, or speculative
+interfaces without a concrete need.
+
+### Performance, scalability and extensibility by design
+
+Consider CPU/GPU time, RAM/VRAM, cache locality, allocations, copies,
+synchronization and blocking before choosing boundaries. Preserve hot-loop
+efficiency and reuse immutable data, buffers and descriptors. Use batching,
+contiguous storage, bounded pools and parallel preparation only for demonstrated
+workloads. Do not introduce universal managers or speculative abstractions.
+Keep essential simulation independent of optional visual quality, choose
+hardware-supported paths with explicit fallbacks and measure representative
+quality tiers. Define authority, ownership, data contracts and dependency
+direction across ECS, physics, animation, rendering, assets, network and editor.
+
+### Feature development rule
+
+Before implementing a significant new engine feature:
+
+1. Identify its owning subsystem.
+2. Inspect existing modules and extension points.
+3. Determine whether the feature belongs in an existing component or requires a
+   new coherent component.
+4. Document new ownership and dependency boundaries.
+5. Implement the feature in the appropriate module.
+6. Establish characterization tests and a reproducible performance baseline.
+7. Keep mechanical extraction separate from intentional correctness or performance changes.
+8. Verify exact-revision consumers, runtime behavior and relevant measurements.
+
+New rendering features must not automatically accumulate inside
+`VulkanBackend.cpp`. New physics features must not automatically accumulate
+inside `CharacterController.cpp`. New asset formats must not automatically
+accumulate inside a single importer implementation.
+
+### Preserve existing architectural contracts
+
+NovaCore remains reusable and independent of Nemisis. Nemisis depends on
+NovaCore, never the reverse. Preserve deterministic simulation, public API
+compatibility, resource ownership, headless support, standards-correct asset
+import, and server authority. The updated workflow replaces only conflicting
+restrictions on owner-authorized modularization; it does not weaken unrelated
+safeguards.
+
 ## Recovery workflow
 
 Prioritize stability, simplification, playability, and shipping. Prefer small to
@@ -63,7 +163,8 @@ user changes and isolate work in a separate worktree when needed.
 * Add abstractions only for real, current ownership boundaries. Do not create
   managers, registries, frameworks, service locators, event buses, or generic
   interfaces for one-off problems.
-* Add features only for a current product need or concrete stability blocker.
+* Add features for a concrete product need, measured limitation, stability blocker
+  or approved capability-roadmap requirement with a real consumer and acceptance gate.
 * After implementation, search for obsolete code, duplicate paths, workarounds,
   tests, and documentation. Verify replacements before removing old behavior.
 * Do not combine broad renderer, KCC, networking, assets, and gameplay changes.

@@ -1,0 +1,61 @@
+#pragma once
+
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+
+#include "../device/VulkanDeviceContext.hpp"
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+
+namespace novacore::render::detail {
+
+struct PipelineBuildCounters final {
+    std::uint64_t attempts = 0;
+    std::uint64_t successes = 0;
+    std::uint64_t failures = 0;
+    std::uint64_t skipped = 0;
+};
+
+// A synchronous, borrowed creation target, not a resource owner or a renderer
+// context. The caller chooses the render pass, extent, variant and output handles;
+// only the builder may write the supplied pipeline/layout outputs.
+class PipelineBuildTarget final {
+public:
+    PipelineBuildTarget(VulkanDeviceContext& context, VkRenderPass pass, VkExtent2D extent,
+                        PipelineBuildCounters& counters)
+        : renderPass(pass), swapchainExtent(extent), context_(context), counters_(counters) {}
+
+    const VkRenderPass renderPass;
+    const VkExtent2D swapchainExtent;
+
+    [[nodiscard]] VkDevice device() const { return context_.device(); }
+    void setObjectName(std::uint64_t handle, VkObjectType type, std::string_view name) {
+        context_.setObjectName(handle, type, name);
+    }
+    void beginPipelineCreate() { ++counters_.attempts; }
+    void skipPipelineCreate() { ++counters_.skipped; }
+    void finishPipelineCreate(bool success) {
+        if (success) ++counters_.successes;
+        else ++counters_.failures;
+    }
+
+private:
+    VulkanDeviceContext& context_;
+    PipelineBuildCounters& counters_;
+};
+
+[[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, VkDescriptorSetLayout bloomLayout,
+    VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
+[[nodiscard]] bool createContactShadowPipeline(PipelineBuildTarget build, VkPipelineLayout& contactShadowPipelineLayout, VkPipeline& contactShadowPipeline);
+[[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, const std::array<VkDescriptorSetLayout, 2>& layouts,
+    VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
+[[nodiscard]] bool createWorldLinePipeline(PipelineBuildTarget build, VkPipelineLayout& worldLinePipelineLayout, VkPipeline& worldLinePipeline);
+[[nodiscard]] bool createWorldMeshPipeline(PipelineBuildTarget build, bool shadowed, bool textured, bool environment,
+    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
+[[nodiscard]] bool createUiRectPipeline(PipelineBuildTarget build, VkPipelineLayout& uiRectPipelineLayout, VkPipeline& uiRectPipeline);
+[[nodiscard]] bool createUiLinePipeline(PipelineBuildTarget build, VkPipelineLayout& uiLinePipelineLayout, VkPipeline& uiLinePipeline);
+
+} // namespace novacore::render::detail
+
+#endif // NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3

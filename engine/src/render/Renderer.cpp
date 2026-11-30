@@ -483,6 +483,12 @@ MeshResourceHandle Renderer::findMeshResource(std::string_view assetId) const {
     return meshResources_->find(assetId);
 }
 
+std::shared_ptr<const assets::GltfMeshData> Renderer::staticMeshData(MeshResourceHandle handle) const {
+    const auto resource = meshResources_->view(handle);
+    if (!resource || resource->usage != MeshResourceUsage::Static) return {};
+    return resource->meshData;
+}
+
 MeshResourceStats Renderer::meshResourceStats() const {
     auto stats = meshResources_->stats();
     if (vulkanBackend_ != nullptr && vulkanBackend_->ready()) {

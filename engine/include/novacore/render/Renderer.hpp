@@ -6,6 +6,7 @@
 #include "novacore/math/Types.hpp"
 #include "novacore/render/VulkanRuntime.hpp"
 #include "novacore/render/UiDrawData.hpp"
+#include "novacore/render/CameraProjection.hpp"
 
 #include <array>
 #include <cstdint>
@@ -203,19 +204,6 @@ struct RendererCreateInfo final {
     bool requireVulkan = false;
 };
 
-struct RenderCamera3D final {
-    bool enabled = false;
-    math::Vec3 position{0.0F, 1.7F, -8.0F};
-    float yawDegrees = 0.0F;
-    float pitchDegrees = 0.0F;
-    float verticalFovDegrees = 74.0F;
-    float nearPlane = 0.03F;
-    float farPlane = 1000.0F;
-    float rollDegrees = 0.0F;
-};
-
-// Public material-frame support for coloured illumination and bounded local emitters.
-#define NOVACORE_RENDER_HAS_LOCAL_LIGHTS 1
 struct RenderPointLight final {
     math::Vec3 position{};
     float radius = 0;
@@ -449,6 +437,9 @@ public:
         std::span<const animation::Mat4> palette);
     void releaseMeshResource(MeshResourceHandle handle);
     [[nodiscard]] MeshResourceHandle findMeshResource(std::string_view assetId) const;
+    // Read-only CPU snapshot of a live static mesh; no geometry copy.
+    // A released/stale handle or dynamic resource returns an empty pointer.
+    [[nodiscard]] std::shared_ptr<const assets::GltfMeshData> staticMeshData(MeshResourceHandle handle) const;
     [[nodiscard]] MeshResourceStats meshResourceStats() const;
     [[nodiscard]] RenderBackendFrameStats backendFrameStats() const;
     void beginFrame(const RenderFrameInfo& info);

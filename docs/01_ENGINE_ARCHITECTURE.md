@@ -1,5 +1,11 @@
 # 01 Engine Architecture
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/architecture.svg" alt="Conceptual architecture system flow; see the technical text below" width="1040"></p>
+
 ## Architecture Goal
 
 NovaCore is a modular C++23 engine designed around deterministic simulation, clean subsystem boundaries, and long-term maintainability. Every subsystem must be independently testable and must be able to execute in client, dedicated server, or tooling environments without hidden dependencies.

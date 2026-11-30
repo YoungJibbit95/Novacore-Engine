@@ -1,5 +1,11 @@
 # 08 Netcode
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/networking.svg" alt="Conceptual networking system flow; see the technical text below" width="1040"></p>
+
 ## Netcode Goal
 
 NovaCore uses a server-authoritative networking model optimized for fast-paced multiplayer FPS gameplay.

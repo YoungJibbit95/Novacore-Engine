@@ -1,0 +1,76 @@
+#include "../engine/src/render/VulkanBackend.hpp"
+
+#include <array>
+#include <cstdlib>
+#include <iostream>
+#include <string_view>
+#include <utility>
+
+using novacore::render::VulkanBackend;
+
+namespace {
+constexpr std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};
+
+bool testEmptyMoves() {
+    VulkanBackend first;
+    VulkanBackend second(std::move(first));
+    first.shutdown();
+    second.shutdown();
+    VulkanBackend third;
+    third = std::move(second);
+    second.shutdown();
+    third.shutdown();
+    third.shutdown();
+    return !third.ready();
+}
+
+bool submitFrame(VulkanBackend& backend) {
+    novacore::render::RenderFrameInfo frame;
+    frame.clearColor = clearColor;
+    frame.camera3D.enabled = true;
+    frame.worldBoxes.push_back({{0, 0, 3}, {0.5F, 0.5F, 0.5F}, {1, 1, 1, 1}});
+    const auto before = backend.frameStats().submittedFrames;
+    backend.beginFrame(frame);
+    backend.endFrame();
+    return backend.frameStats().submittedFrames > before;
+}
+
+bool testNativeLifetime() {
+    novacore::platform::Window window;
+    if (!window.create({"Vulkan device lifecycle fixture", 640, 360, true}) || window.isHeadless()) {
+        std::cerr << "Native window creation failed\n";
+        return false;
+    }
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        VulkanBackend original;
+        if (!original.create(window, clearColor) || !submitFrame(original)) return false;
+        VulkanBackend active(std::move(original));
+        original.shutdown();
+        if (!active.ready() || !submitFrame(active)) return false;
+
+        // Replacing a live backend must retire its GPU children before destroying
+        // its device. The empty source leaves a reusable, initialized CPU object.
+        VulkanBackend empty;
+        active = std::move(empty);
+        empty.shutdown();
+        if (active.ready()) return false;
+        if (!active.create(window, clearColor) || !submitFrame(active)) return false;
+        active.shutdown();
+        active.shutdown();
+        if (active.ready()) return false;
+    }
+    return true;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (!testEmptyMoves()) return EXIT_FAILURE;
+    if (argc == 2 && std::string_view(argv[1]) == "--native") {
+        if (!testNativeLifetime()) return EXIT_FAILURE;
+        std::cout << "Vulkan native lifecycle contracts passed\n";
+    } else if (argc != 1) {
+        return EXIT_FAILURE;
+    }
+    std::cout << "Vulkan backend move/shutdown contracts passed\n";
+    return EXIT_SUCCESS;
+}

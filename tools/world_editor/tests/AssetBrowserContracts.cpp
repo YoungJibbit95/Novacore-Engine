@@ -1,0 +1,118 @@
+#include "app/EditorApplication.hpp"
+#include "assets/AssetBrowser.hpp"
+#include "assets/AssetPreview.hpp"
+#include "assets/WorldMeshResources.hpp"
+#include "document/EditorSession.hpp"
+#include "viewport/MeshPlacement.hpp"
+#include "viewport/MeshPicking.hpp"
+#include "viewport/EditorViewport.hpp"
+#include <cmath>
+#include "novacore/world/WorldJson.hpp"
+#include "novacore/render/WorldMeshDraw.hpp"
+#include "ui/EditorPanels.hpp"
+#include "novacore/assets/GltfDocument.hpp"
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <vector>
+
+namespace novacore::editor {
+namespace {
+void append32(std::vector<std::uint8_t>& b,std::uint32_t v) {
+    for (unsigned i=0;i<4;++i) b.push_back(static_cast<std::uint8_t>(v>>(8*i)));
+}
+void fixture(const std::filesystem::path& path) {
+    std::string json=R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,0,0],"max":[1,2,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})";
+    while (json.size()%4) json+=' ';
+    std::vector<std::uint8_t> b;
+    append32(b,0x46546C67); append32(b,2); append32(b,static_cast<std::uint32_t>(12+8+json.size()+8+44));
+    append32(b,static_cast<std::uint32_t>(json.size())); append32(b,0x4E4F534A);
+    b.insert(b.end(),json.begin(),json.end()); append32(b,44); append32(b,0x004E4942);
+    for (float v:std::array<float,9>{-1,0,0,1,0,0,0,2,0}) append32(b,std::bit_cast<std::uint32_t>(v));
+    b.insert(b.end(),{0,0,1,0,2,0,0,0});
+    std::ofstream f(path,std::ios::binary); f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
+}
+}
+int assetBrowserTest() {
+    namespace fs=std::filesystem;
+    std::error_code ec;
+    const auto root=fs::temp_directory_path(ec)/("novacore-asset-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (ec||!fs::create_directory(root,ec)) return 1;
+    struct Cleanup { fs::path root; ~Cleanup(){std::error_code e; fs::remove_all(root,e);} } cleanup{root};
+    fixture(root/"triangle.glb");
+    {std::ofstream f(root/"catalog.json"); f<<R"({"manifest":{"name":"test","root":"."},"assets":[{"id":"test_mesh","kind":"mesh","cooked":"triangle.glb","tags":["Environment","Wall"]},{"id":"test_material","kind":"material","tags":["Wall"]},{"id":"missing","kind":"mesh","cooked":"missing.glb"},{"id":"escape","kind":"mesh","cooked":"../triangle.glb"}]})";}
+    AssetBrowser browser;
+    if (browser.load("catalog.json",root)||browser.records().size()!=4) return 2;
+    if (browser.filter("ENVIRONMENT",assets::AssetKind::Mesh,"Wall").size()!=1||
+        browser.filter("wall",{},"Wall").size()!=2||
+        !browser.filter("wall",assets::AssetKind::Audio,{}).empty()) return 3;
+    if (!browser.load("missing.json",root)||browser.records().size()!=4) return 4;
+    assets::GltfMeshData mesh;
+    PreviewBounds bounds;
+    if (auto error=browser.loadStaticPreview("test_mesh",mesh,bounds)) { std::cerr<<*error<<'\n'; return 5; }
+    if (mesh.vertexCount()!=3||mesh.indexCount()!=3||bounds.center.y!=1||bounds.halfExtents.x!=1) return 6;
+    for (auto id:{"missing","escape","test_material","unknown"})
+        if (!browser.loadStaticPreview(id,mesh,bounds)||mesh.vertexCount()!=3) return 7;
+    EditorSession editor;
+    render::Renderer renderer; // CPU mesh registration, no window/backend
+    WorldMeshResources resources(renderer);
+    if (!resources.arm(browser,editor,"test_mesh")||!editor.pendingMesh) return 8;
+    render::RenderCamera3D camera; camera.position={0,4,-4}; camera.pitchDegrees=-45;
+    const auto point=meshPlacementOnGrid(camera,1280,800,640,400,editor.pendingMesh->originHeight);
+    if (!point||point->x!=0||point->z!=0||point->y!=0) return 9;
+    if (!editor.addMesh("test_mesh",*point)||editor.doc.schemaVersion!=world::kWorldMeshSchemaVersion) return 10;
+    editor.setValue(4,45); editor.setValue(6,2);
+    editor.duplicateObject();
+    resources.refresh(browser,editor);
+    render::RenderFrameInfo frame;
+    resources.append(editor,frame);
+    if (frame.worldMeshes.size()!=2||resources.count()!=1||renderer.meshResourceStats().registeredResources!=1||
+        frame.worldMeshes[0].mesh!=frame.worldMeshes[1].mesh||frame.worldMeshes[0].yawDegrees!=45||frame.worldMeshes[1].scale.x!=2) return 11;
+    // Query the actual imported triangle. Bounds alone would incorrectly
+    // select the empty top-right corner. Non-unit ray and non-uniform TRS
+    // must preserve distances in metres.
+    world::WorldObject triangle{"triangle","Triangle",{0,0,0},world::WorldMeshInstance{"test_mesh"}};
+    const auto straight=meshRayDistance(triangle,mesh,bounds,{0,1,-5},{0,0,2},10);
+    if (!straight||std::abs(*straight-5)>1.e-6||
+        meshRayDistance(triangle,mesh,bounds,{0.9F,1.9F,-5},{0,0,1},10)||
+        meshRayDistance(triangle,mesh,bounds,{0,1,-5},{0,0,1},4.9)) return 16;
+    triangle.position={5,1,2};
+    auto& transform=std::get<world::WorldMeshInstance>(triangle.data);
+    transform.rotationDegrees={90,90,90}; transform.scale={2,3,0.5F};
+    const auto rotated=meshRayDistance(triangle,mesh,bounds,{5,6,5},{0,-2,0},10);
+    if (!rotated||std::abs(*rotated-5)>1.e-5) return 17;
+
+    // The viewport uses the nearest actual mesh/box hit, including a stable
+    // tie-break for coincident instances. Cached resources are shared.
+    world::WorldDocument selection{world::kWorldMeshSchemaVersion,"selection",{
+        {"z-near","Near",{0,0,0},world::WorldMeshInstance{"test_mesh"}},
+        {"a-near","Near",{0,0,0},world::WorldMeshInstance{"test_mesh"}},
+        {"far","Far",{0,0,2},world::WorldMeshInstance{"test_mesh"}},
+        {"missing","Missing",{0,0,-1},world::WorldMeshInstance{"unresolved"}}}};
+    render::RenderCamera3D pickCamera;
+    pickCamera.enabled=true; pickCamera.position={0,1,-5};
+    auto selected=pick(selection,pickCamera,1280,800,640,400,&resources);
+    if (!selected||selected->objectId!="a-near") return 18;
+    selection.objects.push_back({"wall","Wall",{0,1,-2},world::WorldBox{}});
+    selected=pick(selection,pickCamera,1280,800,640,400,&resources);
+    if (!selected||selected->objectId!="wall") return 19;
+    const auto handle=frame.worldMeshes[0].mesh;
+    const auto snapshot=renderer.staticMeshData(handle);
+    if (!snapshot||snapshot->vertexCount()!=3) return 20;
+    std::string json;
+    if (world::serializeWorldJson(editor.doc,json)) return 12;
+    world::WorldDocument reopened;
+    if (world::deserializeWorldJson(json,reopened)||reopened.schemaVersion!=2) return 13;
+    editor.undo(); editor.undo(); editor.undo(); editor.undo();
+    if (editor.doc.schemaVersion!=1||editor.dirty) return 14;
+    resources.refresh(browser,editor);
+    if (resources.count()!=0||renderer.meshResourceStats().registeredResources!=0) return 15;
+    if (renderer.staticMeshData(handle)||snapshot->vertexCount()!=3) return 21;
+    std::cout<<"Asset browser: manifest search, actual GLB import, bounds, missing/traversal rejection passed\n";
+    return 0;
+}
+} // namespace novacore::editor

@@ -1,5 +1,11 @@
 # 00 Repository Architecture
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/architecture.svg" alt="Conceptual architecture system flow; see the technical text below" width="1040"></p>
+
 ## Purpose
 
 NovaCore is a standalone engine repository providing reusable technology for games built on top of it.

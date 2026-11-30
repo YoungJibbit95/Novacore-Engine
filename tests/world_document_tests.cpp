@@ -29,7 +29,7 @@ int main() {
     auto doc = original;
     doc.objects[0].id = "near";
     require(validateWorldDocument(doc).has_value(), "duplicate ID");
-    doc = original; doc.schemaVersion = 2;
+    doc = original; doc.schemaVersion = 3;
     require(validateWorldDocument(doc).has_value(), "unknown version");
     doc = original; doc.id = "../bad";
     require(validateWorldDocument(doc).has_value(), "unsafe map ID");
@@ -69,5 +69,17 @@ int main() {
     hit = pickWorldBox(doc, {}, {1, 0, 0}, 10);
     require(hit && hit->objectId == "far", "transform affects picking");
     require(findWorldObject(doc, "near")->name == "Renamed", "rename retains ID");
+    doc=original;
+    doc.objects.push_back({"mesh","Mesh",{2,1,3},WorldMeshInstance{"prop", {10,45,0},{1,2,1}}});
+    require(validateWorldDocument(doc).has_value(),"schema 1 rejects new mesh kind");
+    doc.schemaVersion=kWorldMeshSchemaVersion;
+    require(!validateWorldDocument(doc),"schema 2 static mesh");
+    auto& mesh=std::get<WorldMeshInstance>(doc.objects.back().data);
+    mesh.scale.x=0;
+    require(validateWorldDocument(doc).has_value(),"zero scale rejected");
+    mesh.scale.x=-1;
+    require(validateWorldDocument(doc).has_value(),"reflected scale rejected");
+    mesh.scale.x=1; mesh.rotationDegrees.y=361;
+    require(validateWorldDocument(doc).has_value(),"out of range rotation rejected");
     std::cout << "World document: " << checks << " checks passed\n";
 }

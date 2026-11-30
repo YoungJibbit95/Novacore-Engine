@@ -1,5 +1,11 @@
 # 02 Renderer Vulkan
 
+<p align="center"><img src="branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](wiki/Home.md) · [Repository home](../README.md)</sub>
+
+<p align="center"><img src="branding/diagrams/rendering.svg" alt="Conceptual rendering system flow; see the technical text below" width="1040"></p>
+
 ## Renderer Goal
 
 NovaCore uses Vulkan as its primary graphics API and is optimized for deterministic performance, high frame rates, and scalability rather than maximum visual complexity. The renderer is designed around explicit resource ownership and minimizes hidden state.

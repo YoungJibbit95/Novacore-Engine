@@ -11,7 +11,9 @@
 
 namespace novacore::world {
 
+// Keep schema 1 as the default for existing primitive-only documents.
 inline constexpr unsigned kWorldSchemaVersion = 1;
+inline constexpr unsigned kWorldMeshSchemaVersion = 2;
 inline constexpr std::size_t kWorldObjectLimit = 100000;
 inline constexpr float kWorldCoordinateLimit = 10000.0F;
 
@@ -23,7 +25,16 @@ struct WorldBox final {
 };
 struct WorldAssetReference final { std::string assetId; };
 struct WorldMarker final { std::string type; };
-using WorldObjectData = std::variant<WorldBox, WorldAssetReference, WorldMarker>;
+// Schema 2 adds static render-only instances. Rotation is in degrees,
+// X=pitch, Y=yaw, Z=roll, using the renderer's existing model convention.
+// Collision is authored separately as explicit WorldBox objects. No hidden
+// proxy, automatic mesh collider, or silently ignored blocking flag.
+struct WorldMeshInstance final {
+    std::string assetId;
+    math::Vec3 rotationDegrees{};
+    math::Vec3 scale{1,1,1};
+};
+using WorldObjectData = std::variant<WorldBox, WorldAssetReference, WorldMarker, WorldMeshInstance>;
 
 struct WorldObject final {
     std::string id;

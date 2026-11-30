@@ -1,7 +1,6 @@
 # CPU-only maintained rigid-body solver, intentionally opt-in during adoption.
 option(NOVACORE_ENABLE_JOLT "Enable experimental fixed-tick Jolt rigid bodies" OFF)
 set(NOVACORE_HAS_JOLT 0)
-target_sources(novacore_engine PRIVATE engine/src/physics/RigidBodyWorld.cpp)
 
 if(NOVACORE_ENABLE_JOLT)
     # Immutable v5.6.0 (2026-07-11), MIT. Existing source cache can be supplied

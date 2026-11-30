@@ -1,0 +1,38 @@
+#pragma once
+#include "assets/AssetBrowser.hpp"
+#include "novacore/render/Renderer.hpp"
+#include "novacore/world/WorldDocument.hpp"
+#include <cstdint>
+#include <unordered_map>
+
+namespace novacore::editor {
+struct EditorSession;
+
+// Owns only map mesh handles, shared by all instances of one catalog ID.
+// The renderer still owns actual GPU lifetime/synchronization.
+class WorldMeshResources final {
+public:
+    explicit WorldMeshResources(render::Renderer& renderer):renderer_(renderer) {}
+    ~WorldMeshResources();
+    WorldMeshResources(const WorldMeshResources&)=delete;
+    WorldMeshResources& operator=(const WorldMeshResources&)=delete;
+    bool arm(const AssetBrowser& browser,EditorSession& editor,std::string_view id);
+    void refresh(const AssetBrowser& browser,EditorSession& editor);
+    void append(const EditorSession& editor,render::RenderFrameInfo& frame) const;
+    [[nodiscard]] std::optional<world::WorldBoxHit> pickMesh(const world::WorldDocument& doc,
+        math::Vec3 origin,math::Vec3 direction,double maxDistance) const;
+    [[nodiscard]] std::size_t count() const { return entries_.size(); }
+    [[nodiscard]] const std::string& error() const { return error_; }
+private:
+    struct Entry {
+        render::MeshResourceHandle handle;
+        PreviewBounds bounds;
+        std::shared_ptr<const assets::GltfMeshData> geometry;
+    };
+    bool ensure(const AssetBrowser& browser,std::string_view id);
+    render::Renderer& renderer_;
+    std::unordered_map<std::string,Entry> entries_;
+    std::uint64_t generation_=~std::uint64_t{},revision_=~std::uint64_t{};
+    std::string pending_,error_;
+};
+} // namespace novacore::editor

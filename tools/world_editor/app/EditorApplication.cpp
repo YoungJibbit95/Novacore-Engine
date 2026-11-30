@@ -1,0 +1,219 @@
+#include "app/EditorApplication.hpp"
+#include "document/EditorSession.hpp"
+#include "input/EditorControls.hpp"
+#include "viewport/EditorCamera.hpp"
+#include "ui/InputHints.hpp"
+#if NOVACORE_EDITOR_IMGUI
+#include "ui/studio/StudioUi.hpp"
+#include "assets/AssetPreview.hpp"
+#include "assets/WorldMeshResources.hpp"
+#include <sstream>
+#include <iomanip>
+#include <locale>
+#endif
+#include "platform/EditorPlatform.hpp"
+#include "ui/EditorPanels.hpp"
+#include "viewport/EditorViewport.hpp"
+#include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/Renderer.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <thread>
+
+namespace novacore::editor {
+using namespace world;
+using math::Vec3;
+
+int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,const StudioOptions& options) {
+#if !NOVACORE_EDITOR_IMGUI
+    if (options.enabled) { std::cerr<<"Build with -DNOVACORE_EDITOR_IMGUI=ON to use Studio UI\n"; return 6; }
+#endif
+    if (!options.enabled && std::ranges::any_of(editor.doc.objects,[](const auto& object){return std::holds_alternative<world::WorldMeshInstance>(object.data);})) {
+        std::cerr<<"Static mesh maps require Studio UI and the project asset manifest\n"; return 7;
+    }
+    platform::Window window;
+    render::Renderer renderer;
+    if (!window.create({"NovaCore World Editor - Candidate",1280,800,true}) || window.isHeadless() ||
+        !renderer.create(window,{.preferVulkan=true,.requireVulkan=true}) ||
+        renderer.backendName()!="vulkan-world") {
+        std::cerr<<"A real SDL3/Vulkan backend is required. No fallback editor.\n"; return 1;
+    }
+    NativeServices services(window);
+#if NOVACORE_EDITOR_IMGUI
+    std::unique_ptr<StudioUi> studio;
+    AssetBrowser assetBrowser;
+    AssetPreview assetPreview(renderer);
+    WorldMeshResources mapMeshes(renderer);
+    std::size_t reportedInstances=0;
+    std::string reportedAsset;
+    std::string uiError,lastProbeReport;
+    if (options.enabled) {
+        if (!options.assetManifest.empty()) if (auto error=assetBrowser.load(options.assetManifest,options.projectRoot)) {
+            std::cerr<<"Asset catalog: "<<*error<<'\n'; return 7;
+        }
+        studio=std::make_unique<StudioUi>();
+        if (!studio->initialize(window,options.layoutFile,options.probe,uiError)) {
+            std::cerr<<uiError<<'\n'; return 6;
+        }
+    }
+#endif
+    platform::InputSystem input;
+    platform::InputSnapshot editorKeys;
+    EditorControls controls(bindings);
+    auto camera=initialCamera();
+    auto shownCamera=camera;
+    unsigned shownW=0,shownH=0;
+    Rect shownViewport{};
+    bool readyAnnounced=false;
+    auto previous=std::chrono::steady_clock::now();
+    const auto smokeDeadline=previous+std::chrono::seconds(30);
+
+    while (true) {
+        window.pollEvents(input);
+        if (vulkanSmoke && std::chrono::steady_clock::now()>smokeDeadline) {
+            std::cerr<<"Vulkan smoke timed out waiting for submitted world/UI frames\n"; return 4;
+        }
+        if (window.shouldClose()) {
+            controls.suspend(window,editor,camera);
+            if (services.mayClose(editor)) break;
+            window.cancelCloseRequest();
+        }
+        const bool blockedByDialog=services.poll(editor);
+        const auto now=std::chrono::steady_clock::now();
+        const float dt=std::clamp(std::chrono::duration<float>(now-previous).count(),0.0F,0.05F);
+        previous=now;
+        const auto n=nativeInput(window,editorKeys);
+        const bool drawable=!n.minimized&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight;
+        Layout l(n.pixelWidth,n.pixelHeight);
+        if (blockedByDialog||!drawable) {
+#if NOVACORE_EDITOR_IMGUI
+            if (studio) studio->discardInput();
+#endif
+            controls.update(window,editor,camera,shownCamera,n,editorKeys,l,false,shownW,shownH,dt);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue;
+        }
+        EditorUiCapture ui;
+        bool matchingRegion=true;
+#if NOVACORE_EDITOR_IMGUI
+        StudioFrame studioFrame;
+        if (studio) {
+            if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes)) {
+                controls.suspend(window,editor,camera);
+                std::cerr<<uiError<<'\n'; return 6;
+            }
+            l.viewportOverride=studioFrame.viewportPixels;
+            controls.setHelpVisible(studioFrame.help);
+            ui={false,studioFrame.pointerBlocked,studioFrame.keyboardBlocked};
+            const auto v=l.viewport();
+            // A resized/moved dock region must first be submitted before
+            // its pixels become valid input coordinates.
+            matchingRegion=v.w>0&&v.h>0&&std::abs(v.x-shownViewport.x)<0.5F&&
+                std::abs(v.y-shownViewport.y)<0.5F&&std::abs(v.w-shownViewport.w)<0.5F&&
+                std::abs(v.h-shownViewport.h)<0.5F;
+        }
+#endif
+        bool mapInput=matchingRegion;
+        const WorldMeshResources* pickMeshes=nullptr;
+#if NOVACORE_EDITOR_IMGUI
+        if (assetPreview.active()) mapInput=false;
+        else if (studio) pickMeshes=&mapMeshes;
+#endif
+        controls.update(window,editor,camera,shownCamera,n,editorKeys,l,
+                        mapInput,shownW,shownH,dt,ui,pickMeshes);
+        services.dispatch(editor);
+        const auto before=renderer.backendFrameStats().submittedFrames;
+        auto frame=frameFor(editor,camera,l,!options.enabled);
+#if NOVACORE_EDITOR_IMGUI
+        if (studio) {
+            mapMeshes.refresh(assetBrowser,editor);
+            if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
+            else mapMeshes.append(editor,frame);
+        }
+        if (studio) frame.ui=std::move(studioFrame.geometry);
+#endif
+        if (!options.enabled) drawInputHints(frame,l,bindings,controls.navigating(),controls.helpVisible());
+        renderer.beginFrame(frame); renderer.endFrame();
+        const auto stats=renderer.backendFrameStats();
+        if (stats.submittedFrames>before) {
+            shownCamera=camera; shownW=stats.swapchainWidth; shownH=stats.swapchainHeight;
+            shownViewport=l.viewport();
+        }
+        if (renderer.backendName()!="vulkan-world") { std::cerr<<"Vulkan backend lost\n"; return 2; }
+        // Readiness is a process protocol, not an incidental logger message.
+        // Require a new submitted frame, matching framebuffer, actual scene
+        // and UI submissions, and no pipeline creation failure. Empty maps
+        // are valid; their grid and inspector still have to render.
+        const bool uiReady=options.enabled?
+            (stats.uiGeometryReady&&!frame.ui.commands.empty()&&stats.lastUiGeometryDrawCount==frame.ui.commands.size()&&
+             l.viewport().w>0&&l.viewport().h>0):
+            (stats.lastUiRectCount>0&&stats.lastUiTextCount>0);
+        const bool frameReady=stats.submittedFrames>before && stats.submittedFrames>=3 &&
+            stats.swapchainReady && stats.swapchainWidth==n.pixelWidth && stats.swapchainHeight==n.pixelHeight &&
+            stats.lastWorldBoxCount==frame.worldBoxes.size() &&
+            stats.lastWorldLineCount==frame.worldLines.size() && stats.lastWorldLineCount>0 &&
+            uiReady && !stats.pipelineCreateFailureCount;
+#if NOVACORE_EDITOR_IMGUI
+        if (frameReady&&assetPreview.active()) {
+            const auto resources=renderer.meshResourceStats();
+            if (resources.failedResources) {
+                assetPreview.close();
+                editor.status="Asset preview GPU upload failed";
+            } else if (resources.residentResources==mapMeshes.count()+1&&stats.lastWorldMeshCount==1&&reportedAsset!=assetPreview.assetId()) {
+                reportedAsset=assetPreview.assetId();
+                std::cout<<"NOVACORE_STUDIO_ASSET_PREVIEW asset="<<reportedAsset
+                         <<" resident="<<resources.residentResources<<" vertices="<<resources.totalVertices
+                         <<" indices="<<resources.totalIndices<<'\n'<<std::flush;
+            }
+        } else if (!assetPreview.active()) reportedAsset.clear();
+        if (frameReady&&studio&&!assetPreview.active()) {
+            const auto resources=renderer.meshResourceStats();
+            if (mapMeshes.error().empty()&&resources.failedResources==0&&resources.residentResources==mapMeshes.count()&&
+                stats.lastWorldMeshCount==frame.worldMeshes.size()&&reportedInstances!=frame.worldMeshes.size()) {
+                reportedInstances=frame.worldMeshes.size();
+                std::cout<<"NOVACORE_STUDIO_MAP_MESHES instances="<<reportedInstances<<" resources="<<mapMeshes.count()<<'\n'<<std::flush;
+            }
+        }
+        if (frameReady&&studio&&options.probe) {
+            std::ostringstream report;
+            report.imbue(std::locale::classic());
+            report<<std::fixed<<std::setprecision(1);
+            report<<"NOVACORE_STUDIO_WIDGETS";
+            for (const auto& widget:studioFrame.probes) {
+                const auto r=widget.logicalRect;
+                report<<' '<<widget.id<<'='<<r.x<<','<<r.y<<','<<r.w<<','<<r.h;
+            }
+            const auto line=report.str();
+            if (line!=lastProbeReport) {
+                std::cout<<line<<'\n'<<std::flush;
+                lastProbeReport=line;
+            }
+        }
+#endif
+        if (frameReady && !readyAnnounced) {
+            std::cout<<"NOVACORE_EDITOR_READY backend=vulkan-world frames="<<stats.submittedFrames
+                     <<" boxes="<<stats.lastWorldBoxCount<<" lines="<<stats.lastWorldLineCount
+                     <<" extent="<<stats.swapchainWidth<<"x"<<stats.swapchainHeight<<'\n'<<std::flush;
+            if (options.enabled) {
+                const auto v=l.viewport();
+                std::cout<<"NOVACORE_STUDIO_READY ui_draws="<<stats.lastUiGeometryDrawCount
+                         <<" viewport="<<v.x<<","<<v.y<<","<<v.w<<","<<v.h<<'\n'<<std::flush;
+            }
+            readyAnnounced=true;
+        }
+        if (vulkanSmoke && frameReady && stats.lastWorldBoxCount>0) {
+            std::cout<<"Vulkan editor smoke passed: backend="<<renderer.backendName()
+                     <<" frames="<<stats.submittedFrames<<" boxes="<<stats.lastWorldBoxCount
+                     <<" lines="<<stats.lastWorldLineCount<<" extent="<<stats.swapchainWidth<<"x"<<stats.swapchainHeight<<"\n";
+            return 0;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    controls.suspend(window,editor,camera);
+    if (editor.dirty) std::cerr<<"Unsaved document changes; no automatic overwrite performed.\n";
+    return vulkanSmoke?5:0;
+}
+
+} // namespace novacore::editor

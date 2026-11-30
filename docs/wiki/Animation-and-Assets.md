@@ -1,0 +1,65 @@
+# Animation · Asset pipeline
+
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+
+<p align="center"><img src="../branding/diagrams/animation-and-assets.svg" alt="Asset and pose lifecycle: Author → Cook → CPU runtime → GPU resources" width="1040"></p>
+
+<sub>Conceptual stages; confirm actual residency and backend readiness.</sub>
+
+> From authored source to validated runtime data, poses and GPU resources.
+
+[Handbook home](./Home.md) · [Getting started](./Getting-Started.md) · [Architecture](./Architecture.md) · [Validation](./Validation.md)
+
+---
+
+## Asset lifecycle
+
+```mermaid
+flowchart LR
+    B["Blender / source assets"] --> C["Offline export / cook"]
+    C --> G["glTF / GLB + metadata"]
+    G --> R["Manifest / registry"]
+    R --> L["CPU load / decode"]
+    L --> U["GPU upload"]
+    U --> H["Resource handle"]
+    L --> A["Skeleton / clips / CPU poses"]
+    A --> U
+```
+
+NovaCore owns generic loading, animation and GPU integration. Nemisis owns content, offline authoring, game-specific poses and sockets. Runtime must not load Blender source directly or apply repeated per-asset axis repairs.
+
+## Animation runtime
+
+| API | Responsibility |
+| :--- | :--- |
+| [Skeleton.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/animation/Skeleton.hpp) | Skeleton and hierarchy |
+| [AnimationClip.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/animation/AnimationClip.hpp) | Clip data and sampling |
+| [AnimationRuntime.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/animation/AnimationRuntime.hpp) | Skeleton binding, playback, crossfade, layers, root motion and socket transforms |
+| [GltfAnimationBridge.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/assets/GltfAnimationBridge.hpp) | glTF animation bridge |
+
+Typical use: validate imported skeleton and clips, bind the skeleton, start playback, update at a defined time step and consume the local/global pose and sockets. Keep source skeleton and clip lifetimes valid; the runtime API stores pointers to them. Feed the chosen skinning output into explicit dynamic renderer resources.
+
+## Asset entry points
+
+| API | Responsibility |
+| :--- | :--- |
+| [AssetManifest.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/assets/AssetManifest.hpp) | Asset declarations |
+| [AssetRegistry.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/assets/AssetRegistry.hpp) | Identity / lookup |
+| [AssetStreamer.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/assets/AssetStreamer.hpp) | Loading/streaming foundation |
+| [GltfDocument.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/assets/GltfDocument.hpp) | Imported scene data |
+
+## Validation checklist
+
+- Verify units, axes, hierarchy, accessors, skin weights, inverse bind matrices and clip channels.
+- Keep sockets and final pose consistent across gameplay and presentation.
+- Separate CPU asset lifetime from GPU resource lifetime.
+- Report missing required content rather than silently accepting incorrect results.
+- Preserve reproducible source/cook metadata and asset rights.
+
+The [asset pipeline design](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/12_ASSET_PIPELINE_STREAMING.md) describes broader residency, dependency and streaming goals. Treat these as targets unless backed by current code and tests.
+
+**Tests:** [animation_runtime_tests.cpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tests/animation_runtime_tests.cpp) · [gltf_animation_import_tests.cpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tests/gltf_animation_import_tests.cpp) · [gltf_material_texture_tests.cpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tests/gltf_material_texture_tests.cpp).
+
+---
+
+← [Runtime & ECS](./Runtime-and-ECS.md) · [Handbook home](./Home.md) · [Networking](./Networking.md) →

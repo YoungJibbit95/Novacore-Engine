@@ -1,5 +1,11 @@
 # NovaCore World Editor — first native candidate
 
+<p align="center"><img src="../../docs/branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](../../docs/wiki/Home.md) · [Repository home](../../README.md)</sub>
+
+<p align="center"><img src="../../docs/branding/diagrams/world-editor.svg" alt="Conceptual world-editor system flow; see detailed technical text below" width="1040"></p>
+
 This is a Phase A development candidate, not a release or a playable Nemisis map
 loader. The executable uses the existing SDL3 window and Vulkan world renderer;
 it refuses the null and SDL debug fallbacks. The compact dark hierarchy,
@@ -12,8 +18,8 @@ the full camera framebuffer (not an independent docked viewport).
 From the engine checkout, with Visual Studio 2022 C++ tools, Vulkan SDK including
 glslc, and SDL3 available (or FetchContent access):
 
-    git fetch origin editor/phase-a-file-playtest
-    git worktree add --detach ../Novacore-Editor-Candidate origin/editor/phase-a-file-playtest
+    git fetch origin editor/phase-b-input-controls
+    git worktree add --detach ../Novacore-Editor-Candidate origin/editor/phase-b-input-controls
     cd ../Novacore-Editor-Candidate
     cmake --preset windows-msvc-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON
     cmake --build --preset windows-msvc-debug --target novacore_world_editor
@@ -29,7 +35,7 @@ For a headless compile and CPU contract check (not a graphical test):
 
 1. Launch the candidate. Confirm the actual Vulkan backend is logged, the
    floor, wall, partition, crate and marker are visible, and the grid is drawn.
-2. Hold RMB inside the viewport to look and fly (WASD, Q/E); release to select.
+2. Hold Space or RMB inside the viewport to look and fly (WASD, Q/E); Shift boosts speed; release to select.
    LMB a box and check the hierarchy/inspector selection. Click hierarchy rows.
 3. Click Add Box, use inspector +/- for XYZ position and half extents (0.25 m
    per step), and toggle the collision flag. Click an inspector value, type a number, and press Enter (Esc cancels).
@@ -68,7 +74,8 @@ using absolute paths, for example:
 
 Save the map first, then click Play Map. The child process receives only
 the configured executable and the saved document via --map, with no shell or
-game recompilation. The working directory must be the Nemisis checkout.
+game recompilation. The working directory must be the selected project's root; the Nemisis
+launcher supplies its checkout and validates its asset catalog.
 The editor will not launch a second playtest until the first exits. Closing
 the editor does not terminate a running game. Unsupported assets, missing
 spawn or invalid spawn clearance are diagnosed by the actual game loader.
@@ -101,3 +108,158 @@ initialization message (which can remain buffered when redirected to a file).
 A Play Map child that exits is reaped by the editor and reports an explicitly
 flushed `NOVACORE_PLAYTEST_EXIT code=N` line. These signals do not certify
 physical-GPU or human visual acceptance.
+
+
+## Source organization
+
+The editor is an optional tool, not a runtime subsystem. Its private modules
+live exclusively under tools/world_editor; the runtime-neutral WorldDocument
+and WorldJson remain in NovaCore's public world subsystem.
+
+| Module | Ownership |
+| --- | --- |
+| main.cpp | command-line dispatch |
+| app/ | frame loop, input/focus orchestration, renderer lifetime and readiness |
+| document/ | session state, edit history, selection, transform transactions, file persistence |
+| ui/ | panel layout, hit testing, numeric input, inspector/hierarchy/toolbar drawing |
+| input/ | action bindings, context routing, shared edit commands and input controller |
+| viewport/ | scene extraction, camera navigation/focus, picking, grid and gizmo handles |
+| platform/ | SDL input sampling, file dialogs, close confirmation, child process lifetime |
+| project/ | project-neutral playtest path validation |
+| tests/ | CPU contract checks using the same production modules |
+
+CMakeLists.txt registers the existing optional target from the engine root so
+the previous executable paths and command-line/test contracts do not change.
+The editor uses public engine headers, including render/CameraProjection.hpp
+for the exact renderer camera basis and projection (no copied math or private
+header access). The editor remains independent of game source code. Project
+content, asset catalog semantics and gameplay loading belong to the game.
+The project-neutral launcher validates the saved map and executable; the
+project-specific wrapper supplies the working directory and verifies its
+own asset catalog. No Nemisis path or header is required by the tool. Future browser/asset placement and docked UI implementations must
+extend the owning modules instead of accumulating in the application loop.
+
+The public CameraProjection header now depends only on the engine math types
+and standard headers. Renderer.hpp continues to expose RenderCamera3D via
+that header. The CPU contracts also verify generic playtest path preparation
+without needing a Nemisis checkout or launching a fixture executable.
+
+
+## Editor controls and personal keymap
+
+Hold Space or RMB with the pointer over the 3D viewport. Move the mouse
+to look, use WASD to fly, Q/E down/up, and Shift for faster movement. Release
+to return to editing. Esc cancels camera capture, an active drag or numeric
+edit; otherwise it deselects. F centers the camera on the selected object.
+LMB selects geometry/hierarchy or drags the axis tip; click inspector values
+to enter numeric transforms. B adds a box, Ctrl+D duplicates, Delete removes,
+Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes. Ctrl+S saves, Ctrl+Shift+S opens
+Save As, Ctrl+O opens, Ctrl+R reloads. F1 toggles the in-editor shortcut guide.
+
+Copy config/default.keymap to a personal file outside the tracked checkout,
+modify the desired action=chord entries, then launch with --keymap FILE.
+Unspecified actions use defaults; invalid/duplicate/conflicting bindings
+are rejected before launch. Rebinding changes the displayed hints too.
+Camera activation and movement use unmodified hold keys; Shift can boost,
+editing chords support exact Ctrl/Shift/Alt modifiers. LMB and Esc remain
+fixed. There is no in-app rebinding dialog yet. The CLI works without a
+keymap file and retains the existing --map/--save-as/--game protocol.
+
+Capture is mutually exclusive with edit commands, numeric editing, active
+gizmo drag and the help overlay. A hold over the panels does not capture,
+and returning from focus loss/dialog/resize never captures an already held
+key. The editor-local physical-state sampler uses SDL's logical keyboard
+layout for shortcuts and the engine snapshot for mouse deltas/short taps.
+The native controller emits a flushed NOVACORE_EDITOR_CAMERA BEGIN/END
+line once per capture transition; actual camera motion is tested separately
+from the CPU routing contracts. No game keymap is modified.
+
+The new novacore_world_editor_input CTest covers the same production action
+map, context router, camera and document command paths without SDL/Vulkan.
+Native software CI still runs the existing startup smoke; the consumer
+round-trip exercises the real editor with these bindings. Physical GPU,
+HiDPI and human visual/interaction acceptance remain separate.
+
+
+## Optional NovaCore Studio docking shell
+
+The first Studio UI increment is opt-in. Configure the existing editor target
+with -DNOVACORE_EDITOR_IMGUI=ON (native SDL3/Vulkan/glslc required), then use
+--studio-ui in addition to the existing map/game/keymap arguments. The old
+bitmap UI remains the default while the new interaction path is validated.
+The pinned Dear ImGui docking dependency is linked only to the editor.
+See ui/studio/THIRD_PARTY.md.
+
+    cmake --preset windows-msvc-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON -DNOVACORE_REQUIRE_EDITOR_NATIVE=ON -DNOVACORE_EDITOR_IMGUI=ON
+    cmake --build --preset windows-msvc-debug --target novacore_world_editor
+    .\build\windows-msvc-debug\Debug\novacore_world_editor.exe --studio-ui
+
+Pass --studio-layout <personal.ini> to explicitly enable layout persistence
+(the parent directory must already exist; the specified file may be replaced).
+Without this flag the editor does not write ImGui settings. File/Edit/View
+menus, dock layout reset, searchable/clipped hierarchy, numeric position/half
+size fields, collision checkbox, real Add Box/Duplicate/Delete, status and Play
+Map share the existing session and command APIs. Space/RMB navigation and
+the existing configurable shortcuts remain; active UI fields/popups suppress
+scene input. The existing renderer draws the world behind a transparent
+central docking region. This is not a separate render target: camera
+projection still spans the framebuffer, and only the visible dock region is
+interactive. No fake workspace tabs, GLB thumbnails, rotation/scale gizmos,
+animation or rigging tools are presented as implemented.
+
+--studio-smoke runs the actual renderer until three successful frames with
+the real UI geometry submission and reports NOVACORE_STUDIO_READY. The
+native CI job runs both old and new smoke profiles plus the adapter contract.
+Physical-GPU visual acceptance, manual dock/HiDPI/IME tests and full new
+UI-to-game interaction are separate required gates.
+
+For automated native UI tests, explicit --studio-probe emits the actual visible
+widget rectangles in window-logical coordinates once they change, after a
+successful submitted frame. It never invokes a command or injects input.
+Ordinary launches do not produce these diagnostics. Tests drive real native
+pointer/keyboard events and verify saved authored data.
+
+Inspector regression: the first native Studio interaction run exposed an
+InputScalar assertion from unsupported EnterReturnsTrue. Numeric inputs now
+use actual InputText validation, exact finite float parsing and the existing
+undoable session command. Only Enter commits; Escape or leaving a field
+without validation discards the draft. The CPU UI contract constructs the
+selected-object inspector so startup-only smoke cannot miss this again.
+
+
+## Project Asset Browser and static mesh preview
+
+With the optional Studio build, supply the actual trusted project manifest
+and root:
+
+    novacore_world_editor --studio-ui --project-root . --asset-manifest configs/assets/nemisis_assets.json
+
+The Asset Browser tab shares the Project dock. Search by ID or tag, filter by
+type/tag, select a mesh, and choose Preview mesh. The real cooked GLB is
+imported through NovaCore and registered with the existing renderer. The map
+is not modified: a temporary preview camera and one mesh resource replace
+the visible scene until Return to Map. Adjust view yaw, pitch and distance;
+the map camera and document/history are preserved. The catalog adapter never
+owns game policy, Vulkan resources or a duplicate asset registry. The importer
+supports static GLB in this slice; skinned/animated assets and missing files
+report errors. Project paths are canonicalized under the selected root, the
+manifest and preview file sizes and resulting geometry are bounded. This is
+a trusted local authoring workflow, not a sandbox for hostile files.
+Placement, transforms, serialization/runtime asset loading and collision parity
+are deliberately separate follow-up milestones; no unsupported asset can be
+saved through this browser. The actual game is still loaded through Play Map.
+
+
+## Static mesh placement (schema 2)
+
+Choose a valid static GLB in Asset Browser and click Place. Click the actual
+3D construction grid at Y=0 to place a nonblocking instance with its imported
+minimum Y aligned to that plane; X/Z snap to 0.25 m. Esc cancels. The first
+placement upgrades the document to schema 2 as an undoable edit. Inspector
+position, pitch/yaw/roll and scale fields, duplication, deletion and translation
+gizmo use the same existing command history. Select mesh objects through the
+hierarchy for this increment (triangle picking and direct drag-drop pending).
+Meshes sharing one catalog ID share one renderer resource. Collision remains
+explicit WorldBox geometry; no automatic collision is inferred from a mesh.
+Missing/unsupported assets report diagnostics; Studio needs the project manifest.
+Legacy primitive-only documents retain their exact schema and JSON.
