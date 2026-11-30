@@ -1,4 +1,7 @@
 #include "VulkanBackend.hpp"
+#include "VulkanDiagnostics.hpp"
+#include "vulkan/device/VulkanDeviceCapabilities.hpp"
+#include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
 #include "CameraCulling.hpp"
 #include "DirectionalShadowMath.hpp"
@@ -66,6 +69,8 @@ namespace {
 
 constexpr std::uint32_t kMaxFramesInFlight = detail::kDynamicMeshFrameCount;
 
+using detail::querySwapchainSupport;
+
 class ScopedCpuTiming final {
 public:
     ScopedCpuTiming(RenderCpuTimings& timings, double RenderCpuTimings::*phase)
@@ -94,76 +99,12 @@ template <typename Operation>
     return std::forward<Operation>(operation)();
 }
 
-[[nodiscard]] std::string vkResultName(VkResult result) {
-    switch (result) {
-    case VK_SUCCESS: return "VK_SUCCESS";
-    case VK_NOT_READY: return "VK_NOT_READY";
-    case VK_TIMEOUT: return "VK_TIMEOUT";
-    case VK_EVENT_SET: return "VK_EVENT_SET";
-    case VK_EVENT_RESET: return "VK_EVENT_RESET";
-    case VK_INCOMPLETE: return "VK_INCOMPLETE";
-    case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
-    case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
-    case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
-    case VK_ERROR_MEMORY_MAP_FAILED: return "VK_ERROR_MEMORY_MAP_FAILED";
-    case VK_ERROR_LAYER_NOT_PRESENT: return "VK_ERROR_LAYER_NOT_PRESENT";
-    case VK_ERROR_EXTENSION_NOT_PRESENT: return "VK_ERROR_EXTENSION_NOT_PRESENT";
-    case VK_ERROR_FEATURE_NOT_PRESENT: return "VK_ERROR_FEATURE_NOT_PRESENT";
-    case VK_ERROR_INCOMPATIBLE_DRIVER: return "VK_ERROR_INCOMPATIBLE_DRIVER";
-    case VK_ERROR_TOO_MANY_OBJECTS: return "VK_ERROR_TOO_MANY_OBJECTS";
-    case VK_ERROR_FORMAT_NOT_SUPPORTED: return "VK_ERROR_FORMAT_NOT_SUPPORTED";
-    case VK_ERROR_FRAGMENTED_POOL: return "VK_ERROR_FRAGMENTED_POOL";
-    case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
-    case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR: return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
-    case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR";
-    case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR";
-    default: return "VkResult(" + std::to_string(static_cast<int>(result)) + ")";
-    }
-}
-
-[[nodiscard]] bool vkOk(VkResult result, std::string_view label) {
-    if (result == VK_SUCCESS) {
-        return true;
-    }
-    core::logWarning("render", std::string(label) + " failed: " + vkResultName(result));
-    return false;
-}
-
-[[nodiscard]] bool hasInstanceExtension(std::string_view name) {
-    std::uint32_t extensionCount = 0;
-    if (vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr) != VK_SUCCESS || extensionCount == 0) {
-        return false;
-    }
-
-    std::vector<VkExtensionProperties> extensions(extensionCount);
-    if (vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, extensions.data()) != VK_SUCCESS) {
-        return false;
-    }
-
-    return std::ranges::any_of(
-        extensions,
-        [name](const VkExtensionProperties& extension) {
-            return name == extension.extensionName;
-        });
-}
-
 template <typename Handle>
 [[nodiscard]] std::uint64_t vulkanObjectHandle(Handle handle) {
     if constexpr (std::is_pointer_v<Handle>) {
         return reinterpret_cast<std::uint64_t>(handle);
     } else {
         return static_cast<std::uint64_t>(handle);
-    }
-}
-
-[[nodiscard]] std::string deviceTypeName(VkPhysicalDeviceType type) {
-    switch (type) {
-    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated";
-    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "discrete";
-    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "virtual";
-    case VK_PHYSICAL_DEVICE_TYPE_CPU: return "cpu";
-    default: return "other";
     }
 }
 
@@ -535,25 +476,6 @@ static_assert(offsetof(UiPushConstants, glyphRows) == 8 && offsetof(UiPushConsta
     };
 }
 
-struct QueueFamilySelection final {
-    std::optional<std::uint32_t> graphics;
-    std::optional<std::uint32_t> present;
-
-    [[nodiscard]] bool complete() const {
-        return graphics.has_value() && present.has_value();
-    }
-};
-
-struct SwapchainSupport final {
-    VkSurfaceCapabilitiesKHR capabilities{};
-    std::vector<VkSurfaceFormatKHR> formats;
-    std::vector<VkPresentModeKHR> presentModes;
-
-    [[nodiscard]] bool usable() const {
-        return !formats.empty() && !presentModes.empty();
-    }
-};
-
 struct GpuBuffer final {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -694,65 +616,6 @@ struct DeferredGpuMeshDestroy final {
         static_cast<std::uint64_t>(handle.index);
 }
 
-[[nodiscard]] QueueFamilySelection findQueueFamilies(VkPhysicalDevice device, VkSurfaceKHR surface) {
-    std::uint32_t familyCount = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(device, &familyCount, nullptr);
-    std::vector<VkQueueFamilyProperties> families(familyCount);
-    vkGetPhysicalDeviceQueueFamilyProperties(device, &familyCount, families.data());
-
-    QueueFamilySelection selection{};
-    for (std::uint32_t index = 0; index < familyCount; ++index) {
-        if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
-            selection.graphics = index;
-        }
-
-        VkBool32 supportsPresent = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(device, index, surface, &supportsPresent);
-        if (supportsPresent == VK_TRUE) {
-            selection.present = index;
-        }
-
-        if (selection.complete()) {
-            break;
-        }
-    }
-    return selection;
-}
-
-[[nodiscard]] bool hasRequiredDeviceExtensions(VkPhysicalDevice device) {
-    std::uint32_t extensionCount = 0;
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
-    std::vector<VkExtensionProperties> extensions(extensionCount);
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, extensions.data());
-
-    for (const auto& extension : extensions) {
-        if (std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-[[nodiscard]] SwapchainSupport querySwapchainSupport(VkPhysicalDevice device, VkSurfaceKHR surface) {
-    SwapchainSupport support{};
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &support.capabilities);
-
-    std::uint32_t formatCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr);
-    support.formats.resize(formatCount);
-    if (formatCount > 0) {
-        vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, support.formats.data());
-    }
-
-    std::uint32_t presentModeCount = 0;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr);
-    support.presentModes.resize(presentModeCount);
-    if (presentModeCount > 0) {
-        vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, support.presentModes.data());
-    }
-    return support;
-}
-
 [[nodiscard]] VkSurfaceFormatKHR chooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& formats) {
     for (const auto& format : formats) {
         if (format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
@@ -808,20 +671,12 @@ struct DeferredGpuMeshDestroy final {
 
 struct VulkanBackend::Impl final {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    detail::VulkanDeviceContext deviceContext;
     VulkanUiRenderer uiRenderer;
     std::unique_ptr<detail::VulkanFrameCapture<kMaxFramesInFlight, GpuBuffer>> frameCapture;
     std::size_t lastUiGeometryDrawCount = 0;
     bool uiGeometryReady = false;
-    VkInstance instance = VK_NULL_HANDLE;
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
     platform::Window* ownerWindow = nullptr;
-    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    bool materialSamplerAnisotropyEnabled = false;
-    VkDevice device = VK_NULL_HANDLE;
-    VkQueue graphicsQueue = VK_NULL_HANDLE;
-    VkQueue presentQueue = VK_NULL_HANDLE;
-    std::uint32_t graphicsFamily = 0;
-    std::uint32_t presentFamily = 0;
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
     VkExtent2D swapchainExtent{};
@@ -926,8 +781,6 @@ struct VulkanBackend::Impl final {
     std::uint64_t skippedFrameCount = 0;
     std::uint64_t swapchainRecreateCount = 0;
     std::uint64_t swapchainExtentMismatchCount = 0;
-    std::uint64_t debugObjectNameCount = 0;
-    std::uint64_t debugRegionCount = 0;
     std::uint64_t pipelineCreateAttemptCount = 0;
     std::uint64_t pipelineCreateSuccessCount = 0;
     std::uint64_t pipelineCreateFailureCount = 0;
@@ -962,82 +815,13 @@ struct VulkanBackend::Impl final {
     bool loggedWorldMeshSubmission = false;
     bool loggedTexturedViewModel = false;
     bool loggedUiSubmission = false;
-    bool debugUtilsRequested = false;
-    bool debugLabelsAvailable = false;
-    PFN_vkSetDebugUtilsObjectNameEXT setDebugUtilsObjectName = nullptr;
-    PFN_vkCmdBeginDebugUtilsLabelEXT cmdBeginDebugUtilsLabel = nullptr;
-    PFN_vkCmdEndDebugUtilsLabelEXT cmdEndDebugUtilsLabel = nullptr;
 #endif
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};
-    std::string selectedDeviceName = "none";
     bool isReady = false;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    void loadDebugUtils() {
-        if (!debugUtilsRequested || device == VK_NULL_HANDLE) {
-            return;
-        }
-
-        setDebugUtilsObjectName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
-            vkGetDeviceProcAddr(device, "vkSetDebugUtilsObjectNameEXT"));
-        cmdBeginDebugUtilsLabel = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
-            vkGetDeviceProcAddr(device, "vkCmdBeginDebugUtilsLabelEXT"));
-        cmdEndDebugUtilsLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
-            vkGetDeviceProcAddr(device, "vkCmdEndDebugUtilsLabelEXT"));
-        debugLabelsAvailable =
-            setDebugUtilsObjectName != nullptr &&
-            cmdBeginDebugUtilsLabel != nullptr &&
-            cmdEndDebugUtilsLabel != nullptr;
-        if (debugLabelsAvailable) {
-            core::logInfo("render", "Vulkan debug labels available");
-        }
-    }
-
-    void setObjectName(std::uint64_t handle, VkObjectType type, std::string_view name) {
-        if (!debugLabelsAvailable || setDebugUtilsObjectName == nullptr || handle == 0 || name.empty()) {
-            return;
-        }
-
-        const std::string ownedName{name};
-        VkDebugUtilsObjectNameInfoEXT info{};
-        info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
-        info.objectType = type;
-        info.objectHandle = handle;
-        info.pObjectName = ownedName.c_str();
-        if (setDebugUtilsObjectName(device, &info) == VK_SUCCESS) {
-            ++debugObjectNameCount;
-        }
-    }
-
-    void beginDebugRegion(
-        VkCommandBuffer commandBuffer,
-        std::string_view name,
-        std::array<float, 4> color) {
-        if (!debugLabelsAvailable || cmdBeginDebugUtilsLabel == nullptr || commandBuffer == VK_NULL_HANDLE || name.empty()) {
-            return;
-        }
-
-        const std::string ownedName{name};
-        VkDebugUtilsLabelEXT label{};
-        label.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
-        label.pLabelName = ownedName.c_str();
-        label.color[0] = color[0];
-        label.color[1] = color[1];
-        label.color[2] = color[2];
-        label.color[3] = color[3];
-        cmdBeginDebugUtilsLabel(commandBuffer, &label);
-        ++debugRegionCount;
-    }
-
-    void endDebugRegion(VkCommandBuffer commandBuffer) const {
-        if (!debugLabelsAvailable || cmdEndDebugUtilsLabel == nullptr || commandBuffer == VK_NULL_HANDLE) {
-            return;
-        }
-        cmdEndDebugUtilsLabel(commandBuffer);
-    }
-
     [[nodiscard]] std::optional<VkExtent2D> desiredSwapchainExtentForWindow() {
-        if (ownerWindow == nullptr || physicalDevice == VK_NULL_HANDLE || surface == VK_NULL_HANDLE) {
+        if (ownerWindow == nullptr || deviceContext.physicalDevice() == VK_NULL_HANDLE || deviceContext.surface() == VK_NULL_HANDLE) {
             return std::nullopt;
         }
 
@@ -1045,7 +829,7 @@ struct VulkanBackend::Impl final {
         // changes initiated by the window system independently of SDL events.
         if (checkedDrawableRevision == ownerWindow->drawableRevision()) return swapchainExtent;
         VkSurfaceCapabilitiesKHR capabilities{};
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities) != VK_SUCCESS) {
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(deviceContext.physicalDevice(), deviceContext.surface(), &capabilities) != VK_SUCCESS) {
             return std::nullopt;
         }
         const auto extent = chooseExtent(capabilities, ownerWindow->width(), ownerWindow->height());
@@ -1071,174 +855,8 @@ struct VulkanBackend::Impl final {
         }
     }
 
-    [[nodiscard]] bool createInstance() {
-        std::uint32_t extensionCount = 0;
-        const char* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
-        if (sdlExtensions == nullptr || extensionCount == 0) {
-            core::logWarning("render", "SDL did not provide Vulkan instance extensions: " + std::string(SDL_GetError()));
-            return false;
-        }
-
-        VkApplicationInfo appInfo{};
-        appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        appInfo.pApplicationName = "NovaCore";
-        appInfo.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
-        appInfo.pEngineName = "NovaCore";
-        appInfo.engineVersion = VK_MAKE_VERSION(0, 1, 0);
-        appInfo.apiVersion = VK_API_VERSION_1_2;
-
-        VkInstanceCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        createInfo.pApplicationInfo = &appInfo;
-        std::vector<const char*> extensions(sdlExtensions, sdlExtensions + extensionCount);
-        if (hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
-            extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-            debugUtilsRequested = true;
-        }
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        presentTiming.addInstanceExtensions(extensions, hasInstanceExtension);
-#endif
-        createInfo.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
-        createInfo.ppEnabledExtensionNames = extensions.data();
-
-        return vkOk(vkCreateInstance(&createInfo, nullptr, &instance), "vkCreateInstance");
-    }
-
-    [[nodiscard]] bool createSurface(platform::Window& window) {
-        auto* sdlWindow = static_cast<SDL_Window*>(window.nativeHandle());
-        if (sdlWindow == nullptr) {
-            core::logWarning("render", "Cannot create Vulkan surface without an SDL window");
-            return false;
-        }
-
-        if (!SDL_Vulkan_CreateSurface(sdlWindow, instance, nullptr, &surface)) {
-            core::logWarning("render", "SDL_Vulkan_CreateSurface failed: " + std::string(SDL_GetError()));
-            return false;
-        }
-        return true;
-    }
-
-    [[nodiscard]] bool selectPhysicalDevice() {
-        std::uint32_t deviceCount = 0;
-        if (!vkOk(vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr), "vkEnumeratePhysicalDevices")) {
-            return false;
-        }
-        if (deviceCount == 0) {
-            core::logWarning("render", "No Vulkan physical devices found");
-            return false;
-        }
-
-        std::vector<VkPhysicalDevice> devices(deviceCount);
-        vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
-
-        int bestScore = -1;
-        VkPhysicalDevice bestDevice = VK_NULL_HANDLE;
-        QueueFamilySelection bestQueues{};
-        std::string bestName;
-        std::string bestType;
-
-        for (const auto candidate : devices) {
-            VkPhysicalDeviceProperties properties{};
-            vkGetPhysicalDeviceProperties(candidate, &properties);
-
-            const auto queues = findQueueFamilies(candidate, surface);
-            const bool extensionsOk = hasRequiredDeviceExtensions(candidate);
-            const auto swapSupport = extensionsOk ? querySwapchainSupport(candidate, surface) : SwapchainSupport{};
-            if (!queues.complete() || !extensionsOk || !swapSupport.usable()) {
-                continue;
-            }
-
-            int score = 10;
-            if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
-                score += 1000;
-            } else if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
-                score += 500;
-            }
-            score += static_cast<int>(properties.limits.maxImageDimension2D / 1024U);
-
-            if (score > bestScore) {
-                bestScore = score;
-                bestDevice = candidate;
-                bestQueues = queues;
-                bestName = properties.deviceName;
-                bestType = deviceTypeName(properties.deviceType);
-            }
-        }
-
-        if (bestDevice == VK_NULL_HANDLE || !bestQueues.complete()) {
-            core::logWarning("render", "No suitable Vulkan physical device supports graphics, present and swapchain");
-            return false;
-        }
-
-        physicalDevice = bestDevice;
-        graphicsFamily = *bestQueues.graphics;
-        presentFamily = *bestQueues.present;
-        selectedDeviceName = bestName;
-        core::logInfo("render", "Vulkan physical device selected: " + bestName + " (" + bestType + ")");
-        return true;
-    }
-
-    [[nodiscard]] bool createLogicalDevice() {
-        const float queuePriority = 1.0F;
-        std::array<std::uint32_t, 2> uniqueFamilies{graphicsFamily, presentFamily};
-        std::uint32_t queueCreateInfoCount = 1;
-        if (graphicsFamily != presentFamily) {
-            queueCreateInfoCount = 2;
-        }
-
-        std::array<VkDeviceQueueCreateInfo, 2> queueCreateInfos{};
-        for (std::uint32_t index = 0; index < queueCreateInfoCount; ++index) {
-            queueCreateInfos[index].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-            queueCreateInfos[index].queueFamilyIndex = uniqueFamilies[index];
-            queueCreateInfos[index].queueCount = 1;
-            queueCreateInfos[index].pQueuePriorities = &queuePriority;
-        }
-
-        VkPhysicalDeviceFeatures supportedFeatures{};
-        vkGetPhysicalDeviceFeatures(physicalDevice, &supportedFeatures);
-        VkPhysicalDeviceFeatures features{};
-        features.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
-        std::array<const char*, 4> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-
-        VkDeviceCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        createInfo.queueCreateInfoCount = queueCreateInfoCount;
-        createInfo.pQueueCreateInfos = queueCreateInfos.data();
-        createInfo.pEnabledFeatures = &features;
-        createInfo.enabledExtensionCount = 1;
-        createInfo.ppEnabledExtensionNames = deviceExtensions.data();
-
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        if (presentTiming.prepareDevice(physicalDevice)) {
-            std::ranges::copy(detail::VulkanPresentTiming::deviceExtensions, deviceExtensions.begin() + 1);
-            createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
-            createInfo.pNext = presentTiming.enabledFeatures();
-        }
-#endif
-        auto deviceResult = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        if (deviceResult != VK_SUCCESS && createInfo.pNext) {
-            core::logWarning("render", "Present timing device creation failed; retrying without capture extensions");
-            presentTiming.disableDevice();
-            createInfo.enabledExtensionCount = 1;
-            createInfo.pNext = nullptr;
-            deviceResult = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
-        }
-#endif
-        if (!vkOk(deviceResult, "vkCreateDevice")) {
-            return false;
-        }
-        materialSamplerAnisotropyEnabled = features.samplerAnisotropy != VK_FALSE;
-
-        vkGetDeviceQueue(device, graphicsFamily, 0, &graphicsQueue);
-        vkGetDeviceQueue(device, presentFamily, 0, &presentQueue);
-        loadDebugUtils();
-        setObjectName(vulkanObjectHandle(device), VK_OBJECT_TYPE_DEVICE, "NovaCore Logical Device");
-        return true;
-    }
-
     [[nodiscard]] bool createSwapchain(platform::Window& window) {
-        const auto support = querySwapchainSupport(physicalDevice, surface);
+        const auto support = querySwapchainSupport(deviceContext.physicalDevice(), deviceContext.surface());
         if (!support.usable()) {
             core::logWarning("render", "Selected Vulkan device lost swapchain support during creation");
             return false;
@@ -1257,7 +875,7 @@ struct VulkanBackend::Impl final {
 
         VkSwapchainCreateInfoKHR createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-        createInfo.surface = surface;
+        createInfo.surface = deviceContext.surface();
         createInfo.minImageCount = imageCount;
         createInfo.imageFormat = surfaceFormat.format;
         createInfo.imageColorSpace = surfaceFormat.colorSpace;
@@ -1267,8 +885,8 @@ struct VulkanBackend::Impl final {
         canReadSceneColor = (support.capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         if (canReadSceneColor) createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
-        const std::array<std::uint32_t, 2> queueFamilyIndices{graphicsFamily, presentFamily};
-        if (graphicsFamily != presentFamily) {
+        const std::array<std::uint32_t, 2> queueFamilyIndices{deviceContext.graphicsFamily(), deviceContext.presentFamily()};
+        if (deviceContext.graphicsFamily() != deviceContext.presentFamily()) {
             createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
             createInfo.queueFamilyIndexCount = static_cast<std::uint32_t>(queueFamilyIndices.size());
             createInfo.pQueueFamilyIndices = queueFamilyIndices.data();
@@ -1283,23 +901,23 @@ struct VulkanBackend::Impl final {
         createInfo.oldSwapchain = VK_NULL_HANDLE;
 
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        createInfo.flags = presentTiming.swapchainFlags(instance, physicalDevice, surface, presentMode);
+        createInfo.flags = presentTiming.swapchainFlags(deviceContext.instance(), deviceContext.physicalDevice(), deviceContext.surface(), presentMode);
 #endif
-        auto swapchainResult = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain);
+        auto swapchainResult = vkCreateSwapchainKHR(deviceContext.device(), &createInfo, nullptr, &swapchain);
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
         if (swapchainResult != VK_SUCCESS && createInfo.flags) {
             core::logWarning("render", "Present timing swapchain creation failed; retrying without capture flags");
             createInfo.flags = 0;
-            swapchainResult = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain);
+            swapchainResult = vkCreateSwapchainKHR(deviceContext.device(), &createInfo, nullptr, &swapchain);
         }
 #endif
         if (!vkOk(swapchainResult, "vkCreateSwapchainKHR")) {
             return false;
         }
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        presentTiming.beginSwapchain(device, swapchain, createInfo.flags);
+        presentTiming.beginSwapchain(deviceContext.device(), swapchain, createInfo.flags);
 #endif
-        setObjectName(vulkanObjectHandle(swapchain), VK_OBJECT_TYPE_SWAPCHAIN_KHR, "NovaCore Swapchain");
+        deviceContext.setObjectName(vulkanObjectHandle(swapchain), VK_OBJECT_TYPE_SWAPCHAIN_KHR, "NovaCore Swapchain");
 
         if (!querySwapchainImages()) {
             return false;
@@ -1325,12 +943,12 @@ struct VulkanBackend::Impl final {
     [[nodiscard]] bool querySwapchainImages() {
         for (int attempt = 0; attempt < 3; ++attempt) {
             std::uint32_t count = 0;
-            if (!vkOk(vkGetSwapchainImagesKHR(device, swapchain, &count, nullptr), "vkGetSwapchainImagesKHR(count)") ||
+            if (!vkOk(vkGetSwapchainImagesKHR(deviceContext.device(), swapchain, &count, nullptr), "vkGetSwapchainImagesKHR(count)") ||
                 count == 0) {
                 break;
             }
             swapchainImages.resize(count);
-            const auto result = vkGetSwapchainImagesKHR(device, swapchain, &count, swapchainImages.data());
+            const auto result = vkGetSwapchainImagesKHR(deviceContext.device(), swapchain, &count, swapchainImages.data());
             if (result == VK_INCOMPLETE) {
                 continue;
             }
@@ -1349,15 +967,15 @@ struct VulkanBackend::Impl final {
         info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         const auto create = [&]() -> VkSemaphore {
             VkSemaphore semaphore = VK_NULL_HANDLE;
-            return vkOk(vkCreateSemaphore(device, &info, nullptr, &semaphore), "vkCreateSemaphore(present)")
+            return vkOk(vkCreateSemaphore(deviceContext.device(), &info, nullptr, &semaphore), "vkCreateSemaphore(present)")
                 ? semaphore : VK_NULL_HANDLE;
         };
         if (!renderFinished.create(swapchainImages.size(), create,
-                                  [&](VkSemaphore semaphore) { vkDestroySemaphore(device, semaphore, nullptr); })) {
+                                  [&](VkSemaphore semaphore) { vkDestroySemaphore(deviceContext.device(), semaphore, nullptr); })) {
             return false;
         }
         for (std::size_t image = 0; image < swapchainImages.size(); ++image) {
-            setObjectName(vulkanObjectHandle(renderFinished.forImage(image)), VK_OBJECT_TYPE_SEMAPHORE,
+            deviceContext.setObjectName(vulkanObjectHandle(renderFinished.forImage(image)), VK_OBJECT_TYPE_SEMAPHORE,
                           "NovaCore Present Wait Semaphore " + std::to_string(image));
         }
         return true;
@@ -1381,10 +999,10 @@ struct VulkanBackend::Impl final {
             createInfo.subresourceRange.baseArrayLayer = 0;
             createInfo.subresourceRange.layerCount = 1;
 
-            if (!vkOk(vkCreateImageView(device, &createInfo, nullptr, &swapchainImageViews[index]), "vkCreateImageView")) {
+            if (!vkOk(vkCreateImageView(deviceContext.device(), &createInfo, nullptr, &swapchainImageViews[index]), "vkCreateImageView")) {
                 return false;
             }
-            setObjectName(
+            deviceContext.setObjectName(
                 vulkanObjectHandle(swapchainImageViews[index]),
                 VK_OBJECT_TYPE_IMAGE_VIEW,
                 "NovaCore Swapchain ImageView " + std::to_string(index));
@@ -1396,7 +1014,7 @@ struct VulkanBackend::Impl final {
         std::uint32_t typeFilter,
         VkMemoryPropertyFlags properties) const {
         VkPhysicalDeviceMemoryProperties memoryProperties{};
-        vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProperties);
+        vkGetPhysicalDeviceMemoryProperties(deviceContext.physicalDevice(), &memoryProperties);
 
         for (std::uint32_t index = 0; index < memoryProperties.memoryTypeCount; ++index) {
             if ((typeFilter & (1U << index)) != 0 &&
@@ -1423,13 +1041,13 @@ struct VulkanBackend::Impl final {
         imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
         imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-        if (!vkOk(vkCreateImage(device, &imageInfo, nullptr, &depthImage), "vkCreateImage(depth)")) {
+        if (!vkOk(vkCreateImage(deviceContext.device(), &imageInfo, nullptr, &depthImage), "vkCreateImage(depth)")) {
             return false;
         }
-        setObjectName(vulkanObjectHandle(depthImage), VK_OBJECT_TYPE_IMAGE, "NovaCore Depth Image");
+        deviceContext.setObjectName(vulkanObjectHandle(depthImage), VK_OBJECT_TYPE_IMAGE, "NovaCore Depth Image");
 
         VkMemoryRequirements memoryRequirements{};
-        vkGetImageMemoryRequirements(device, depthImage, &memoryRequirements);
+        vkGetImageMemoryRequirements(deviceContext.device(), depthImage, &memoryRequirements);
         const auto memoryType = findMemoryType(memoryRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (!memoryType.has_value()) {
             core::logWarning("render", "No suitable memory type for Vulkan depth image");
@@ -1441,11 +1059,11 @@ struct VulkanBackend::Impl final {
         allocateInfo.allocationSize = memoryRequirements.size;
         allocateInfo.memoryTypeIndex = *memoryType;
 
-        if (!vkOk(vkAllocateMemory(device, &allocateInfo, nullptr, &depthMemory), "vkAllocateMemory(depth)")) {
+        if (!vkOk(vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &depthMemory), "vkAllocateMemory(depth)")) {
             return false;
         }
-        setObjectName(vulkanObjectHandle(depthMemory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore Depth Memory");
-        if (!vkOk(vkBindImageMemory(device, depthImage, depthMemory, 0), "vkBindImageMemory(depth)")) {
+        deviceContext.setObjectName(vulkanObjectHandle(depthMemory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore Depth Memory");
+        if (!vkOk(vkBindImageMemory(deviceContext.device(), depthImage, depthMemory, 0), "vkBindImageMemory(depth)")) {
             return false;
         }
 
@@ -1460,10 +1078,10 @@ struct VulkanBackend::Impl final {
         viewInfo.subresourceRange.baseArrayLayer = 0;
         viewInfo.subresourceRange.layerCount = 1;
 
-        if (!vkOk(vkCreateImageView(device, &viewInfo, nullptr, &depthImageView), "vkCreateImageView(depth)")) {
+        if (!vkOk(vkCreateImageView(deviceContext.device(), &viewInfo, nullptr, &depthImageView), "vkCreateImageView(depth)")) {
             return false;
         }
-        setObjectName(vulkanObjectHandle(depthImageView), VK_OBJECT_TYPE_IMAGE_VIEW, "NovaCore Depth ImageView");
+        deviceContext.setObjectName(vulkanObjectHandle(depthImageView), VK_OBJECT_TYPE_IMAGE_VIEW, "NovaCore Depth ImageView");
         return true;
     }
 
@@ -1534,10 +1152,10 @@ struct VulkanBackend::Impl final {
         createInfo.pDependencies = &dependency;
 
         auto& handle = overlay ? overlayPass : renderPass;
-        if (!vkOk(vkCreateRenderPass(device, &createInfo, nullptr, &handle), "vkCreateRenderPass")) {
+        if (!vkOk(vkCreateRenderPass(deviceContext.device(), &createInfo, nullptr, &handle), "vkCreateRenderPass")) {
             return false;
         }
-        setObjectName(vulkanObjectHandle(handle), VK_OBJECT_TYPE_RENDER_PASS, overlay ? "NovaCore HUD continuation" : "NovaCore World RenderPass");
+        deviceContext.setObjectName(vulkanObjectHandle(handle), VK_OBJECT_TYPE_RENDER_PASS, overlay ? "NovaCore HUD continuation" : "NovaCore World RenderPass");
         return true;
     }
 
@@ -1555,10 +1173,10 @@ struct VulkanBackend::Impl final {
             createInfo.height = swapchainExtent.height;
             createInfo.layers = 1;
 
-            if (!vkOk(vkCreateFramebuffer(device, &createInfo, nullptr, &framebuffers[index]), "vkCreateFramebuffer")) {
+            if (!vkOk(vkCreateFramebuffer(deviceContext.device(), &createInfo, nullptr, &framebuffers[index]), "vkCreateFramebuffer")) {
                 return false;
             }
-            setObjectName(
+            deviceContext.setObjectName(
                 vulkanObjectHandle(framebuffers[index]),
                 VK_OBJECT_TYPE_FRAMEBUFFER,
                 "NovaCore Framebuffer " + std::to_string(index));
@@ -1578,16 +1196,16 @@ struct VulkanBackend::Impl final {
         createInfo.pCode = reinterpret_cast<const std::uint32_t*>(bytes.data());
 
         VkShaderModule module = VK_NULL_HANDLE;
-        if (!vkOk(vkCreateShaderModule(device, &createInfo, nullptr, &module), "vkCreateShaderModule")) {
+        if (!vkOk(vkCreateShaderModule(deviceContext.device(), &createInfo, nullptr, &module), "vkCreateShaderModule")) {
             return VK_NULL_HANDLE;
         }
         return module;
     }
 
     void destroySkinningPipeline() {
-        if (skinningPipeline) vkDestroyPipeline(device, skinningPipeline, nullptr);
-        if (skinningLayout) vkDestroyPipelineLayout(device, skinningLayout, nullptr);
-        if (skinningDescriptors) vkDestroyDescriptorSetLayout(device, skinningDescriptors, nullptr);
+        if (skinningPipeline) vkDestroyPipeline(deviceContext.device(), skinningPipeline, nullptr);
+        if (skinningLayout) vkDestroyPipelineLayout(deviceContext.device(), skinningLayout, nullptr);
+        if (skinningDescriptors) vkDestroyDescriptorSetLayout(deviceContext.device(), skinningDescriptors, nullptr);
         skinningPipeline = VK_NULL_HANDLE;
         skinningLayout = VK_NULL_HANDLE;
         skinningDescriptors = VK_NULL_HANDLE;
@@ -1597,13 +1215,13 @@ struct VulkanBackend::Impl final {
         if (triedSkinning) return skinningPipeline != VK_NULL_HANDLE;
         triedSkinning = true;
         std::uint32_t familyCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, nullptr);
+        vkGetPhysicalDeviceQueueFamilyProperties(deviceContext.physicalDevice(), &familyCount, nullptr);
         std::vector<VkQueueFamilyProperties> families(familyCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, families.data());
-        if (graphicsFamily >= familyCount || !(families[graphicsFamily].queueFlags & VK_QUEUE_COMPUTE_BIT)) return false;
+        vkGetPhysicalDeviceQueueFamilyProperties(deviceContext.physicalDevice(), &familyCount, families.data());
+        if (deviceContext.graphicsFamily() >= familyCount || !(families[deviceContext.graphicsFamily()].queueFlags & VK_QUEUE_COMPUTE_BIT)) return false;
 
         VkPhysicalDeviceProperties properties{};
-        vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+        vkGetPhysicalDeviceProperties(deviceContext.physicalDevice(), &properties);
         const auto& limits = properties.limits;
         if (limits.maxPerStageDescriptorStorageBuffers < 3 || limits.maxDescriptorSetStorageBuffers < 3 ||
             limits.maxComputeWorkGroupInvocations < detail::kSkinningWorkgroupSize ||
@@ -1611,7 +1229,7 @@ struct VulkanBackend::Impl final {
         skinningMaxBufferRange = limits.maxStorageBufferRange;
         skinningMaxWorkgroups = limits.maxComputeWorkGroupCount[0];
         VkPhysicalDeviceMemoryProperties memory{};
-        vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memory);
+        vkGetPhysicalDeviceMemoryProperties(deviceContext.physicalDevice(), &memory);
         VkDeviceSize deviceLocalHeap = 0;
         for (std::uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
             if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
@@ -1651,15 +1269,15 @@ struct VulkanBackend::Impl final {
         pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         pipelineInfo.stage.module = shader;
         pipelineInfo.stage.pName = "main";
-        const bool created = vkOk(vkCreateDescriptorSetLayout(device, &descriptorInfo, nullptr, &skinningDescriptors),
+        const bool created = vkOk(vkCreateDescriptorSetLayout(deviceContext.device(), &descriptorInfo, nullptr, &skinningDescriptors),
                                   "vkCreateDescriptorSetLayout(skinning)") &&
-            vkOk(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &skinningLayout), "vkCreatePipelineLayout(skinning)") &&
+            vkOk(vkCreatePipelineLayout(deviceContext.device(), &layoutInfo, nullptr, &skinningLayout), "vkCreatePipelineLayout(skinning)") &&
             ([&] {
                 pipelineInfo.layout = skinningLayout;
-                return vkOk(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &skinningPipeline),
+                return vkOk(vkCreateComputePipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &skinningPipeline),
                             "vkCreateComputePipelines(skinning)");
             })();
-        vkDestroyShaderModule(device, shader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), shader, nullptr);
         if (!created) destroySkinningPipeline();
         return created;
     }
@@ -1681,10 +1299,10 @@ struct VulkanBackend::Impl final {
         const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, vertexShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             }
             if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, fragmentShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
             }
             finishPipelineCreate(false);
             return false;
@@ -1789,13 +1407,13 @@ struct VulkanBackend::Impl final {
             pipelineLayoutInfo.setLayoutCount = 1;
             pipelineLayoutInfo.pSetLayouts = &descriptor;
         }
-        if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &layout), "vkCreatePipelineLayout(fullscreen)")) {
-            vkDestroyShaderModule(device, fragmentShader, nullptr);
-            vkDestroyShaderModule(device, vertexShader, nullptr);
+        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &layout), "vkCreatePipelineLayout(fullscreen)")) {
+            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             finishPipelineCreate(false);
             return false;
         }
-        setObjectName(vulkanObjectHandle(layout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, forBloom ? "NovaCore Bloom Layout" : "NovaCore Sky Layout");
+        deviceContext.setObjectName(vulkanObjectHandle(layout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, forBloom ? "NovaCore Bloom Layout" : "NovaCore Sky Layout");
 
         VkGraphicsPipelineCreateInfo pipelineInfo{};
         pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1813,14 +1431,14 @@ struct VulkanBackend::Impl final {
         pipelineInfo.subpass = 0;
 
         const bool success = vkOk(
-            vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline),
+            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline),
             "vkCreateGraphicsPipelines(fullscreen)");
 
-        vkDestroyShaderModule(device, fragmentShader, nullptr);
-        vkDestroyShaderModule(device, vertexShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
 
         if (success) {
-            setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE, forBloom ? "NovaCore Bloom Pipeline" : "NovaCore Sky Pipeline");
+            deviceContext.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE, forBloom ? "NovaCore Bloom Pipeline" : "NovaCore Sky Pipeline");
             core::logInfo("render", forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan sky graphics pipeline created");
         }
         finishPipelineCreate(success);
@@ -1842,10 +1460,10 @@ struct VulkanBackend::Impl final {
         const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, vertexShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             }
             if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, fragmentShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
             }
             finishPipelineCreate(false);
             return false;
@@ -1923,10 +1541,10 @@ struct VulkanBackend::Impl final {
         layoutInfo.pushConstantRangeCount = 1;
         layoutInfo.pPushConstantRanges = &pushRange;
         if (!vkOk(
-                vkCreatePipelineLayout(device, &layoutInfo, nullptr, &contactShadowPipelineLayout),
+                vkCreatePipelineLayout(deviceContext.device(), &layoutInfo, nullptr, &contactShadowPipelineLayout),
                 "vkCreatePipelineLayout(contactShadow)")) {
-            vkDestroyShaderModule(device, fragmentShader, nullptr);
-            vkDestroyShaderModule(device, vertexShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             finishPipelineCreate(false);
             return false;
         }
@@ -1945,14 +1563,14 @@ struct VulkanBackend::Impl final {
         pipelineInfo.layout = contactShadowPipelineLayout;
         pipelineInfo.renderPass = renderPass;
         const bool success = vkOk(
-            vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &contactShadowPipeline),
+            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &contactShadowPipeline),
             "vkCreateGraphicsPipelines(contactShadow)");
 
-        vkDestroyShaderModule(device, fragmentShader, nullptr);
-        vkDestroyShaderModule(device, vertexShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
         if (success) {
-            setObjectName(vulkanObjectHandle(contactShadowPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore Contact Shadow Pipeline");
-            setObjectName(vulkanObjectHandle(contactShadowPipelineLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, "NovaCore Contact Shadow PipelineLayout");
+            deviceContext.setObjectName(vulkanObjectHandle(contactShadowPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore Contact Shadow Pipeline");
+            deviceContext.setObjectName(vulkanObjectHandle(contactShadowPipelineLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, "NovaCore Contact Shadow PipelineLayout");
             core::logInfo("render", "Vulkan contact shadow graphics pipeline created");
         }
         finishPipelineCreate(success);
@@ -1978,10 +1596,10 @@ struct VulkanBackend::Impl final {
         const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, vertexShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             }
             if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, fragmentShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
             }
             finishPipelineCreate(false);
             return false;
@@ -2078,14 +1696,14 @@ struct VulkanBackend::Impl final {
         pipelineLayoutInfo.pSetLayouts = layouts.data();
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &outputLayout),
+        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &outputLayout),
                   "vkCreatePipelineLayout(worldBox)")) {
-            vkDestroyShaderModule(device, fragmentShader, nullptr);
-            vkDestroyShaderModule(device, vertexShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             finishPipelineCreate(false);
             return false;
         }
-        setObjectName(vulkanObjectHandle(outputLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
+        deviceContext.setObjectName(vulkanObjectHandle(outputLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
                       "NovaCore WorldBox PipelineLayout");
 
         VkGraphicsPipelineCreateInfo pipelineInfo{};
@@ -2104,18 +1722,18 @@ struct VulkanBackend::Impl final {
         pipelineInfo.subpass = 0;
 
         const bool success =
-            vkOk(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
+            vkOk(vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
                  "vkCreateGraphicsPipelines(worldBox)");
 
-        vkDestroyShaderModule(device, fragmentShader, nullptr);
-        vkDestroyShaderModule(device, vertexShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
 
         if (success) {
-            setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldBox Pipeline");
+            deviceContext.setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldBox Pipeline");
             core::logInfo("render", "Vulkan world box graphics pipeline created");
         }
         if (!success) {
-            vkDestroyPipelineLayout(device, outputLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), outputLayout, nullptr);
             outputLayout = VK_NULL_HANDLE;
         }
         finishPipelineCreate(success);
@@ -2137,10 +1755,10 @@ struct VulkanBackend::Impl final {
         const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, vertexShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             }
             if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, fragmentShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
             }
             finishPipelineCreate(false);
             return false;
@@ -2233,13 +1851,13 @@ struct VulkanBackend::Impl final {
         pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &worldLinePipelineLayout), "vkCreatePipelineLayout(worldLine)")) {
-            vkDestroyShaderModule(device, fragmentShader, nullptr);
-            vkDestroyShaderModule(device, vertexShader, nullptr);
+        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &worldLinePipelineLayout), "vkCreatePipelineLayout(worldLine)")) {
+            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             finishPipelineCreate(false);
             return false;
         }
-        setObjectName(
+        deviceContext.setObjectName(
             vulkanObjectHandle(worldLinePipelineLayout),
             VK_OBJECT_TYPE_PIPELINE_LAYOUT,
             "NovaCore WorldLine PipelineLayout");
@@ -2260,14 +1878,14 @@ struct VulkanBackend::Impl final {
         pipelineInfo.subpass = 0;
 
         const bool success = vkOk(
-            vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &worldLinePipeline),
+            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &worldLinePipeline),
             "vkCreateGraphicsPipelines(worldLine)");
 
-        vkDestroyShaderModule(device, fragmentShader, nullptr);
-        vkDestroyShaderModule(device, vertexShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
 
         if (success) {
-            setObjectName(vulkanObjectHandle(worldLinePipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldLine Pipeline");
+            deviceContext.setObjectName(vulkanObjectHandle(worldLinePipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldLine Pipeline");
             core::logInfo("render", "Vulkan world line graphics pipeline created");
         }
         finishPipelineCreate(success);
@@ -2298,10 +1916,10 @@ struct VulkanBackend::Impl final {
         const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, vertexShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             }
             if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, fragmentShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
             }
             finishPipelineCreate(false);
             return false;
@@ -2423,14 +2041,14 @@ struct VulkanBackend::Impl final {
         pipelineLayoutInfo.pSetLayouts = layouts.data();
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &outputLayout),
+        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &outputLayout),
                   "vkCreatePipelineLayout(worldMesh)")) {
-            vkDestroyShaderModule(device, fragmentShader, nullptr);
-            vkDestroyShaderModule(device, vertexShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             finishPipelineCreate(false);
             return false;
         }
-        setObjectName(vulkanObjectHandle(outputLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
+        deviceContext.setObjectName(vulkanObjectHandle(outputLayout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
                       "NovaCore WorldMesh PipelineLayout");
 
         VkGraphicsPipelineCreateInfo pipelineInfo{};
@@ -2449,18 +2067,18 @@ struct VulkanBackend::Impl final {
         pipelineInfo.subpass = 0;
 
         const bool success =
-            vkOk(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
+            vkOk(vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
                  "vkCreateGraphicsPipelines(worldMesh)");
 
-        vkDestroyShaderModule(device, fragmentShader, nullptr);
-        vkDestroyShaderModule(device, vertexShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
 
         if (success) {
-            setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldMesh Pipeline");
+            deviceContext.setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldMesh Pipeline");
             core::logInfo("render", "Vulkan world mesh graphics pipeline created");
         }
         if (!success) {
-            vkDestroyPipelineLayout(device, outputLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), outputLayout, nullptr);
             outputLayout = VK_NULL_HANDLE;
         }
         finishPipelineCreate(success);
@@ -2487,10 +2105,10 @@ struct VulkanBackend::Impl final {
         const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, vertexShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             }
             if (fragmentShader != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(device, fragmentShader, nullptr);
+                vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
             }
             finishPipelineCreate(false);
             return false;
@@ -2589,13 +2207,13 @@ struct VulkanBackend::Impl final {
         pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-        if (!vkOk(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &outPipelineLayout), "vkCreatePipelineLayout(" + std::string(label) + ")")) {
-            vkDestroyShaderModule(device, fragmentShader, nullptr);
-            vkDestroyShaderModule(device, vertexShader, nullptr);
+        if (!vkOk(vkCreatePipelineLayout(deviceContext.device(), &pipelineLayoutInfo, nullptr, &outPipelineLayout), "vkCreatePipelineLayout(" + std::string(label) + ")")) {
+            vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+            vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
             finishPipelineCreate(false);
             return false;
         }
-        setObjectName(
+        deviceContext.setObjectName(
             vulkanObjectHandle(outPipelineLayout),
             VK_OBJECT_TYPE_PIPELINE_LAYOUT,
             "NovaCore " + std::string(label) + " PipelineLayout");
@@ -2616,14 +2234,14 @@ struct VulkanBackend::Impl final {
         pipelineInfo.subpass = 0;
 
         const bool success = vkOk(
-            vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outPipeline),
+            vkCreateGraphicsPipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outPipeline),
             "vkCreateGraphicsPipelines(" + std::string(label) + ")");
 
-        vkDestroyShaderModule(device, fragmentShader, nullptr);
-        vkDestroyShaderModule(device, vertexShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), fragmentShader, nullptr);
+        vkDestroyShaderModule(deviceContext.device(), vertexShader, nullptr);
 
         if (success) {
-            setObjectName(
+            deviceContext.setObjectName(
                 vulkanObjectHandle(outPipeline),
                 VK_OBJECT_TYPE_PIPELINE,
                 "NovaCore " + std::string(label) + " Pipeline");
@@ -2655,12 +2273,12 @@ struct VulkanBackend::Impl final {
         VkCommandPoolCreateInfo poolInfo{};
         poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        poolInfo.queueFamilyIndex = graphicsFamily;
+        poolInfo.queueFamilyIndex = deviceContext.graphicsFamily();
 
-        if (!vkOk(vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool), "vkCreateCommandPool")) {
+        if (!vkOk(vkCreateCommandPool(deviceContext.device(), &poolInfo, nullptr, &commandPool), "vkCreateCommandPool")) {
             return false;
         }
-        setObjectName(vulkanObjectHandle(commandPool), VK_OBJECT_TYPE_COMMAND_POOL, "NovaCore CommandPool");
+        deviceContext.setObjectName(vulkanObjectHandle(commandPool), VK_OBJECT_TYPE_COMMAND_POOL, "NovaCore CommandPool");
 
         VkCommandBufferAllocateInfo allocateInfo{};
         allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -2668,11 +2286,11 @@ struct VulkanBackend::Impl final {
         allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         allocateInfo.commandBufferCount = static_cast<std::uint32_t>(commandBuffers.size());
 
-        if (!vkOk(vkAllocateCommandBuffers(device, &allocateInfo, commandBuffers.data()), "vkAllocateCommandBuffers")) {
+        if (!vkOk(vkAllocateCommandBuffers(deviceContext.device(), &allocateInfo, commandBuffers.data()), "vkAllocateCommandBuffers")) {
             return false;
         }
         for (std::size_t index = 0; index < commandBuffers.size(); ++index) {
-            setObjectName(
+            deviceContext.setObjectName(
                 vulkanObjectHandle(commandBuffers[index]),
                 VK_OBJECT_TYPE_COMMAND_BUFFER,
                 "NovaCore CommandBuffer " + std::to_string(index));
@@ -2682,15 +2300,15 @@ struct VulkanBackend::Impl final {
 
     void destroyBuffer(GpuBuffer& buffer) {
         if (buffer.persistentMapping != nullptr) {
-            vkUnmapMemory(device, buffer.memory);
+            vkUnmapMemory(deviceContext.device(), buffer.memory);
             buffer.persistentMapping = nullptr;
         }
         if (buffer.buffer != VK_NULL_HANDLE) {
-            vkDestroyBuffer(device, buffer.buffer, nullptr);
+            vkDestroyBuffer(deviceContext.device(), buffer.buffer, nullptr);
             buffer.buffer = VK_NULL_HANDLE;
         }
         if (buffer.memory != VK_NULL_HANDLE) {
-            vkFreeMemory(device, buffer.memory, nullptr);
+            vkFreeMemory(deviceContext.device(), buffer.memory, nullptr);
             buffer.memory = VK_NULL_HANDLE;
         }
         buffer.size = 0;
@@ -2714,13 +2332,13 @@ struct VulkanBackend::Impl final {
         bufferInfo.usage = usage;
         bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-        if (!vkOk(vkCreateBuffer(device, &bufferInfo, nullptr, &outBuffer.buffer), "vkCreateBuffer")) {
+        if (!vkOk(vkCreateBuffer(deviceContext.device(), &bufferInfo, nullptr, &outBuffer.buffer), "vkCreateBuffer")) {
             return false;
         }
-        setObjectName(vulkanObjectHandle(outBuffer.buffer), VK_OBJECT_TYPE_BUFFER, "NovaCore GPU Buffer");
+        deviceContext.setObjectName(vulkanObjectHandle(outBuffer.buffer), VK_OBJECT_TYPE_BUFFER, "NovaCore GPU Buffer");
 
         VkMemoryRequirements memoryRequirements{};
-        vkGetBufferMemoryRequirements(device, outBuffer.buffer, &memoryRequirements);
+        vkGetBufferMemoryRequirements(deviceContext.device(), outBuffer.buffer, &memoryRequirements);
         if (memoryRequirements.size > allocationLimit) {
             destroyBuffer(outBuffer);
             return false;
@@ -2737,12 +2355,12 @@ struct VulkanBackend::Impl final {
         allocateInfo.allocationSize = memoryRequirements.size;
         allocateInfo.memoryTypeIndex = *memoryType;
 
-        if (!vkOk(vkAllocateMemory(device, &allocateInfo, nullptr, &outBuffer.memory), "vkAllocateMemory(buffer)")) {
+        if (!vkOk(vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &outBuffer.memory), "vkAllocateMemory(buffer)")) {
             destroyBuffer(outBuffer);
             return false;
         }
-        setObjectName(vulkanObjectHandle(outBuffer.memory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore GPU Buffer Memory");
-        if (!vkOk(vkBindBufferMemory(device, outBuffer.buffer, outBuffer.memory, 0), "vkBindBufferMemory")) {
+        deviceContext.setObjectName(vulkanObjectHandle(outBuffer.memory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore GPU Buffer Memory");
+        if (!vkOk(vkBindBufferMemory(deviceContext.device(), outBuffer.buffer, outBuffer.memory, 0), "vkBindBufferMemory")) {
             destroyBuffer(outBuffer);
             return false;
         }
@@ -2765,7 +2383,7 @@ struct VulkanBackend::Impl final {
             const auto bytes = frameCapture->frameBytes;
             if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, buffer) &&
                 !createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host, buffer)) return false;
-            if (!vkOk(vkMapMemory(device, buffer.memory, 0, bytes, 0, &buffer.persistentMapping),
+            if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, bytes, 0, &buffer.persistentMapping),
                       "vkMapMemory(frame capture)")) return false;
         }
         frameCapture->start();
@@ -2774,12 +2392,12 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] bool writeHostVisibleBuffer(const void* data, VkDeviceSize size, const GpuBuffer& buffer) {
         void* mapped = nullptr;
-        if (!vkOk(vkMapMemory(device, buffer.memory, 0, size, 0, &mapped), "vkMapMemory")) {
+        if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, size, 0, &mapped), "vkMapMemory")) {
             return false;
         }
 
         std::memcpy(mapped, data, static_cast<std::size_t>(size));
-        vkUnmapMemory(device, buffer.memory);
+        vkUnmapMemory(deviceContext.device(), buffer.memory);
         return true;
     }
 
@@ -2791,7 +2409,7 @@ struct VulkanBackend::Impl final {
             return false;
         }
         void* mapped = nullptr;
-        if (!vkOk(vkMapMemory(device, buffer.memory, 0, buffer.size, 0, &mapped), "vkMapMemory(dynamic vertices)")) {
+        if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, buffer.size, 0, &mapped), "vkMapMemory(dynamic vertices)")) {
             return false;
         }
         buffer.persistentMapping = mapped;
@@ -2806,7 +2424,7 @@ struct VulkanBackend::Impl final {
         allocateInfo.commandBufferCount = 1;
 
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
-        if (!vkOk(vkAllocateCommandBuffers(device, &allocateInfo, &commandBuffer), "vkAllocateCommandBuffers(singleTime)")) {
+        if (!vkOk(vkAllocateCommandBuffers(deviceContext.device(), &allocateInfo, &commandBuffer), "vkAllocateCommandBuffers(singleTime)")) {
             return std::nullopt;
         }
 
@@ -2814,7 +2432,7 @@ struct VulkanBackend::Impl final {
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if (!vkOk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "vkBeginCommandBuffer(singleTime)")) {
-            vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
+            vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
             return std::nullopt;
         }
         return commandBuffer;
@@ -2822,7 +2440,7 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] bool endSingleTimeCommands(VkCommandBuffer commandBuffer) {
         if (!vkOk(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer(singleTime)")) {
-            vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
+            vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
             return false;
         }
 
@@ -2831,11 +2449,11 @@ struct VulkanBackend::Impl final {
         submitInfo.commandBufferCount = 1;
         submitInfo.pCommandBuffers = &commandBuffer;
 
-        const bool submitted = vkOk(vkQueueSubmit(graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE), "vkQueueSubmit(singleTime)");
+        const bool submitted = vkOk(vkQueueSubmit(deviceContext.graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE), "vkQueueSubmit(singleTime)");
         if (submitted) {
-            (void)vkQueueWaitIdle(graphicsQueue);
+            (void)vkQueueWaitIdle(deviceContext.graphicsQueue());
         }
-        vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
+        vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
         return submitted;
     }
 
@@ -3028,7 +2646,7 @@ struct VulkanBackend::Impl final {
     }
 
     void destroySkinningAsset(GpuSkinningAsset& skin) {
-        if (skin.descriptorPool) vkDestroyDescriptorPool(device, skin.descriptorPool, nullptr);
+        if (skin.descriptorPool) vkDestroyDescriptorPool(deviceContext.device(), skin.descriptorPool, nullptr);
         for (auto& primitive : skin.primitives) {
             primitive.bindStream.reset();
             for (auto& output : primitive.outputVertices) destroyBuffer(output);
@@ -3043,7 +2661,7 @@ struct VulkanBackend::Impl final {
         poolInfo.maxSets = setCount;
         poolInfo.poolSizeCount = 1;
         poolInfo.pPoolSizes = &descriptorCount;
-        return vkOk(vkCreateDescriptorPool(device, &poolInfo, nullptr, &skin.descriptorPool),
+        return vkOk(vkCreateDescriptorPool(deviceContext.device(), &poolInfo, nullptr, &skin.descriptorPool),
                     "vkCreateDescriptorPool(skinning)");
     }
 
@@ -3055,7 +2673,7 @@ struct VulkanBackend::Impl final {
         info.descriptorPool = skin.descriptorPool;
         info.descriptorSetCount = kMaxFramesInFlight;
         info.pSetLayouts = layouts.data();
-        if (!vkOk(vkAllocateDescriptorSets(device, &info, primitive.descriptors.data()),
+        if (!vkOk(vkAllocateDescriptorSets(deviceContext.device(), &info, primitive.descriptors.data()),
                   "vkAllocateDescriptorSets(skinning)")) return false;
 
         for (std::uint32_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
@@ -3075,7 +2693,7 @@ struct VulkanBackend::Impl final {
                 write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 write.pBufferInfo = &buffers[binding];
             }
-            vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+            vkUpdateDescriptorSets(deviceContext.device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
         return true;
     }
@@ -3136,7 +2754,7 @@ struct VulkanBackend::Impl final {
                 return false;
             }
             skin.allocationBytes += palette.allocationBytes;
-            if (!vkOk(vkMapMemory(device, palette.memory, 0, palette.size, 0, &palette.persistentMapping),
+            if (!vkOk(vkMapMemory(deviceContext.device(), palette.memory, 0, palette.size, 0, &palette.persistentMapping),
                       "vkMapMemory(skinning palette)")) return false;
         }
         for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -3425,7 +3043,7 @@ struct VulkanBackend::Impl final {
             const auto& target = skin.paletteBuffers[currentFrame];
             std::memcpy(target.persistentMapping, skin.palette.data(), static_cast<std::size_t>(target.size));
             if (!lastGpuSkinningDispatchCount) {
-                beginDebugRegion(command, "Mesh Skinning", {0.32F, 0.65F, 0.40F, 1.0F});
+                deviceContext.beginDebugRegion(command, "Mesh Skinning", {0.32F, 0.65F, 0.40F, 1.0F});
                 vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinningPipeline);
             }
             for (const auto& primitive : skin.primitives) {
@@ -3448,7 +3066,7 @@ struct VulkanBackend::Impl final {
                                           VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT};
             vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
                                  0, 1, &barrier, 0, nullptr, 0, nullptr);
-            endDebugRegion(command);
+            deviceContext.endDebugRegion(command);
         }
     }
 
@@ -3586,21 +3204,21 @@ struct VulkanBackend::Impl final {
 
         for (std::size_t index = 0; index < kMaxFramesInFlight; ++index) {
             VkSemaphore acquireSemaphore = VK_NULL_HANDLE;
-            if (!vkOk(vkCreateSemaphore(device, &semaphoreInfo, nullptr, &acquireSemaphore),
+            if (!vkOk(vkCreateSemaphore(deviceContext.device(), &semaphoreInfo, nullptr, &acquireSemaphore),
                       "vkCreateSemaphore(imageAvailable)")) {
                 return false;
             }
             imageAvailable[index] = acquireSemaphore;
             VkFence fence = VK_NULL_HANDLE;
-            if (!vkOk(vkCreateFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence")) {
+            if (!vkOk(vkCreateFence(deviceContext.device(), &fenceInfo, nullptr, &fence), "vkCreateFence")) {
                 return false;
             }
             inFlight[index] = fence;
-            setObjectName(
+            deviceContext.setObjectName(
                 vulkanObjectHandle(imageAvailable[index]),
                 VK_OBJECT_TYPE_SEMAPHORE,
                 "NovaCore ImageAvailable Semaphore " + std::to_string(index));
-            setObjectName(
+            deviceContext.setObjectName(
                 vulkanObjectHandle(inFlight[index]),
                 VK_OBJECT_TYPE_FENCE,
                 "NovaCore InFlight Fence " + std::to_string(index));
@@ -3694,7 +3312,7 @@ struct VulkanBackend::Impl final {
         skyEnvironmentPrepared = false;
         skyEnvironmentReflectionsReady = false;
         lastSkyEnvironmentDrawCount = 0;
-        materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainFormat, commandPool, graphicsQueue,
+        materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainFormat, commandPool, deviceContext.graphicsQueue(),
                                                                 skyPipeline != VK_NULL_HANDLE);
         if (frame.camera3D.enabled) {
             materialTextureOwner.updateFrame(currentFrame, frame, swapchainExtent, swapchainFormat);
@@ -3741,7 +3359,7 @@ struct VulkanBackend::Impl final {
             auto& asset = found->second;
             if (!asset.attemptedMaterialUpload && asset.textureSource) {
                 asset.attemptedMaterialUpload = true;
-                asset.materialTextures = materialTextureOwner.upload(*asset.textureSource, commandPool, graphicsQueue);
+                asset.materialTextures = materialTextureOwner.upload(*asset.textureSource, commandPool, deviceContext.graphicsQueue());
                 if (!asset.materialTextures) {
                     core::logWarning("render",
                                      "Mesh material upload failed; retaining factor rendering for " + asset.assetId);
@@ -3763,7 +3381,7 @@ struct VulkanBackend::Impl final {
             return;
         }
         const auto& lightFromWorld = directionalShadowMap.lightCamera().viewProjection;
-        beginDebugRegion(command, "Directional Shadow Depth", {0.40F, 0.36F, 0.18F, 1.0F});
+        deviceContext.beginDebugRegion(command, "Directional Shadow Depth", {0.40F, 0.36F, 0.18F, 1.0F});
         directionalShadowMap.begin(command, currentFrame);
         for (const auto& box : frame.worldBoxes) {
             if (!box.castsShadow || !detail::shadowCasterBoxVisible(lightFromWorld, box.center, box.halfExtents)) {
@@ -3815,7 +3433,7 @@ struct VulkanBackend::Impl final {
             }
         }
         directionalShadowMap.end(command);
-        endDebugRegion(command);
+        deviceContext.endDebugRegion(command);
         directionalShadowsReady = true;
     }
 
@@ -3991,7 +3609,7 @@ struct VulkanBackend::Impl final {
             core::logInfo("render", "Vulkan sky draw submission active");
             loggedSkySubmission = true;
         }
-        beginDebugRegion(commandBuffer, "Sky", {0.08F, 0.32F, 0.92F, 1.0F});
+        deviceContext.beginDebugRegion(commandBuffer, "Sky", {0.08F, 0.32F, 0.92F, 1.0F});
         const auto constants = pushConstantsForSky(frame.sky, frame.camera3D, frame.lighting, swapchainExtent);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
         vkCmdPushConstants(
@@ -4002,7 +3620,7 @@ struct VulkanBackend::Impl final {
             static_cast<std::uint32_t>(sizeof(SkyPushConstants)),
             &constants);
         vkCmdDraw(commandBuffer, 3, 1, 0, 0);
-        endDebugRegion(commandBuffer);
+        deviceContext.endDebugRegion(commandBuffer);
     }
 
     void drawTranslucentQuad(VkCommandBuffer commandBuffer, const TranslucentQuadPushConstants& constants) {
@@ -4025,13 +3643,13 @@ struct VulkanBackend::Impl final {
                 "Vulkan contact shadow submission active: shadows=" + std::to_string(frame.contactShadows.size()));
             loggedContactShadowSubmission = true;
         }
-        beginDebugRegion(commandBuffer, "Contact Shadows", {0.28F, 0.24F, 0.36F, 1.0F});
+        deviceContext.beginDebugRegion(commandBuffer, "Contact Shadows", {0.28F, 0.24F, 0.36F, 1.0F});
         const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
         for (const auto& shadow : frame.contactShadows) {
             drawTranslucentQuad(commandBuffer, pushConstantsForContactShadow(viewProjection, shadow, frame.lighting));
         }
-        endDebugRegion(commandBuffer);
+        deviceContext.endDebugRegion(commandBuffer);
     }
 
     void recordLightImpulses(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame,
@@ -4056,7 +3674,7 @@ struct VulkanBackend::Impl final {
             const auto right = basis.right * std::min(impulse.halfExtents.x, maxHalfExtent);
             const auto up = basis.up * std::min(impulse.halfExtents.y, maxHalfExtent);
             if (!drewImpulse) {
-                beginDebugRegion(commandBuffer, "Light Impulses", {0.94F, 0.58F, 0.20F, 1.0F});
+                deviceContext.beginDebugRegion(commandBuffer, "Light Impulses", {0.94F, 0.58F, 0.20F, 1.0F});
                 vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
                 drewImpulse = true;
             }
@@ -4068,7 +3686,7 @@ struct VulkanBackend::Impl final {
                 impulse.emission,
             });
         }
-        if (drewImpulse) endDebugRegion(commandBuffer);
+        if (drewImpulse) deviceContext.endDebugRegion(commandBuffer);
     }
 
     void recordViewModel(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
@@ -4079,7 +3697,7 @@ struct VulkanBackend::Impl final {
         if (!hasViewModel && !std::ranges::any_of(frame.lightImpulses, [](const RenderLightImpulse3D& impulse) {
                 return impulse.layer == RenderMeshLayer::ViewModel;
             })) return;
-        beginDebugRegion(commandBuffer, "View Model", {0.94F, 0.62F, 0.20F, 1.0F});
+        deviceContext.beginDebugRegion(commandBuffer, "View Model", {0.94F, 0.62F, 0.20F, 1.0F});
         VkClearAttachment depthClear{};
         depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         depthClear.clearValue.depthStencil = {1.0F, 0};
@@ -4093,7 +3711,7 @@ struct VulkanBackend::Impl final {
             drawMeshLayer(commandBuffer, frame, RenderMeshLayer::ViewModel, viewProjectionForCamera(camera, swapchainExtent));
         }
         recordLightImpulses(commandBuffer, frame, camera, RenderMeshLayer::ViewModel);
-        endDebugRegion(commandBuffer);
+        deviceContext.endDebugRegion(commandBuffer);
     }
 
     void recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, const RenderFrameInfo& frame) {
@@ -4138,7 +3756,7 @@ struct VulkanBackend::Impl final {
         renderPassInfo.pClearValues = clearValues.data();
 
         vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-        beginDebugRegion(commandBuffer, "World Render Pass", {0.18F, 0.42F, 0.75F, 1.0F});
+        deviceContext.beginDebugRegion(commandBuffer, "World Render Pass", {0.18F, 0.42F, 0.75F, 1.0F});
 
         if (worldBoxPipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldBoxes.empty()) {
             if (!loggedWorldDrawSubmission) {
@@ -4147,7 +3765,7 @@ struct VulkanBackend::Impl final {
                     "Vulkan world box draw submission active: boxes=" + std::to_string(frame.worldBoxes.size()));
                 loggedWorldDrawSubmission = true;
             }
-            beginDebugRegion(commandBuffer, "World Boxes", {0.24F, 0.72F, 0.42F, 1.0F});
+            deviceContext.beginDebugRegion(commandBuffer, "World Boxes", {0.24F, 0.72F, 0.42F, 1.0F});
             const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
             const auto boxLayout = directionalShadowsPrepared ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout;
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -4162,7 +3780,7 @@ struct VulkanBackend::Impl final {
                                    0, static_cast<std::uint32_t>(sizeof(WorldBoxPushConstants)), &constants);
                 vkCmdDraw(commandBuffer, 36, 1, 0, 0);
             }
-            endDebugRegion(commandBuffer);
+            deviceContext.endDebugRegion(commandBuffer);
         }
 
         if (worldMeshPipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldMeshes.empty()) {
@@ -4173,11 +3791,11 @@ struct VulkanBackend::Impl final {
                 loggedWorldMeshSubmission = true;
             }
 
-            beginDebugRegion(commandBuffer, "World Meshes", {0.94F, 0.62F, 0.20F, 1.0F});
+            deviceContext.beginDebugRegion(commandBuffer, "World Meshes", {0.94F, 0.62F, 0.20F, 1.0F});
             const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
             drawMeshLayer(commandBuffer, frame, RenderMeshLayer::World, viewProjection);
 
-            endDebugRegion(commandBuffer);
+            deviceContext.endDebugRegion(commandBuffer);
         }
 
         // Keep world depth for the background and projected shadows until the viewmodel resets it.
@@ -4194,7 +3812,7 @@ struct VulkanBackend::Impl final {
                 loggedWorldLineSubmission = true;
             }
 
-            beginDebugRegion(commandBuffer, "World Lines", {0.66F, 0.44F, 0.96F, 1.0F});
+            deviceContext.beginDebugRegion(commandBuffer, "World Lines", {0.66F, 0.44F, 0.96F, 1.0F});
             const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, worldLinePipeline);
             for (const auto& line : frame.worldLines) {
@@ -4208,7 +3826,7 @@ struct VulkanBackend::Impl final {
                     &constants);
                 vkCmdDraw(commandBuffer, 2, 1, 0, 0);
             }
-            endDebugRegion(commandBuffer);
+            deviceContext.endDebugRegion(commandBuffer);
         }
 
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
@@ -4234,7 +3852,7 @@ struct VulkanBackend::Impl final {
                 loggedUiSubmission = true;
             }
 
-            beginDebugRegion(commandBuffer, "UI Rects Text", {0.84F, 0.84F, 0.18F, 1.0F});
+            deviceContext.beginDebugRegion(commandBuffer, "UI Rects Text", {0.84F, 0.84F, 0.18F, 1.0F});
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, uiRectPipeline);
             for (const auto& rect : frame.debugRects) {
                 drawUiRect(commandBuffer, rect);
@@ -4242,19 +3860,19 @@ struct VulkanBackend::Impl final {
             for (const auto& text : frame.debugTexts) {
                 drawUiText(commandBuffer, text);
             }
-            endDebugRegion(commandBuffer);
+            deviceContext.endDebugRegion(commandBuffer);
         }
 
         if (uiLinePipeline != VK_NULL_HANDLE && !frame.debugLines.empty()) {
-            beginDebugRegion(commandBuffer, "UI Lines", {0.90F, 0.46F, 0.28F, 1.0F});
+            deviceContext.beginDebugRegion(commandBuffer, "UI Lines", {0.90F, 0.46F, 0.28F, 1.0F});
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, uiLinePipeline);
             for (const auto& line : frame.debugLines) {
                 drawUiLine(commandBuffer, line);
             }
-            endDebugRegion(commandBuffer);
+            deviceContext.endDebugRegion(commandBuffer);
         }
 
-        endDebugRegion(commandBuffer);
+        deviceContext.endDebugRegion(commandBuffer);
         materialTexturesReady = lastMaterialTextureDrawCount > 0;
         skyEnvironmentReflectionsReady = lastSkyEnvironmentDrawCount > 0;
         lastUiGeometryDrawCount = uiRenderer.record(commandBuffer, frame.ui, currentFrame, swapchainExtent);
@@ -4267,13 +3885,13 @@ struct VulkanBackend::Impl final {
     }
 
     void destroySwapchainResources() {
-        if (device == VK_NULL_HANDLE) {
+        if (deviceContext.device() == VK_NULL_HANDLE) {
             return;
         }
-        vkDestroyPipeline(device, bloomPipeline, nullptr);
-        vkDestroyPipelineLayout(device, bloomPipelineLayout, nullptr);
-        vkDestroyRenderPass(device, overlayPass, nullptr);
-        bloom.destroy(device);
+        vkDestroyPipeline(deviceContext.device(), bloomPipeline, nullptr);
+        vkDestroyPipelineLayout(deviceContext.device(), bloomPipelineLayout, nullptr);
+        vkDestroyRenderPass(deviceContext.device(), overlayPass, nullptr);
+        bloom.destroy(deviceContext.device());
         bloomPipeline = VK_NULL_HANDLE;
         bloomPipelineLayout = VK_NULL_HANDLE;
         overlayPass = VK_NULL_HANDLE;
@@ -4299,7 +3917,7 @@ struct VulkanBackend::Impl final {
                                &worldMeshTexturedShadowedPipeline, &worldMeshEnvironmentPipeline,
                                &worldMeshEnvironmentShadowedPipeline}) {
             if (*pipeline != VK_NULL_HANDLE) {
-                vkDestroyPipeline(device, *pipeline, nullptr);
+                vkDestroyPipeline(deviceContext.device(), *pipeline, nullptr);
                 *pipeline = VK_NULL_HANDLE;
             }
         }
@@ -4307,124 +3925,124 @@ struct VulkanBackend::Impl final {
                              &worldMeshTexturedPipelineLayout, &worldMeshTexturedShadowedPipelineLayout,
                              &worldMeshEnvironmentPipelineLayout, &worldMeshEnvironmentShadowedPipelineLayout}) {
             if (*layout != VK_NULL_HANDLE) {
-                vkDestroyPipelineLayout(device, *layout, nullptr);
+                vkDestroyPipelineLayout(deviceContext.device(), *layout, nullptr);
                 *layout = VK_NULL_HANDLE;
             }
         }
         directionalShadowMap.shutdown();
         uiRenderer.shutdown();
         if (uiLinePipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device, uiLinePipeline, nullptr);
+            vkDestroyPipeline(deviceContext.device(), uiLinePipeline, nullptr);
             uiLinePipeline = VK_NULL_HANDLE;
         }
 
         if (uiLinePipelineLayout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, uiLinePipelineLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), uiLinePipelineLayout, nullptr);
             uiLinePipelineLayout = VK_NULL_HANDLE;
         }
 
         if (uiRectPipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device, uiRectPipeline, nullptr);
+            vkDestroyPipeline(deviceContext.device(), uiRectPipeline, nullptr);
             uiRectPipeline = VK_NULL_HANDLE;
         }
 
         if (uiRectPipelineLayout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, uiRectPipelineLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), uiRectPipelineLayout, nullptr);
             uiRectPipelineLayout = VK_NULL_HANDLE;
         }
 
         if (worldMeshPipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device, worldMeshPipeline, nullptr);
+            vkDestroyPipeline(deviceContext.device(), worldMeshPipeline, nullptr);
             worldMeshPipeline = VK_NULL_HANDLE;
         }
 
         if (worldMeshPipelineLayout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, worldMeshPipelineLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), worldMeshPipelineLayout, nullptr);
             worldMeshPipelineLayout = VK_NULL_HANDLE;
         }
 
         if (worldLinePipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device, worldLinePipeline, nullptr);
+            vkDestroyPipeline(deviceContext.device(), worldLinePipeline, nullptr);
             worldLinePipeline = VK_NULL_HANDLE;
         }
 
         if (worldLinePipelineLayout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, worldLinePipelineLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), worldLinePipelineLayout, nullptr);
             worldLinePipelineLayout = VK_NULL_HANDLE;
         }
 
         if (worldBoxPipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device, worldBoxPipeline, nullptr);
+            vkDestroyPipeline(deviceContext.device(), worldBoxPipeline, nullptr);
             worldBoxPipeline = VK_NULL_HANDLE;
         }
 
         if (worldBoxPipelineLayout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, worldBoxPipelineLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), worldBoxPipelineLayout, nullptr);
             worldBoxPipelineLayout = VK_NULL_HANDLE;
         }
 
         if (contactShadowPipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device, contactShadowPipeline, nullptr);
+            vkDestroyPipeline(deviceContext.device(), contactShadowPipeline, nullptr);
             contactShadowPipeline = VK_NULL_HANDLE;
         }
 
         if (contactShadowPipelineLayout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, contactShadowPipelineLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), contactShadowPipelineLayout, nullptr);
             contactShadowPipelineLayout = VK_NULL_HANDLE;
         }
 
         if (skyPipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device, skyPipeline, nullptr);
+            vkDestroyPipeline(deviceContext.device(), skyPipeline, nullptr);
             skyPipeline = VK_NULL_HANDLE;
         }
 
         if (skyPipelineLayout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, skyPipelineLayout, nullptr);
+            vkDestroyPipelineLayout(deviceContext.device(), skyPipelineLayout, nullptr);
             skyPipelineLayout = VK_NULL_HANDLE;
         }
 
         for (auto framebuffer : framebuffers) {
             if (framebuffer != VK_NULL_HANDLE) {
-                vkDestroyFramebuffer(device, framebuffer, nullptr);
+                vkDestroyFramebuffer(deviceContext.device(), framebuffer, nullptr);
             }
         }
         framebuffers.clear();
 
         if (renderPass != VK_NULL_HANDLE) {
-            vkDestroyRenderPass(device, renderPass, nullptr);
+            vkDestroyRenderPass(deviceContext.device(), renderPass, nullptr);
             renderPass = VK_NULL_HANDLE;
         }
 
         if (depthImageView != VK_NULL_HANDLE) {
-            vkDestroyImageView(device, depthImageView, nullptr);
+            vkDestroyImageView(deviceContext.device(), depthImageView, nullptr);
             depthImageView = VK_NULL_HANDLE;
         }
 
         if (depthImage != VK_NULL_HANDLE) {
-            vkDestroyImage(device, depthImage, nullptr);
+            vkDestroyImage(deviceContext.device(), depthImage, nullptr);
             depthImage = VK_NULL_HANDLE;
         }
 
         if (depthMemory != VK_NULL_HANDLE) {
-            vkFreeMemory(device, depthMemory, nullptr);
+            vkFreeMemory(deviceContext.device(), depthMemory, nullptr);
             depthMemory = VK_NULL_HANDLE;
         }
 
         for (auto imageView : swapchainImageViews) {
             if (imageView != VK_NULL_HANDLE) {
-                vkDestroyImageView(device, imageView, nullptr);
+                vkDestroyImageView(deviceContext.device(), imageView, nullptr);
             }
         }
         swapchainImageViews.clear();
-        renderFinished.clear([&](VkSemaphore semaphore) { vkDestroySemaphore(device, semaphore, nullptr); });
+        renderFinished.clear([&](VkSemaphore semaphore) { vkDestroySemaphore(deviceContext.device(), semaphore, nullptr); });
         swapchainImages.clear();
         imageLayouts.clear();
 
         if (swapchain != VK_NULL_HANDLE) {
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-            presentTiming.endSwapchain(device, swapchain);
+            presentTiming.endSwapchain(deviceContext.device(), swapchain);
 #endif
-            vkDestroySwapchainKHR(device, swapchain, nullptr);
+            vkDestroySwapchainKHR(deviceContext.device(), swapchain, nullptr);
             swapchain = VK_NULL_HANDLE;
         }
     }
@@ -4441,15 +4059,15 @@ struct VulkanBackend::Impl final {
         }
 
         if (!materialTextureOwnerInitialized) {
-            if (!materialTextureOwner.create(physicalDevice, device, kMaxFramesInFlight,
-                                             materialSamplerAnisotropyEnabled)) {
+            if (!materialTextureOwner.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight,
+                                             deviceContext.materialSamplerAnisotropyEnabled())) {
                 core::logWarning("render", "Vulkan world frame descriptors could not be created");
                 destroySwapchainResources();
                 return false;
             }
             materialTextureOwnerInitialized = true;
         }
-        (void)directionalShadowMap.create(physicalDevice, device, kMaxFramesInFlight);
+        (void)directionalShadowMap.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight);
         (void)createFullscreenPipeline();
         (void)createWorldBoxPipeline();
         (void)createContactShadowPipeline();
@@ -4457,19 +4075,19 @@ struct VulkanBackend::Impl final {
         (void)createWorldMeshPipeline();
         (void)createUiRectPipeline();
         (void)createUiLinePipeline();
-        uiGeometryReady = uiRenderer.create(physicalDevice, device, renderPass, swapchainFormat);
+        uiGeometryReady = uiRenderer.create(deviceContext.physicalDevice(), deviceContext.device(), renderPass, swapchainFormat);
         return true;
     }
 
     [[nodiscard]] bool recreateSwapchain() {
         const ScopedCpuTiming timer(cpuTimings, &RenderCpuTimings::swapchainRecreateMs);
-        if (device == VK_NULL_HANDLE || ownerWindow == nullptr) {
+        if (deviceContext.device() == VK_NULL_HANDLE || ownerWindow == nullptr) {
             return false;
         }
 
         frameActive = false;
         materialTextureOwner.finishPendingUpload();
-        if (!vkOk(vkDeviceWaitIdle(device), "vkDeviceWaitIdle(recreateSwapchain)")) {
+        if (!vkOk(vkDeviceWaitIdle(deviceContext.device()), "vkDeviceWaitIdle(recreateSwapchain)")) {
             isReady = false;
             return false;
         }
@@ -4517,7 +4135,13 @@ VulkanBackend::~VulkanBackend() {
 }
 
 VulkanBackend::VulkanBackend(VulkanBackend&&) noexcept = default;
-VulkanBackend& VulkanBackend::operator=(VulkanBackend&&) noexcept = default;
+VulkanBackend& VulkanBackend::operator=(VulkanBackend&& other) noexcept {
+    if (this != &other) {
+        shutdown();
+        impl_ = std::move(other.impl_);
+    }
+    return *this;
+}
 
 bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearColor) {
     impl_->clearColor = clearColor;
@@ -4529,10 +4153,11 @@ bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearC
         return false;
     }
 
-    if (!impl_->createInstance() ||
-        !impl_->createSurface(window) ||
-        !impl_->selectPhysicalDevice() ||
-        !impl_->createLogicalDevice() ||
+    detail::VulkanPresentTiming* presentTiming = nullptr;
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    presentTiming = &impl_->presentTiming;
+#endif
+    if (!impl_->deviceContext.initialize(window, presentTiming) ||
         !impl_->createSwapchainResources(window) ||
         !impl_->createCommandPoolAndBuffers() ||
         !impl_->createSyncObjects() ||
@@ -4555,7 +4180,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     impl_->clearColor = frame.clearColor;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->device == VK_NULL_HANDLE || impl_->swapchain == VK_NULL_HANDLE) {
+    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE || impl_->swapchain == VK_NULL_HANDLE) {
         return;
     }
     auto& timings = impl_->cpuTimings;
@@ -4592,7 +4217,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     }
 
     const VkResult fenceResult = timeCpuCall(timings, &RenderCpuTimings::fenceWaitMs, [&] {
-        return vkWaitForFences(impl_->device, 1, &impl_->inFlight[impl_->currentFrame], VK_TRUE, UINT64_MAX);
+        return vkWaitForFences(impl_->deviceContext.device(), 1, &impl_->inFlight[impl_->currentFrame], VK_TRUE, UINT64_MAX);
     });
     if (!vkOk(fenceResult, "vkWaitForFences(frame)")) {
         impl_->isReady = false;
@@ -4601,9 +4226,9 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     }
     {
         const ScopedCpuTiming prepareTime(timings, &RenderCpuTimings::prepareMs);
-        if (frame.gpuTimingEnabled) impl_->gpuTimers.initialize(impl_->physicalDevice, impl_->device, impl_->graphicsFamily);
+        if (frame.gpuTimingEnabled) impl_->gpuTimers.initialize(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->deviceContext.graphicsFamily());
         if (impl_->frameCapture) impl_->frameCapture->retire(impl_->currentFrame);
-        impl_->gpuTimers.retire(impl_->device, impl_->currentFrame);
+        impl_->gpuTimers.retire(impl_->deviceContext.device(), impl_->currentFrame);
         impl_->processDeferredMeshDestroys();
         impl_->processMeshUploadQueue(32);
         impl_->processDynamicMeshUpdates();
@@ -4611,18 +4236,18 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->prepareMaterialTextures(frame);
         if (frame.camera3D.enabled && frame.debugView == RenderDebugView::Lit && frame.bloomStrength > 0.0F && !impl_->triedBloom) {
             impl_->triedBloom = true;
-            if (!(impl_->canReadSceneColor && impl_->bloom.create(impl_->physicalDevice, impl_->device, impl_->swapchainFormat,
+            if (!(impl_->canReadSceneColor && impl_->bloom.create(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->swapchainFormat,
                       impl_->swapchainExtent, kMaxFramesInFlight) && impl_->createRenderPass(true) && impl_->createFullscreenPipeline(true))) {
-                impl_->bloom.destroy(impl_->device);
+                impl_->bloom.destroy(impl_->deviceContext.device());
                 core::logWarning("render", "SDR bloom unavailable on this swapchain; continuing with the world pass");
             }
         }
-        (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->graphicsQueue);
+        (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->deviceContext.graphicsQueue());
     }
 
     const VkResult acquireResult = timeCpuCall(timings, &RenderCpuTimings::acquireMs, [&] {
         return vkAcquireNextImageKHR(
-            impl_->device, impl_->swapchain, UINT64_MAX, impl_->imageAvailable[impl_->currentFrame],
+            impl_->deviceContext.device(), impl_->swapchain, UINT64_MAX, impl_->imageAvailable[impl_->currentFrame],
             VK_NULL_HANDLE, &impl_->acquiredImageIndex);
     });
 
@@ -4678,10 +4303,10 @@ void VulkanBackend::endFrame() {
 
     const auto submit = [&] {
         return timeCpuCall(timings, &RenderCpuTimings::submitMs, [&] {
-            return vkQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, impl_->inFlight[impl_->currentFrame]);
+            return vkQueueSubmit(impl_->deviceContext.graphicsQueue(), 1, &submitInfo, impl_->inFlight[impl_->currentFrame]);
         });
     };
-    if (!vkOk(vkResetFences(impl_->device, 1, &impl_->inFlight[impl_->currentFrame]), "vkResetFences(frame)") ||
+    if (!vkOk(vkResetFences(impl_->deviceContext.device(), 1, &impl_->inFlight[impl_->currentFrame]), "vkResetFences(frame)") ||
         !vkOk(submit(), "vkQueueSubmit")) {
         // An unsuccessful submission cannot signal this fence.
         impl_->isReady = false;
@@ -4706,11 +4331,11 @@ void VulkanBackend::endFrame() {
     std::optional<detail::VulkanPresentTiming::Request> timingRequest;
     if (impl_->presentTiming.requested()) {
         timingRequest.emplace();
-        impl_->presentTiming.prepare(impl_->device, impl_->swapchain, submittedFrame, presentInfo, *timingRequest);
+        impl_->presentTiming.prepare(impl_->deviceContext.device(), impl_->swapchain, submittedFrame, presentInfo, *timingRequest);
     }
 #endif
     const VkResult presentResult = timeCpuCall(timings, &RenderCpuTimings::presentMs, [&] {
-        return vkQueuePresentKHR(impl_->presentQueue, &presentInfo);
+        return vkQueuePresentKHR(impl_->deviceContext.presentQueue(), &presentInfo);
     });
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     if (timingRequest) impl_->presentTiming.finish(*timingRequest, presentResult);
@@ -4741,7 +4366,7 @@ void VulkanBackend::endFrame() {
 
 void VulkanBackend::registerMeshResource(const MeshResourceView& resource) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->device == VK_NULL_HANDLE) {
+    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
     impl_->registerMeshResource(resource);
@@ -4754,7 +4379,7 @@ bool VulkanBackend::updateMeshResourceVertices(
     MeshResourceHandle handle,
     const assets::GltfMeshData& meshData) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->device == VK_NULL_HANDLE) {
+    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return false;
     }
     return impl_->queueDynamicMeshUpdate(handle, meshData);
@@ -4767,7 +4392,7 @@ bool VulkanBackend::updateMeshResourceVertices(
 
 bool VulkanBackend::supportsGpuSkinning() const {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->isReady && impl_->device != VK_NULL_HANDLE && impl_->ensureSkinningPipeline();
+    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->ensureSkinningPipeline();
 #else
     return false;
 #endif
@@ -4776,7 +4401,7 @@ bool VulkanBackend::supportsGpuSkinning() const {
 bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
                                               std::span<const animation::Mat4> palette) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->isReady && impl_->device != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
+    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
 #else
     (void)handle;
     (void)skinIndex;
@@ -4787,7 +4412,7 @@ bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::si
 
 void VulkanBackend::releaseMeshResource(MeshResourceHandle handle) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->device == VK_NULL_HANDLE) {
+    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
     impl_->releaseMeshResource(handle);
@@ -4820,8 +4445,8 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.skippedFrames = impl_->skippedFrameCount;
     stats.swapchainRecreateCount = impl_->swapchainRecreateCount;
     stats.swapchainExtentMismatchCount = impl_->swapchainExtentMismatchCount;
-    stats.debugObjectNameCount = impl_->debugObjectNameCount;
-    stats.debugRegionCount = impl_->debugRegionCount;
+    stats.debugObjectNameCount = impl_->deviceContext.debugObjectNameCount();
+    stats.debugRegionCount = impl_->deviceContext.debugRegionCount();
     stats.pipelineCreateAttemptCount = impl_->pipelineCreateAttemptCount;
     stats.pipelineCreateSuccessCount = impl_->pipelineCreateSuccessCount;
     stats.pipelineCreateFailureCount = impl_->pipelineCreateFailureCount;
@@ -4840,7 +4465,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastUiLineCount = impl_->lastUiLineCount;
     stats.lastUiTextCount = impl_->lastUiTextCount;
     stats.swapchainReady = impl_->isReady && impl_->swapchain != VK_NULL_HANDLE;
-    stats.debugLabelsAvailable = impl_->debugLabelsAvailable;
+    stats.debugLabelsAvailable = impl_->deviceContext.debugLabelsAvailable();
     stats.materialTexturesReady = impl_->materialTexturesReady;
     stats.residentMaterialImageCount = impl_->materialTextureOwner.residentImageCount();
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
@@ -4863,10 +4488,11 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
 }
 
 void VulkanBackend::shutdown() {
+    if (!impl_) return;
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (impl_->device != VK_NULL_HANDLE) {
+    if (impl_->deviceContext.device() != VK_NULL_HANDLE) {
         impl_->materialTextureOwner.finishPendingUpload();
-        const auto completion = vkDeviceWaitIdle(impl_->device);
+        const auto completion = vkDeviceWaitIdle(impl_->deviceContext.device());
         if (completion != VK_SUCCESS && completion != VK_ERROR_DEVICE_LOST) {
             std::fprintf(stderr, "Vulkan device idle during shutdown returned %d\n", static_cast<int>(completion));
         }
@@ -4875,7 +4501,7 @@ void VulkanBackend::shutdown() {
             for (auto& buffer : impl_->frameCapture->buffers) impl_->destroyBuffer(buffer);
             impl_->frameCapture.reset();
         }
-        impl_->gpuTimers.shutdown(impl_->device);
+        impl_->gpuTimers.shutdown(impl_->deviceContext.device());
     }
 
     impl_->destroySwapchainResources();
@@ -4887,41 +4513,28 @@ void VulkanBackend::shutdown() {
     impl_->materialTextureOwner.shutdown();
     impl_->materialTextureOwnerInitialized = false;
 
-    if (impl_->device != VK_NULL_HANDLE) {
+    if (impl_->deviceContext.device() != VK_NULL_HANDLE) {
         for (std::size_t index = 0; index < kMaxFramesInFlight; ++index) {
             if (impl_->imageAvailable[index] != VK_NULL_HANDLE) {
-                vkDestroySemaphore(impl_->device, impl_->imageAvailable[index], nullptr);
+                vkDestroySemaphore(impl_->deviceContext.device(), impl_->imageAvailable[index], nullptr);
                 impl_->imageAvailable[index] = VK_NULL_HANDLE;
             }
             if (impl_->inFlight[index] != VK_NULL_HANDLE) {
-                vkDestroyFence(impl_->device, impl_->inFlight[index], nullptr);
+                vkDestroyFence(impl_->deviceContext.device(), impl_->inFlight[index], nullptr);
                 impl_->inFlight[index] = VK_NULL_HANDLE;
             }
         }
 
         if (impl_->commandPool != VK_NULL_HANDLE) {
-            vkDestroyCommandPool(impl_->device, impl_->commandPool, nullptr);
+            vkDestroyCommandPool(impl_->deviceContext.device(), impl_->commandPool, nullptr);
             impl_->commandPool = VK_NULL_HANDLE;
         }
 
-        vkDestroyDevice(impl_->device, nullptr);
-        impl_->device = VK_NULL_HANDLE;
     }
 
-    if (impl_->surface != VK_NULL_HANDLE && impl_->instance != VK_NULL_HANDLE) {
-        vkDestroySurfaceKHR(impl_->instance, impl_->surface, nullptr);
-        impl_->surface = VK_NULL_HANDLE;
-    }
-
-    if (impl_->instance != VK_NULL_HANDLE) {
-        vkDestroyInstance(impl_->instance, nullptr);
-        impl_->instance = VK_NULL_HANDLE;
-    }
-
-    impl_->physicalDevice = VK_NULL_HANDLE;
+    // Retire all GPU children above before destroying device and surface.
+    impl_->deviceContext.shutdown();
     impl_->ownerWindow = nullptr;
-    impl_->graphicsQueue = VK_NULL_HANDLE;
-    impl_->presentQueue = VK_NULL_HANDLE;
     impl_->commandBuffers = {};
     impl_->currentFrame = 0;
     impl_->frameSerial = 0;
@@ -4937,8 +4550,6 @@ void VulkanBackend::shutdown() {
     impl_->skippedFrameCount = 0;
     impl_->swapchainRecreateCount = 0;
     impl_->swapchainExtentMismatchCount = 0;
-    impl_->debugObjectNameCount = 0;
-    impl_->debugRegionCount = 0;
     impl_->pipelineCreateAttemptCount = 0;
     impl_->pipelineCreateSuccessCount = 0;
     impl_->pipelineCreateFailureCount = 0;
@@ -4967,15 +4578,9 @@ void VulkanBackend::shutdown() {
     impl_->loggedWorldMeshSubmission = false;
     impl_->loggedTexturedViewModel = false;
     impl_->loggedUiSubmission = false;
-    impl_->debugUtilsRequested = false;
-    impl_->debugLabelsAvailable = false;
-    impl_->setDebugUtilsObjectName = nullptr;
-    impl_->cmdBeginDebugUtilsLabel = nullptr;
-    impl_->cmdEndDebugUtilsLabel = nullptr;
 #endif
 
     impl_->isReady = false;
-    impl_->selectedDeviceName = "none";
 }
 
 bool VulkanBackend::ready() const {
@@ -4983,7 +4588,11 @@ bool VulkanBackend::ready() const {
 }
 
 std::string_view VulkanBackend::deviceName() const {
-    return impl_->selectedDeviceName;
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    return impl_ ? impl_->deviceContext.deviceName() : std::string_view{"none"};
+#else
+    return "none";
+#endif
 }
 
 } // namespace novacore::render
