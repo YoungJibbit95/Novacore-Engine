@@ -1,5 +1,6 @@
 #include "novacore/physics/RigidBodyWorld.hpp"
 #include "novacore/physics/CharacterController.hpp"
+#include "character/BoxYawFrame.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -465,8 +466,9 @@ public:
     }
     void wakeNear(const StaticCollider& collider) {
         const auto padding = math::Vec3{0.05F,0.05F,0.05F};
-        const JPH::AABox bounds(vec(collider.center-collider.halfExtents-padding),
-            vec(collider.center+collider.halfExtents+padding));
+        const auto half = detail::character::BoxYawFrame(collider.yawDegrees).broadHalfExtents(collider.halfExtents);
+        const JPH::AABox bounds(vec(collider.center-half-padding),
+            vec(collider.center+half+padding));
         system->GetBodyInterface().ActivateBodiesInAABox(bounds,
             JPH::SpecifiedBroadPhaseLayerFilter(JPH::BroadPhaseLayer(1)),{});
     }
@@ -485,6 +487,7 @@ public:
             desc.motion = source.velocity.lengthSquared() > 0.000001F ? RigidBodyMotion::Kinematic : RigidBodyMotion::Static;
             desc.position = source.center;
             desc.halfExtents = source.halfExtents;
+            desc.rotation = detail::character::boxYawRotation(source.yawDegrees);
             desc.filter.layer = 0;
             if (!validate(desc,result.error) || !speedBounded(source.velocity,500.0F) || sources.contains(source.id) ||
                 (byId.contains(source.id) && !slots[byId.at(source.id)].canonical)) {
@@ -519,6 +522,7 @@ public:
             const bool changedShape = existing == byId.end() ||
                 !equal(slots[existing->second].source.halfExtents,pending.source.halfExtents) ||
                 slots[existing->second].source.rampDirection != pending.source.rampDirection ||
+                slots[existing->second].source.yawDegrees != pending.source.yawDegrees ||
                 slots[existing->second].desc.motion != pending.desc.motion;
             if (changedShape) {
                 const auto shape = pending.source.rampDirection == RampDirection::None ? makeShape(pending.desc) : makeRamp(pending.source);
@@ -546,9 +550,9 @@ public:
                     ++result.staticBodiesUpdated;
                 }
                 if (slot.desc.motion == RigidBodyMotion::Kinematic)
-                    system->GetBodyInterface().MoveKinematic(slot.native,vec(pending.source.center),JPH::Quat::sIdentity(),config.fixedDeltaSeconds);
+                    system->GetBodyInterface().MoveKinematic(slot.native,vec(pending.source.center),quat(pending.desc.rotation),config.fixedDeltaSeconds);
                 else if (!equal(slot.source.center,pending.source.center))
-                    system->GetBodyInterface().SetPositionAndRotation(slot.native,vec(pending.source.center),JPH::Quat::sIdentity(),JPH::EActivation::DontActivate);
+                    system->GetBodyInterface().SetPositionAndRotation(slot.native,vec(pending.source.center),quat(pending.desc.rotation),JPH::EActivation::DontActivate);
                 slot.source = pending.source;
             }
         }

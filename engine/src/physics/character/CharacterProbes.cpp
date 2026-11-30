@@ -31,6 +31,9 @@ using namespace detail::character;
         return result;
     }
 
+    const BoxYawFrame frame(collider.yawDegrees);
+    if (!frame.broadSweepMayOverlap(probe.position, probe.position, collider, probe.radius + probe.maxDistance)) return result;
+    probe.position = frame.localPoint(probe.position, collider.center);
     const float dx = distanceOutsideAabb1D(probe.position.x, minX(collider), maxX(collider));
     const float dz = distanceOutsideAabb1D(probe.position.z, minZ(collider), maxZ(collider));
     const float distance = std::sqrt((dx * dx) + (dz * dz));
@@ -59,9 +62,9 @@ using namespace detail::character;
     }
 
     result.hit = true;
-    result.point = {clampedX, probe.position.y, clampedZ};
-    result.normal = normal;
-    result.tangent = tangentForWallNormal(normal);
+    result.point = frame.worldPoint({clampedX, probe.position.y, clampedZ}, collider.center);
+    result.normal = frame.worldVector(normal);
+    result.tangent = tangentForWallNormal(result.normal);
     result.distance = std::max(0.0F, distance - probe.radius);
     result.kind = collider.kind;
     result.colliderId = collider.id;
@@ -76,6 +79,10 @@ using namespace detail::character;
     float maxDistance,
     float& outDistance,
     math::Vec3& outNormal) {
+    const BoxYawFrame frame(collider.yawDegrees);
+    if (!frame.broadSweepMayOverlap(origin, origin + direction*maxDistance, collider, expansion)) return false;
+    origin = frame.localPoint(origin, collider.center);
+    direction = frame.localVector(direction);
     constexpr float kEpsilon = 0.00001F;
     float tMin = 0.0F;
     float tMax = std::max(0.0F, maxDistance);
@@ -125,7 +132,7 @@ using namespace detail::character;
     if (normal.lengthSquared() <= 0.000001F) {
         normal = normalizeOrZero({-direction.x, 0.0F, -direction.z});
     }
-    outNormal = normal;
+    outNormal = frame.worldVector(normal);
     return tMax >= 0.0F && tMin <= maxDistance;
 }
 
@@ -151,7 +158,8 @@ using namespace detail::character;
         if (!verticalRangesOverlap(target.y + 0.04F, height - 0.08F, collider)) {
             continue;
         }
-        if (horizontalPointInsideExpanded(target, collider, radius * 0.85F)) {
+        if (collider.yawDegrees != 0.0F ? horizontalCircleOverlapsAabb(target, collider, radius * 0.85F) :
+            horizontalPointInsideExpanded(target, collider, radius * 0.85F)) {
             return false;
         }
     }
@@ -187,25 +195,26 @@ using namespace detail::character;
         return result;
     }
 
-    const auto hit = probe.position + (forward * distance);
+    const BoxYawFrame frame(collider.yawDegrees);
+    const auto hit = frame.localPoint(probe.position + (forward * distance), collider.center);
     const float inset = std::max(0.02F, probe.radius + probe.landingInset);
-    const auto desiredTarget = probe.position + (forward * (distance + inset));
-    const math::Vec3 target{
+    const auto desiredTarget = frame.localPoint(probe.position + (forward * (distance + inset)), collider.center);
+    const auto target = frame.worldPoint({
         clampToInset(desiredTarget.x, minX(collider), maxX(collider), probe.radius),
         topY,
         clampToInset(desiredTarget.z, minZ(collider), maxZ(collider), probe.radius),
-    };
+    }, collider.center);
 
     if (!mantleTargetHasClearance(colliders, collider, target, probe.radius, probe.height)) {
         return result;
     }
 
     result.hit = true;
-    result.obstaclePoint = {
+    result.obstaclePoint = frame.worldPoint({
         std::clamp(hit.x, minX(collider), maxX(collider)),
         topY,
         std::clamp(hit.z, minZ(collider), maxZ(collider)),
-    };
+    }, collider.center);
     result.targetPosition = target;
     result.normal = normal;
     result.distance = std::max(0.0F, distance - probe.radius);
