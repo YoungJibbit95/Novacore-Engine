@@ -147,6 +147,16 @@ The renderer executes at variable frequency; simulation always executes at a fix
 - Deferred destruction preserves GPU synchronization and teardown contracts.
 - Destruction order, fence waits, memory visibility, and frame indexing are preserved during extraction.
 
+## World Editor Tool Boundary
+
+The optional World Editor lives under tools/world_editor, with its own CMake
+source list and private app, document, ui, viewport, platform and tests modules.
+It consumes Novacore::Engine only, including public world persistence and camera
+projection APIs. Runtime world document types remain engine-owned and do not
+depend on editor state, UI, dialogs or game code. Game repositories own authored
+content, asset catalog semantics and runtime loading. Preserve the executable
+target/path and the native readiness and subprocess protocols during extraction.
+
 ## Adding New Engine Features
 
 Follow the Feature Development Rule above. Document ownership and dependency boundaries in this document or the relevant subsystem document before implementation.
