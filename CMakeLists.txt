@@ -21,6 +21,8 @@ option(NOVACORE_FETCH_SDL3 "Fetch and build SDL3 when no installed SDL3 package 
 option(NOVACORE_ENABLE_VULKAN "Enable Vulkan renderer backend when available" ON)
 option(NOVACORE_BUILD_SERVER "Build the NovaCore dedicated server executable" ON)
 option(NOVACORE_BUILD_SANDBOX "Build the standalone NovaCore engine sandbox executable" ON)
+option(NOVACORE_BUILD_WORLD_EDITOR "Build the optional native World Editor candidate" OFF)
+option(NOVACORE_REQUIRE_EDITOR_NATIVE "Fail editor configuration unless SDL3, Vulkan and glslc are available" OFF)
 option(NOVACORE_BUILD_TESTS "Build NovaCore contract and integration test suites" ON)
 option(NOVACORE_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 set(NOVACORE_SDL3_FETCH_TAG "release-3.2.22" CACHE STRING "SDL3 git tag used by the CMake FetchContent fallback")
@@ -51,52 +53,22 @@ function(novacore_copy_mingw_runtime target_name)
     endforeach()
 endfunction()
 
-add_library(novacore_engine
-    engine/src/animation/AnimationClip.cpp
-    engine/src/animation/AnimationRuntime.cpp
-    engine/src/animation/AnimationTypes.cpp
-    engine/src/animation/Skeleton.cpp
-    engine/src/assets/GltfAnimationBridge.cpp
-    engine/src/assets/GltfDocument.cpp
-    engine/src/assets/GltfMetadata.cpp
-    engine/src/assets/ImageDecoder.cpp
-    engine/src/assets/AssetManifest.cpp
-    engine/src/assets/AssetRegistry.cpp
-    engine/src/assets/AssetStreamer.cpp
-    engine/src/assets/AssetTypes.cpp
-    engine/src/world/WorldDocument.cpp
-    engine/src/core/Application.cpp
-    engine/src/core/Config.cpp
-    engine/src/core/ConfigDocument.cpp
-    engine/src/core/ConfigRegistry.cpp
-    engine/src/core/FixedStep.cpp
-    engine/src/core/Log.cpp
-    engine/src/ecs/World.cpp
-    engine/src/io/FileSystem.cpp
-    engine/src/net/BitStream.cpp
-    engine/src/net/Client.cpp
-    engine/src/net/LocalDatagram.cpp
-    engine/src/net/Loopback.cpp
-    engine/src/net/Protocol.cpp
-    engine/src/net/Server.cpp
-    engine/src/net/SnapshotReplication.cpp
-    engine/src/physics/CharacterController.cpp
-    engine/src/physics/MovementSimulation.cpp
-    engine/src/physics/PhysicsSystem.cpp
-    engine/src/platform/InputAction.cpp
-    engine/src/platform/Input.cpp
-    engine/src/platform/Window.cpp
-    engine/src/render/Mesh.cpp
-    engine/src/render/UiDrawData.cpp
-    engine/src/render/VulkanUiRenderer.cpp
-    engine/src/render/VulkanDirectionalShadowMap.cpp
-    engine/src/render/VulkanMaterialTextures.cpp
-    engine/src/render/SkyEnvironment.cpp
-    engine/src/render/Renderer.cpp
-    engine/src/render/VulkanBackend.cpp
-    engine/src/render/VulkanRuntime.cpp
-    engine/src/sandbox/EngineSandbox.cpp
-)
+add_library(novacore_engine STATIC)
+
+# Subsystem source organization. Each subsystem declares its own sources via
+# target_sources on the novacore_engine target. This keeps source lists
+# coherent, reviewable, and owned by the responsible subsystem directory.
+include(engine/src/core/CMakeLists.txt)
+include(engine/src/ecs/CMakeLists.txt)
+include(engine/src/platform/CMakeLists.txt)
+include(engine/src/io/CMakeLists.txt)
+include(engine/src/assets/CMakeLists.txt)
+include(engine/src/world/CMakeLists.txt)
+include(engine/src/animation/CMakeLists.txt)
+include(engine/src/render/CMakeLists.txt)
+include(engine/src/physics/CMakeLists.txt)
+include(engine/src/net/CMakeLists.txt)
+include(engine/src/sandbox/CMakeLists.txt)
 
 target_include_directories(novacore_engine
     PUBLIC
@@ -167,68 +139,8 @@ if(NOVACORE_ENABLE_VULKAN)
         set(NOVACORE_HAS_VULKAN 1)
         target_link_libraries(novacore_engine PUBLIC Vulkan::Vulkan)
 
-        if(Vulkan_GLSLC_EXECUTABLE)
-            set(NOVACORE_SHADER_SPV_FILES "")
-            foreach(shader_source IN ITEMS
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/debug_triangle.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/debug_triangle.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/sky.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/sky.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/contact_shadow.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/contact_shadow.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_line.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_line.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_mesh.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_box.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_shadowed.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_shadowed.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_shadowed.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_shadowed.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_shadowed.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_shadowed.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_environment.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_shadowed_environment.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_geometry.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_geometry.frag"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_rect.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_line.vert"
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_flat.frag"
-            )
-                get_filename_component(shader_name "${shader_source}" NAME)
-                set(shader_output "${NOVACORE_SHADER_BINARY_DIR}/${shader_name}.spv")
-                add_custom_command(
-                    OUTPUT "${shader_output}"
-                    COMMAND ${CMAKE_COMMAND} -E make_directory "${NOVACORE_SHADER_BINARY_DIR}"
-                    COMMAND "${Vulkan_GLSLC_EXECUTABLE}" -O "${shader_source}" -o "${shader_output}"
-                    DEPENDS "${shader_source}"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/box_geometry.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_vert.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_vert.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_frag.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/surface_inspection.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_data.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_sampling.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_frame.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_textures.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_direct_light.glsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_environment.glsl"
-                    VERBATIM
-                )
-                list(APPEND NOVACORE_SHADER_SPV_FILES "${shader_output}")
-            endforeach()
-
-            add_custom_target(novacore_shaders DEPENDS ${NOVACORE_SHADER_SPV_FILES})
-            add_dependencies(novacore_engine novacore_shaders)
-            message(STATUS "NovaCore Vulkan shader compilation enabled via ${Vulkan_GLSLC_EXECUTABLE}.")
-        else()
-            message(WARNING "Vulkan SDK was found, but glslc was not found. Vulkan backend will run without compiled debug shaders.")
-        endif()
+        include(cmake/Shaders.cmake)
+        novacore_configure_shaders()
     else()
         message(WARNING "Vulkan SDK was not found. Building with null renderer fallback.")
     endif()
@@ -255,70 +167,26 @@ if(NOVACORE_BUILD_SANDBOX)
     novacore_copy_mingw_runtime(novacore_engine_sandbox)
 endif()
 
+
+
+if(NOVACORE_BUILD_WORLD_EDITOR)
+    if(NOVACORE_REQUIRE_EDITOR_NATIVE AND (NOT NOVACORE_HAS_SDL3 OR NOT NOVACORE_HAS_VULKAN OR NOT Vulkan_GLSLC_EXECUTABLE))
+        message(FATAL_ERROR "Native editor requires SDL3, Vulkan and glslc")
+    endif()
+    add_executable(novacore_world_editor tools/world_editor/main.cpp)
+    target_link_libraries(novacore_world_editor PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_world_editor)
+endif()
+
 enable_testing()
+if(NOVACORE_BUILD_WORLD_EDITOR AND NOVACORE_BUILD_TESTS)
+    add_test(NAME novacore_world_editor_cpu COMMAND novacore_world_editor --self-test)
+    add_test(NAME novacore_world_editor_help COMMAND novacore_world_editor --help)
+endif()
 
 include(cmake/Physics.cmake)
 
-if(NOVACORE_BUILD_TESTS)
-    # Manual device fixture, run with the Vulkan SDK screenshot layer on a private test display.
-    add_executable(novacore_surface_inspection_probe EXCLUDE_FROM_ALL tests/surface_inspection_probe.cpp)
-    target_link_libraries(novacore_surface_inspection_probe PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_surface_inspection_probe)
-
-    add_executable(novacore_render_normal_tests tests/render_normal_tests.cpp)
-    target_link_libraries(novacore_render_normal_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_render_normal_tests)
-    add_test(NAME novacore_render_normal_tests COMMAND novacore_render_normal_tests)
-
-    add_executable(novacore_render_projection_tests tests/render_projection_tests.cpp)
-    target_link_libraries(novacore_render_projection_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_render_projection_tests)
-    add_test(NAME novacore_render_projection_tests COMMAND novacore_render_projection_tests)
-
-    add_executable(novacore_directional_shadow_tests tests/directional_shadow_tests.cpp)
-    target_link_libraries(novacore_directional_shadow_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_directional_shadow_tests)
-    add_test(NAME novacore_directional_shadow_tests COMMAND novacore_directional_shadow_tests)
-
-    add_executable(novacore_gltf_material_texture_tests tests/gltf_material_texture_tests.cpp)
-    target_link_libraries(novacore_gltf_material_texture_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_gltf_material_texture_tests)
-    add_test(NAME novacore_gltf_material_texture_tests COMMAND novacore_gltf_material_texture_tests)
-    add_executable(novacore_sky_environment_tests tests/sky_environment_tests.cpp)
-    target_link_libraries(novacore_sky_environment_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_sky_environment_tests)
-    add_test(NAME novacore_sky_environment_tests COMMAND novacore_sky_environment_tests)
-
-    add_executable(novacore_smoke_tests tests/novacore_smoke_tests.cpp)
-    target_link_libraries(novacore_smoke_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_smoke_tests)
-    add_test(NAME novacore_smoke_tests COMMAND novacore_smoke_tests)
-
-    add_executable(novacore_world_document_tests tests/world_document_tests.cpp)
-    target_link_libraries(novacore_world_document_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_world_document_tests)
-    add_test(NAME novacore_world_document_tests COMMAND novacore_world_document_tests)
-
-    add_executable(novacore_animation_runtime_tests tests/animation_runtime_tests.cpp)
-    target_link_libraries(novacore_animation_runtime_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_animation_runtime_tests)
-    add_test(NAME novacore_animation_runtime_tests COMMAND novacore_animation_runtime_tests)
-
-    add_executable(novacore_gltf_animation_import_tests tests/gltf_animation_import_tests.cpp)
-    target_link_libraries(novacore_gltf_animation_import_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_gltf_animation_import_tests)
-    add_test(NAME novacore_gltf_animation_import_tests COMMAND novacore_gltf_animation_import_tests)
-
-    add_executable(novacore_netcode_tests tests/netcode_tests.cpp)
-    target_link_libraries(novacore_netcode_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_netcode_tests)
-    add_test(NAME novacore_netcode_tests COMMAND novacore_netcode_tests)
-
-    add_executable(novacore_physics_kcc_tests tests/physics_kcc_tests.cpp)
-    target_link_libraries(novacore_physics_kcc_tests PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_physics_kcc_tests)
-    add_test(NAME novacore_physics_kcc_tests COMMAND novacore_physics_kcc_tests)
-endif()
+include(cmake/Tests.cmake)
 
 include(CMakePackageConfigHelpers)
 install(FILES third_party/stb/LICENSE third_party/stb/README.md DESTINATION share/Novacore/licenses/stb)
