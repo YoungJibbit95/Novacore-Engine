@@ -1,4 +1,5 @@
 #include "VulkanDeviceCapabilities.hpp"
+#include "VulkanEnumeration.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
@@ -12,6 +13,23 @@
 namespace novacore::render::detail {
 
 namespace {
+
+template <typename Item, typename Query>
+[[nodiscard]] std::optional<std::vector<Item>> enumerateChecked(std::string_view label, Query&& query) {
+    bool failed = false;
+    auto result = enumerateVulkanItems<Item>([&](std::uint32_t* count, Item* items) {
+        const VkResult status = query(count, items);
+        if (status == VK_SUCCESS) return EnumerationStatus::Complete;
+        if (status == VK_INCOMPLETE) return EnumerationStatus::Incomplete;
+        (void)vkOk(status, label);
+        failed = true;
+        return EnumerationStatus::Failed;
+    });
+    if (!result && !failed) {
+        core::logWarning("render", std::string(label) + " did not return a complete valid snapshot");
+    }
+    return result;
+}
 
 struct QueueFamilySelection final {
     std::optional<std::uint32_t> graphics;
@@ -35,8 +53,10 @@ struct QueueFamilySelection final {
 [[nodiscard]] QueueFamilySelection findQueueFamilies(VkPhysicalDevice device, VkSurfaceKHR surface) {
     std::uint32_t familyCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(device, &familyCount, nullptr);
+    if (familyCount == 0) return {};
     std::vector<VkQueueFamilyProperties> families(familyCount);
     vkGetPhysicalDeviceQueueFamilyProperties(device, &familyCount, families.data());
+    if (familyCount > families.size()) return {};
 
     QueueFamilySelection selection{};
     for (std::uint32_t index = 0; index < familyCount; ++index) {
@@ -45,7 +65,10 @@ struct QueueFamilySelection final {
         }
 
         VkBool32 supportsPresent = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(device, index, surface, &supportsPresent);
+        if (!vkOk(vkGetPhysicalDeviceSurfaceSupportKHR(device, index, surface, &supportsPresent),
+                  "vkGetPhysicalDeviceSurfaceSupportKHR")) {
+            return {};
+        }
         if (supportsPresent == VK_TRUE) {
             selection.present = index;
         }
@@ -58,12 +81,13 @@ struct QueueFamilySelection final {
 }
 
 [[nodiscard]] bool hasRequiredDeviceExtensions(VkPhysicalDevice device) {
-    std::uint32_t extensionCount = 0;
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
-    std::vector<VkExtensionProperties> extensions(extensionCount);
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, extensions.data());
+    const auto extensions = enumerateChecked<VkExtensionProperties>("vkEnumerateDeviceExtensionProperties",
+        [device](std::uint32_t* count, VkExtensionProperties* items) {
+            return vkEnumerateDeviceExtensionProperties(device, nullptr, count, items);
+        });
+    if (!extensions) return false;
 
-    for (const auto& extension : extensions) {
+    for (const auto& extension : *extensions) {
         if (std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
             return true;
         }
@@ -74,18 +98,14 @@ struct QueueFamilySelection final {
 } // namespace
 
 [[nodiscard]] bool hasInstanceExtension(std::string_view name) {
-    std::uint32_t extensionCount = 0;
-    if (vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr) != VK_SUCCESS || extensionCount == 0) {
-        return false;
-    }
-
-    std::vector<VkExtensionProperties> extensions(extensionCount);
-    if (vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, extensions.data()) != VK_SUCCESS) {
-        return false;
-    }
+    const auto extensions = enumerateChecked<VkExtensionProperties>("vkEnumerateInstanceExtensionProperties",
+        [](std::uint32_t* count, VkExtensionProperties* items) {
+            return vkEnumerateInstanceExtensionProperties(nullptr, count, items);
+        });
+    if (!extensions) return false;
 
     return std::ranges::any_of(
-        extensions,
+        *extensions,
         [name](const VkExtensionProperties& extension) {
             return name == extension.extensionName;
         });
@@ -93,37 +113,37 @@ struct QueueFamilySelection final {
 
 [[nodiscard]] SwapchainSupport querySwapchainSupport(VkPhysicalDevice device, VkSurfaceKHR surface) {
     SwapchainSupport support{};
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &support.capabilities);
+    if (!vkOk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &support.capabilities),
+              "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) return {};
 
-    std::uint32_t formatCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr);
-    support.formats.resize(formatCount);
-    if (formatCount > 0) {
-        vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, support.formats.data());
-    }
+    auto formats = enumerateChecked<VkSurfaceFormatKHR>("vkGetPhysicalDeviceSurfaceFormatsKHR",
+        [device, surface](std::uint32_t* count, VkSurfaceFormatKHR* items) {
+            return vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, count, items);
+        });
+    if (!formats) return {};
 
-    std::uint32_t presentModeCount = 0;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr);
-    support.presentModes.resize(presentModeCount);
-    if (presentModeCount > 0) {
-        vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, support.presentModes.data());
-    }
+    auto modes = enumerateChecked<VkPresentModeKHR>("vkGetPhysicalDeviceSurfacePresentModesKHR",
+        [device, surface](std::uint32_t* count, VkPresentModeKHR* items) {
+            return vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, count, items);
+        });
+    if (!modes) return {};
+
+    support.formats = std::move(*formats);
+    support.presentModes = std::move(*modes);
     return support;
 }
 
 [[nodiscard]] std::optional<PhysicalDeviceSelection> selectPhysicalDevice(
     VkInstance instance, VkSurfaceKHR surface) {
-    std::uint32_t deviceCount = 0;
-    if (!vkOk(vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr), "vkEnumeratePhysicalDevices")) {
-        return std::nullopt;
-    }
-    if (deviceCount == 0) {
+    const auto devices = enumerateChecked<VkPhysicalDevice>("vkEnumeratePhysicalDevices",
+        [instance](std::uint32_t* count, VkPhysicalDevice* items) {
+            return vkEnumeratePhysicalDevices(instance, count, items);
+        });
+    if (!devices) return std::nullopt;
+    if (devices->empty()) {
         core::logWarning("render", "No Vulkan physical devices found");
         return std::nullopt;
     }
-
-    std::vector<VkPhysicalDevice> devices(deviceCount);
-    vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
 
     int bestScore = -1;
     VkPhysicalDevice bestDevice = VK_NULL_HANDLE;
@@ -131,7 +151,8 @@ struct QueueFamilySelection final {
     std::string bestName;
     std::string bestType;
 
-    for (const auto candidate : devices) {
+    for (const auto candidate : *devices) {
+        if (candidate == VK_NULL_HANDLE) continue;
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(candidate, &properties);
 

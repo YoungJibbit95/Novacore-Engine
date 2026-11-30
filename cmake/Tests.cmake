@@ -8,6 +8,9 @@ endif()
 
 # --- Rendering tests ---
 
+add_executable(novacore_vulkan_enumeration_tests tests/vulkan_enumeration_tests.cpp)
+add_test(NAME novacore_vulkan_enumeration_tests COMMAND novacore_vulkan_enumeration_tests)
+
 # Manual device fixture, run with the Vulkan SDK screenshot layer on a private test display.
 add_executable(novacore_surface_inspection_probe EXCLUDE_FROM_ALL tests/surface_inspection_probe.cpp)
 target_link_libraries(novacore_surface_inspection_probe PRIVATE novacore_engine)
