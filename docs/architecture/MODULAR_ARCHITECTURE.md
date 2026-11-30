@@ -245,3 +245,11 @@ Record before and after:
 - Runtime performance for affected subsystems
 
 Do not use file count as the primary success metric. Do not sacrifice runtime performance, readability, or coherent ownership merely to reduce lines per file.
+
+## Studio UI and input ownership
+
+The editor-local input module owns configurable chords, context routing and shared
+commands. The optional docked UI lives in tools/world_editor/ui/studio; it uses
+public UiDrawData and a pinned editor-only Dear ImGui dependency. SDL event
+observation is isolated in the tool platform module. Runtime and game binaries
+do not link ImGui. Follow the Studio production plan in studio/STUDIO_PRODUCTION_PLAN.md.

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 
 namespace novacore::platform { class InputSnapshot; }
 namespace novacore::render { struct RenderFrameInfo; }
@@ -17,12 +18,13 @@ struct Rect {
 };
 struct Layout {
     float w, h, s, left, right, top, bottom;
+    std::optional<Rect> viewportOverride;
     explicit Layout(unsigned width, unsigned height)
         : w(static_cast<float>(width)), h(static_cast<float>(height)),
           s(std::clamp(std::min(w / 1280, h / 720), 1.0F, 2.0F)),
           left(std::min(200 * s, w * 0.23F)), right(std::min(244 * s, w * 0.28F)),
           top(70 * s), bottom(36 * s) {}
-    Rect viewport() const { return {left, top, w - left - right, h - top - bottom}; }
+    Rect viewport() const { return viewportOverride.value_or(Rect{left, top, w - left - right, h - top - bottom}); }
     Rect add() const { return {8*s, 36*s, 112*s, 26*s}; }
     Rect save() const { return {128*s, 36*s, 96*s, 26*s}; }
     Rect reload() const { return {232*s, 36*s, 112*s, 26*s}; }

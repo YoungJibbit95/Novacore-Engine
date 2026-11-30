@@ -1,5 +1,6 @@
 #include "ui/EditorPanels.hpp"
 #include "document/EditorSession.hpp"
+#include "input/EditorCommands.hpp"
 #include "novacore/platform/InputAction.hpp"
 #include "novacore/render/Renderer.hpp"
 #include <array>
@@ -82,20 +83,16 @@ void numericInput(EditorSession& e,const platform::InputSnapshot& input) {
 
 bool clickPanels(EditorSession& e,const Layout& l,float x,float y) {
     e.numericRow.reset();
-    if (l.add().contains(x,y)) { e.addBox(); return true; }
-    if (l.duplicate().contains(x,y)) { e.duplicateObject(); return true; }
-    if (l.erase().contains(x,y)) { e.deleteObject(); return true; }
-    if (l.undo().contains(x,y)) { e.undo(); return true; }
-    if (l.redo().contains(x,y)) { e.redo(); return true; }
-    if (l.open().contains(x,y)) { e.request=FileRequest::Open; return true; }
-    if (l.saveAs().contains(x,y)) { e.request=FileRequest::SaveAs; return true; }
+    if (l.add().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::AddBox); return true; }
+    if (l.duplicate().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Duplicate); return true; }
+    if (l.erase().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Delete); return true; }
+    if (l.undo().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Undo); return true; }
+    if (l.redo().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Redo); return true; }
+    if (l.open().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Open); return true; }
+    if (l.saveAs().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::SaveAs); return true; }
     if (l.play().contains(x,y)) { e.request=FileRequest::Play; return true; }
-    if (l.save().contains(x,y)) {
-        if (e.output.empty()) e.request=FileRequest::SaveAs;
-        else (void)e.save();
-        return true;
-    }
-    if (l.reload().contains(x,y)) { e.reload(); return true; }
+    if (l.save().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Save); return true; }
+    if (l.reload().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Reload); return true; }
     if (l.prev().contains(x,y)) { e.firstRow = e.firstRow > l.capacity() ? e.firstRow-l.capacity() : 0; return true; }
     if (l.next().contains(x,y)) {
         if (l.capacity() && e.firstRow+l.capacity()<e.doc.objects.size()) e.firstRow+=l.capacity();
@@ -167,7 +164,6 @@ void drawPanels(render::RenderFrameInfo& f,const EditorSession& e,const Layout& 
     } else text(f,ix,112*s,1.5F*s,"SELECT AN OBJECT",muted);
     text(f,8*s,l.h-l.bottom+5*s,1.0F*s,e.status,textColor,
         static_cast<std::size_t>(std::max(0.0F,std::floor((l.w-16*s)/(6*s)))));
-    text(f,8*s,l.h-l.bottom+20*s,1.0F*s,"RMB FLY | LMB SELECT / DRAG AXIS TIP | CLICK VALUE TO TYPE | SAVE BEFORE PLAY",muted);
 }
 
 } // namespace novacore::editor

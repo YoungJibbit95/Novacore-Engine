@@ -1,5 +1,6 @@
 #include "platform/EditorPlatform.hpp"
 #include "document/EditorSession.hpp"
+#include "input/EditorKeymap.hpp"
 #include "project/PlaytestLaunch.hpp"
 #include "novacore/platform/Window.hpp"
 #if NOVACORE_HAS_SDL3
@@ -16,26 +17,66 @@ namespace novacore::editor {
 using namespace world;
 using math::Vec3;
 
-NativeInput nativeInput(platform::Window& window) {
+NativeInput nativeInput(platform::Window& window,platform::InputSnapshot& keys) {
     NativeInput n;
+    keys.beginFrame();
 #if NOVACORE_HAS_SDL3
     auto* handle=static_cast<SDL_Window*>(window.nativeHandle());
-    if (!handle) return n;
+    if (!handle) { keys.clear(); return n; }
     const auto flags=SDL_GetWindowFlags(handle);
     n.focused=(flags&SDL_WINDOW_INPUT_FOCUS)!=0;
     n.minimized=(flags&SDL_WINDOW_MINIMIZED)!=0;
+    n.relative=SDL_GetWindowRelativeMouseMode(handle);
     int w=0,h=0,pw=0,ph=0;
-    if (!SDL_GetWindowSize(handle,&w,&h) || !SDL_GetWindowSizeInPixels(handle,&pw,&ph)) return n;
+    if (!SDL_GetWindowSize(handle,&w,&h) || !SDL_GetWindowSizeInPixels(handle,&pw,&ph)) {
+        keys.clear(); return n;
+    }
     n.width=static_cast<unsigned>(std::max(w,0)); n.height=static_cast<unsigned>(std::max(h,0));
     n.pixelWidth=static_cast<unsigned>(std::max(pw,0)); n.pixelHeight=static_cast<unsigned>(std::max(ph,0));
     const auto mouse=SDL_GetMouseState(&n.mouseX,&n.mouseY);
-    n.left=(mouse&SDL_BUTTON_LMASK)!=0; n.right=(mouse&SDL_BUTTON_RMASK)!=0;
-    const auto* keys=SDL_GetKeyboardState(nullptr);
-    n.forward=static_cast<float>(keys[SDL_SCANCODE_W])-static_cast<float>(keys[SDL_SCANCODE_S]);
-    n.strafe=static_cast<float>(keys[SDL_SCANCODE_D])-static_cast<float>(keys[SDL_SCANCODE_A]);
-    n.vertical=static_cast<float>(keys[SDL_SCANCODE_E])-static_cast<float>(keys[SDL_SCANCODE_Q]);
+    n.left=(mouse&SDL_BUTTON_LMASK)!=0;
+    if (!n.focused || n.minimized) { keys.clear(); return n; }
+
+    // Sample actual held keys so a missed key-up during focus loss cannot
+    // leave a stuck editor shortcut. Use logical letters (QWERTZ included).
+    // The engine snapshot remains the source of per-frame mouse deltas and
+    // short non-modifier taps delivered within one event poll.
+    int count=0;
+    const auto* keyboard=SDL_GetKeyboardState(&count);
+    const auto down=[&](SDL_Scancode sc) {
+        return keyboard && sc!=SDL_SCANCODE_UNKNOWN && static_cast<int>(sc)<count && keyboard[sc];
+    };
+    using K=platform::InputControlKind;
+    constexpr auto device=platform::InputDeviceKind::KeyboardMouse;
+    const auto& events=window.inputSnapshot();
+    auto button=[&](unsigned code,bool held,bool shortTap=false) {
+        const platform::InputControl control{K::KeyboardKey,static_cast<std::uint16_t>(code)};
+        if (!held && shortTap && events.wasPressed(control) && events.wasReleased(control))
+            keys.setButton(control,true,device);
+        keys.setButton(control,held,device);
+    };
+    auto logical=[&](unsigned code,SDL_Keycode sdl,bool extra=false) {
+        button(code,down(SDL_GetScancodeFromKey(sdl,nullptr))||extra,true);
+    };
+    for (unsigned i=0;i<26;++i) logical('A'+i,SDLK_A+i);
+    for (unsigned i=0;i<10;++i) {
+        const auto keypad=i==0?SDL_SCANCODE_KP_0:static_cast<SDL_Scancode>(SDL_SCANCODE_KP_1+i-1);
+        logical('0'+i,SDLK_0+i,down(keypad));
+    }
+    logical(32,SDLK_SPACE); logical(13,SDLK_RETURN,down(SDL_SCANCODE_KP_ENTER));
+    logical(8,SDLK_BACKSPACE); logical(keyEscape,SDLK_ESCAPE);
+    logical(keyDelete,SDLK_DELETE); logical(keyF1,SDLK_F1);
+    logical('.',SDLK_PERIOD,down(SDL_SCANCODE_KP_PERIOD));
+    logical('-',SDLK_MINUS,down(SDL_SCANCODE_KP_MINUS));
+    button(keyShift,down(SDL_SCANCODE_LSHIFT)||down(SDL_SCANCODE_RSHIFT));
+    button(keyCtrl,down(SDL_SCANCODE_LCTRL)||down(SDL_SCANCODE_RCTRL));
+    button(keyAlt,down(SDL_SCANCODE_LALT)||down(SDL_SCANCODE_RALT));
+    button(keySuper,down(SDL_SCANCODE_LGUI)||down(SDL_SCANCODE_RGUI));
+    keys.setButton({K::MouseButton,3},(mouse&SDL_BUTTON_RMASK)!=0,device);
+    keys.setAxis({K::MouseAxis,0},events.axisValue({K::MouseAxis,0}),device);
+    keys.setAxis({K::MouseAxis,1},events.axisValue({K::MouseAxis,1}),device);
 #else
-    (void)window;
+    (void)window; keys.clear();
 #endif
     return n;
 }

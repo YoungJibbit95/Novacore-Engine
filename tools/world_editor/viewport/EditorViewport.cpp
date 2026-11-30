@@ -58,7 +58,7 @@ bool hitAxis(EditorSession& e,const render::RenderCamera3D& c,const Layout& l,fl
     return false;
 }
 
-render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l) {
+render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l,bool legacyPanels) {
     render::RenderFrameInfo f;
     f.clearColor={0.12F,0.15F,0.20F,1}; f.camera3D=camera;
     f.lighting.ambientIntensity=0.52F;
@@ -85,7 +85,7 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
         f.debugLines.push_back({a.x,a.y,a.x+a.dx,a.y+a.dy,a.color});
         f.debugRects.push_back({a.x+a.dx-4*l.s,a.y+a.dy-4*l.s,8*l.s,8*l.s,a.color});
     }
-    drawPanels(f,e,l);
+    if (legacyPanels) drawPanels(f,e,l);
     return f;
 }
 

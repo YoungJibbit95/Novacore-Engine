@@ -921,3 +921,11 @@ PR after its native RmlUi build. No gameplay, PBR, lighting or weapon changes.
   passed root review; no remaining actionable source/lifetime finding. Hosted
   checks run on the final PR head. The exact combined consumer and actual
   device/visual/timing/fault-injection gates remain open. No automatic merge.
+
+## 2026-11-30 Studio docking candidate reconciliation
+
+- #44 is present on main. #48 was merged to its dependency branch, but its keybind
+  files are not yet present in main. #55 preserves those exact input changes and
+  adds the opt-in Studio shell, using main as the tree baseline and retaining the
+  previous candidate history. No private renderer or gameplay changes. Exact
+  head engine and game CI, independent review and physical GPU gates required.
