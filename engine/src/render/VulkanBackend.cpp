@@ -3497,7 +3497,13 @@ VulkanBackend::~VulkanBackend() {
 }
 
 VulkanBackend::VulkanBackend(VulkanBackend&&) noexcept = default;
-VulkanBackend& VulkanBackend::operator=(VulkanBackend&&) noexcept = default;
+VulkanBackend& VulkanBackend::operator=(VulkanBackend&& other) noexcept {
+    if (this != &other) {
+        shutdown();
+        impl_ = std::move(other.impl_);
+    }
+    return *this;
+}
 
 bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearColor) {
     impl_->clearColor = clearColor;
@@ -3755,6 +3761,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
 }
 
 void VulkanBackend::shutdown() {
+    if (!impl_) return;
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     if (impl_->device != VK_NULL_HANDLE) {
         impl_->materialTextureOwner.finishPendingUpload();
