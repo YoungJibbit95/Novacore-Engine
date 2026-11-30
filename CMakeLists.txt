@@ -98,6 +98,13 @@ add_library(novacore_engine
     engine/src/render/VulkanDiagnostics.cpp
     engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
     engine/src/render/vulkan/device/VulkanDeviceContext.cpp
+    engine/src/render/ShaderModule.cpp
+    engine/src/render/vulkan/pipelines/SkyPipelines.cpp
+    engine/src/render/vulkan/pipelines/ShadowPipelines.cpp
+    engine/src/render/vulkan/pipelines/WorldGeometryPipelines.cpp
+    engine/src/render/vulkan/pipelines/MeshPipelines.cpp
+    engine/src/render/vulkan/pipelines/UiPipelines.cpp
+    engine/src/render/vulkan/pipelines/SkinningPipeline.cpp
     engine/src/render/VulkanRuntime.cpp
     engine/src/sandbox/EngineSandbox.cpp
 )
@@ -273,6 +280,10 @@ enable_testing()
 include(cmake/Physics.cmake)
 
 if(NOVACORE_BUILD_TESTS)
+    add_executable(novacore_studio_pipeline_probe EXCLUDE_FROM_ALL tests/studio_pipeline_probe.cpp)
+    target_link_libraries(novacore_studio_pipeline_probe PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_studio_pipeline_probe)
+
     add_executable(novacore_vulkan_enumeration_tests tests/vulkan_enumeration_tests.cpp)
     novacore_copy_mingw_runtime(novacore_vulkan_enumeration_tests)
     add_test(NAME novacore_vulkan_enumeration_tests COMMAND novacore_vulkan_enumeration_tests)
