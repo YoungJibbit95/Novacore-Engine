@@ -41,6 +41,35 @@ bool readback(VulkanDeviceContext& context, VkCommandPool pool, const GpuBuffer&
     return ok;
 }
 
+// An impossible destination budget must not allocate staging, grow the cache,
+// submit work, or publish a destination, on either the cold or warm path.
+bool rejectsWithoutUploadWork(VulkanBufferUploader& uploader, VulkanDeviceContext& context,
+                              VkCommandPool pool, const std::vector<std::uint32_t>& data,
+                              VkBufferUsageFlags usage, VkDeviceSize limit) {
+    const auto before = uploader.counters();
+    const auto commandsBefore = uploader.commandCounters();
+    const auto cacheBefore = uploader.cachedBytes();
+    GpuBuffer destination{};
+    const bool rejected = !uploader.upload(context, pool, data.data(),
+        data.size() * sizeof(data.front()), usage, destination, limit);
+    const auto after = uploader.counters();
+    const auto commandsAfter = uploader.commandCounters();
+    const bool valid = rejected && destination.buffer == VK_NULL_HANDLE &&
+        destination.memory == VK_NULL_HANDLE && destination.persistentMapping == nullptr &&
+        destination.size == 0 && destination.allocationBytes == 0 &&
+        uploader.cachedBytes() == cacheBefore &&
+        after.uploads == before.uploads && after.uploadedBytes == before.uploadedBytes &&
+        after.stagingAllocations == before.stagingAllocations &&
+        after.stagingAllocatedBytes == before.stagingAllocatedBytes &&
+        after.peakLiveStagingBytes == before.peakLiveStagingBytes &&
+        commandsAfter.commandAllocations == commandsBefore.commandAllocations &&
+        commandsAfter.submissions == commandsBefore.submissions &&
+        commandsAfter.fenceWaits == commandsBefore.fenceWaits &&
+        commandsAfter.queueIdleFallbacks == commandsBefore.queueIdleFallbacks;
+    destroyGpuBuffer(context, destination);
+    return valid;
+}
+
 Measurement measure(VulkanDeviceContext& context, VkCommandPool pool, VkDeviceSize cache) {
     VulkanBufferUploader uploader(cache);
     Measurement result{};
@@ -49,7 +78,8 @@ Measurement measure(VulkanDeviceContext& context, VkCommandPool pool, VkDeviceSi
     constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     double elapsed = 0;
     std::array<double, samples> durations{};
-    bool ok = true;
+    bool ok = rejectsWithoutUploadWork(uploader, context, pool, data, usage, 0) &&
+        rejectsWithoutUploadWork(uploader, context, pool, data, usage, 1);
     for (std::uint32_t i = 0; ok && i < samples; ++i) {
         for (std::size_t j = 0; j < data.size(); ++j) data[j] = (i * 1315423911U) ^ static_cast<std::uint32_t>(j);
         GpuBuffer destination{};
@@ -67,16 +97,14 @@ Measurement measure(VulkanDeviceContext& context, VkCommandPool pool, VkDeviceSi
     result.medianMs = (durations[11] + durations[12]) * 0.5;
     result.p95Ms = durations[22]; // nearest-rank p95 for 24 samples
     if (ok) {
-        GpuBuffer rejected{};
-        ok = !uploader.upload(context, pool, data.data(), data.size() * sizeof(data.front()),
-                             usage, rejected, 1) &&
-            rejected.buffer == VK_NULL_HANDLE && rejected.memory == VK_NULL_HANDLE;
-        destroyGpuBuffer(context, rejected);
+        ok = rejectsWithoutUploadWork(uploader, context, pool, data, usage,
+                                      data.size() * sizeof(data.front()) - 1);
         // Oversized requests must not grow retained storage.
         if (ok && cache) {
             data.resize(static_cast<std::size_t>(cache / sizeof(data.front()) + 1), 0xCAFEF00DU);
             GpuBuffer large{};
-            ok = uploader.upload(context, pool, data.data(), data.size() * sizeof(data.front()),
+            ok = rejectsWithoutUploadWork(uploader, context, pool, data, usage, cache) &&
+                 uploader.upload(context, pool, data.data(), data.size() * sizeof(data.front()),
                                  usage, large) && uploader.cachedBytes() <= cache &&
                  readback(context, pool, large, data);
             destroyGpuBuffer(context, large);
