@@ -8,6 +8,11 @@ endif()
 
 # --- Rendering tests ---
 
+add_executable(novacore_vulkan_backend_lifetime_tests tests/vulkan_backend_lifetime_tests.cpp)
+target_link_libraries(novacore_vulkan_backend_lifetime_tests PRIVATE novacore_engine)
+novacore_copy_mingw_runtime(novacore_vulkan_backend_lifetime_tests)
+add_test(NAME novacore_vulkan_backend_lifetime_tests COMMAND novacore_vulkan_backend_lifetime_tests)
+
 add_executable(novacore_vulkan_enumeration_tests tests/vulkan_enumeration_tests.cpp)
 novacore_copy_mingw_runtime(novacore_vulkan_enumeration_tests)
 add_test(NAME novacore_vulkan_enumeration_tests COMMAND novacore_vulkan_enumeration_tests)
