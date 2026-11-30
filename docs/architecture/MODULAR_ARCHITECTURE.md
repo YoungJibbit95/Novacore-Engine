@@ -111,6 +111,20 @@ Test targets are organized by subsystem under `tests/`.
 | Net | `engine/src/net`, `engine/include/novacore/net` | Client, Server, BitStream, Protocol, LocalDatagram, Loopback, SequenceBuffer, SnapshotReplication, Reconciliation, InterpolationBuffer, Types | Client.cpp, Server.cpp, BitStream.cpp, Protocol.cpp, LocalDatagram.cpp, Loopback.cpp, SnapshotReplication.cpp |
 | Sandbox | `engine/src/sandbox`, `engine/include/novacore/sandbox` | EngineSandbox | EngineSandbox.cpp |
 
+## Renderer capability boundary
+
+The first Phase B slice introduces a private capability-discovery module at
+`engine/src/render/vulkan/device/VulkanDeviceCapabilities.{hpp,cpp}`. It owns
+instance-extension queries, queue-family discovery, device eligibility and
+ranking, and surface capability/format/present-mode queries. Its selection
+result contains borrowed handles and values only, not backend state. The
+backend still owns instance, surface, device, queues and their destruction.
+Do not move those lifetimes or the studio's pending feature negotiation into
+this module without a separately validated ownership design.
+
+See `docs/recovery/PROGRESS.md` for exact implementation revisions, integration
+status, verification evidence and the next executable package.
+
 ## Public and Private API Boundaries
 
 Public headers (`engine/include/novacore/`):
