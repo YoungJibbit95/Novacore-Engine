@@ -6,11 +6,12 @@ InputIntent InputRouting::update(const EditorKeymap& bindings,
     const platform::InputSnapshot& keys,const InputContext& c) {
     InputIntent intent;
     const bool held=bindings.cameraHeld(keys);
-    const bool fresh=held&&!previousHold_;
+    const bool trigger=bindings.cameraTriggerDown(keys);
+    const bool fresh=trigger&&!previousHold_;
     const bool click=c.leftDown&&!previousLeft_;
     const bool armed=c.available&&previousAvailable_;
     const bool escape=keys.wasPressed({platform::InputControlKind::KeyboardKey,keyEscape});
-    previousAvailable_=c.available; previousHold_=held; previousLeft_=c.leftDown;
+    previousAvailable_=c.available; previousHold_=trigger; previousLeft_=c.leftDown;
     if (!c.available) {
         intent.endCamera=camera_; camera_=false;
         intent.dragCancel=c.dragging; intent.cancelNumeric=c.numeric;
@@ -37,8 +38,8 @@ InputIntent InputRouting::update(const EditorKeymap& bindings,
         return intent;
     }
     if (camera_) { intent.camera=true; return intent; }
-    if (held) {
-        if (fresh && c.pointerInViewport && !c.leftDown && !escape) {
+    if (trigger) {
+        if (held && fresh && c.pointerInViewport && !c.leftDown && !escape) {
             camera_=true; intent.beginCamera=true;
         }
         return intent;

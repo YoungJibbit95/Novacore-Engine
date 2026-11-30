@@ -1,0 +1,86 @@
+#include "input/EditorControls.hpp"
+#include "input/EditorCommands.hpp"
+#include "document/EditorSession.hpp"
+#include "platform/EditorPlatform.hpp"
+#include "ui/EditorPanels.hpp"
+#include "viewport/EditorCamera.hpp"
+#include "viewport/EditorViewport.hpp"
+#include "novacore/platform/Window.hpp"
+#include <iostream>
+
+namespace novacore::editor {
+namespace {
+void reportCapture(bool active,const render::RenderCamera3D& c) {
+    // One explicit event per capture transition, useful for diagnostics and
+    // real native interaction tests. No per-frame logging.
+    std::cout<<"NOVACORE_EDITOR_CAMERA "<<(active?"BEGIN":"END")
+             <<" x="<<c.position.x<<" y="<<c.position.y<<" z="<<c.position.z
+             <<" yaw="<<c.yawDegrees<<" pitch="<<c.pitchDegrees<<'\n'<<std::flush;
+}
+}
+void EditorControls::release(platform::Window& window,const render::RenderCamera3D& camera) {
+    if (window.relativeMouseMode()) (void)window.setRelativeMouseMode(false);
+    if (captured_) {
+        reportCapture(false,camera);
+        captured_=false;
+    }
+}
+void EditorControls::suspend(platform::Window& window,EditorSession& e,const render::RenderCamera3D& camera) {
+    routing_.stop();
+    release(window,camera);
+    e.finishDrag(true); e.numericRow.reset();
+}
+void EditorControls::update(platform::Window& window,EditorSession& e,render::RenderCamera3D& camera,
+    const render::RenderCamera3D& shownCamera,const NativeInput& n,
+    const platform::InputSnapshot& keys,const Layout& layout,
+    bool available,unsigned shownWidth,unsigned shownHeight,float dt) {
+    if (captured_&&!n.relative) { routing_.stop(); release(window,camera); }
+    const bool valid=available&&n.focused&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight&&
+                     shownWidth==n.pixelWidth&&shownHeight==n.pixelHeight;
+    const float mx=n.width?n.mouseX*static_cast<float>(n.pixelWidth)/static_cast<float>(n.width):0;
+    const float my=n.height?n.mouseY*static_cast<float>(n.pixelHeight)/static_cast<float>(n.height):0;
+    const InputContext context{valid,valid&&layout.viewport().contains(mx,my),n.left,
+        e.numericRow.has_value(),e.drag.has_value(),help_};
+    const auto intent=routing_.update(bindings_,keys,context);
+    if (intent.dragCancel) e.finishDrag(true);
+    if (intent.cancelNumeric) e.numericRow.reset();
+    if (intent.endCamera || !valid) release(window,camera);
+    if (!valid) return;
+    if (intent.beginCamera) {
+        if (window.setRelativeMouseMode(true)) {
+            captured_=true; reportCapture(true,camera);
+        } else { routing_.stop(); e.status="CAMERA CAPTURE FAILED - RELEASE AND RETRY"; }
+        return; // discard pre-capture mouse delta
+    }
+    if (intent.camera) {
+        if (captured_) moveCamera(camera,bindings_,keys,dt);
+        return;
+    }
+    // A platform capture-release failure must not turn a relative pointer
+    // into an accidental scene edit. Retry release instead.
+    if (window.relativeMouseMode()||n.relative) {
+        release(window,camera); return;
+    }
+    if (intent.dragUpdate) e.updateDrag(mx,my);
+    if (intent.dragFinish) e.finishDrag(false);
+    if (intent.numeric) numericInput(e,keys);
+    if (intent.deselect) e.select({});
+    if (intent.click) {
+        if (!clickPanels(e,layout,mx,my) && !hitAxis(e,shownCamera,layout,mx,my)) {
+            auto hit=pick(e.doc,shownCamera,shownWidth,shownHeight,mx,my);
+            e.select(hit?hit->objectId:std::string{});
+        }
+    }
+    if (intent.action==EditorAction::Help) {
+        help_=!help_;
+        e.status=help_?"SHORTCUTS - ESC TO CLOSE":"EDIT MODE";
+    } else if (intent.action==EditorAction::Focus) {
+        if (const auto* object=e.object()) {
+            focusCamera(camera,*object,shownWidth,shownHeight); e.status="FOCUSED SELECTION";
+        } else e.status="SELECT AN OBJECT TO FOCUS";
+    } else if (intent.action) {
+        (void)executeDocumentCommand(e,*intent.action);
+    }
+}
+
+} // namespace novacore::editor

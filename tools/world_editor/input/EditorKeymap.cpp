@@ -95,6 +95,9 @@ bool EditorKeymap::held(EditorAction action,const platform::InputSnapshot& keys)
     if (modifiers(keys)&(modCtrl|modAlt|modSuper)) return false;
     return keys.isDown(chords_[idx(action)].control);
 }
+bool EditorKeymap::cameraTriggerDown(const platform::InputSnapshot& keys) const {
+    return keys.isDown(chords_[idx(A::Camera)].control)||keys.isDown(chords_[idx(A::CameraAlternate)].control);
+}
 bool EditorKeymap::cameraHeld(const platform::InputSnapshot& keys) const {
     return held(A::Camera,keys)||held(A::CameraAlternate,keys);
 }

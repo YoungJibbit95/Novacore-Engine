@@ -12,6 +12,12 @@ add_executable(novacore_world_editor)
 target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/main.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/app/EditorApplication.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/input/EditorKeymap.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/input/InputRouting.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/input/EditorCommands.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/input/EditorControls.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/viewport/EditorCamera.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/ui/InputHints.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/EditorSession.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/WorldFile.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/ui/EditorPanels.cpp"

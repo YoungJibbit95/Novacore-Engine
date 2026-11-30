@@ -32,6 +32,7 @@ public:
     EditorKeymap();
     [[nodiscard]] bool held(EditorAction action,const platform::InputSnapshot& keys) const;
     [[nodiscard]] std::optional<EditorAction> command(const platform::InputSnapshot& keys) const;
+    [[nodiscard]] bool cameraTriggerDown(const platform::InputSnapshot& keys) const;
     [[nodiscard]] bool cameraHeld(const platform::InputSnapshot& keys) const;
     [[nodiscard]] std::string label(EditorAction action) const;
     [[nodiscard]] static std::string_view name(EditorAction action);
