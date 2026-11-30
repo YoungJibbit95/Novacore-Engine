@@ -1,5 +1,86 @@
 # Recovery progress
 
+## 2026-11-30 Principal engineering checkpoint 03
+
+Actual remote state at checkpoint: engine main `f7be8ff4bb60773a59efe4e090e4fb38b18302ca`;
+Nemisis main `c27059d792fecdf50bc364803326d79460336085`. Other leads integrated
+editor #44 and capability #45, but renderer #46/#47/#49 merged on the stacked
+line, not main. Editor input #48 is on the editor line; both game main pins
+were observed at `8c08b3e60e79e03329d1c809e7b50f7f77f0724f`. Studio B1 #51
+was merged by the studio lead at `b630d09976235c96d3563cacdcbae91e950a4835`
+(tree identical to validated B1 candidate d0468426). No shared ref or production
+pin was changed by this checkpoint. Do not treat a merged stacked PR as main reachability.
+
+- Public stack reachability: [#58](https://github.com/YoungJibbit95/Novacore-Engine/pull/58),
+  `ac9af2f550d28500df350d08ef38739df6268875`, carries the validated renderer
+  stack dc014c3b1a2cfbb92f33b8082ddadb795d34b0e3 onto the editor-compatible main.
+  All hosted workflows passed: 46400263535, 46400263538, 46400263695.
+  Recheck current main documentation changes and coordinate #55; no docking
+  shell was pulled in ahead of its owner.
+- Studio [#56](https://github.com/YoungJibbit95/Novacore-Engine/pull/56), exact
+  head `980be2a10594bb9e0fa32903d67620fa48fc1273`: B2 graphics and compute
+  forward-port preserving studio shader and public ABI, fullscreen sky/bloom,
+  overlays, frame/material/shadow/mesh variants, actual skinning limits and
+  descriptors. All hosted workflows passed (46399878936, 46399878942,
+  46399878933). Native fixture exercises actual compute dispatch, material/shadow
+  and bloom pipeline creation, plus original compute parity and device lifetime.
+- Studio [#60](https://github.com/YoungJibbit95/Novacore-Engine/pull/60), exact
+  head `95376709079214b5dafdafce4c894a4a0ef90e9d`: B3 swapchain/per-image
+  semaphore, image-view and render-target/framebuffer/depth ownership; retains
+  original coordinator wait and recreation sequence, overlay and present-timing
+  paths. All hosted workflows passed (46401386722, 46401386763, 46401386620).
+  Native fixture exercises real resize, WM minimize/restore and resumed frames;
+  acquisition is suspended while minimized.
+- Studio [#61](https://github.com/YoungJibbit95/Novacore-Engine/pull/61), exact
+  implementation `fe5423e5a1f5e5c65f2a0fc19e25b481f974b72e`: B4 buffer
+  allocation, mapped writes, allocation-limit rollback, explicit destruction,
+  synchronous staging and one-time transfer commands. Native test checks
+  coherent bytes, mapping cleanup and repeat teardown; existing native compute
+  and graphics coverage retained. All three hosted workflows passed (46402157564,
+  46402157546, 46402157594), including expanded swapchain probe. Backend physical
+  lines 4989 (original studio) -> 4598 -> 3428 -> 2987 -> 2794. This is a
+  decomposition metric, not measured speedup.
+- [Nemisis #74](https://github.com/YoungJibbit95/Nemisis/pull/74), validation
+  head `c3418a04f521c5f1d098387ef3e972ba39b2ec90`, preserved studio game
+  0a268c8e7c55a5e9417900d1429fc85429efb5bd with both temporary pins on exact
+  studio B4. [Nemisis #75](https://github.com/YoungJibbit95/Nemisis/pull/75),
+  validation head `c80302f1886385ca7e59fc4df09609193029326b`, pins public
+  combined validation tree `66c351bd29bb5d35c63317e67279ca16a7098767`
+  (#58 + exact #48 code/config/build blobs, only additive docs reconciled).
+  Both are validation-only, never merge. Check head-specific workflow results;
+  after integration validate and pin the actual remotely reachable engine revision.
+- [#59](https://github.com/YoungJibbit95/Novacore-Engine/pull/59) expands the
+  existing rules, architecture skill and roadmap with modular/performance/
+  scalability/modernization principles, concrete subsystem requirements and
+  comparable hardware acceptance. No claim that planned capabilities exist.
+
+### Next local integration gate (independent reviewer / physical GPU)
+
+From an authorized local clone, fetch, inspect unpublished studio/editor changes
+and use isolated worktrees; do not reset or modify a lead's active worktree.
+For studio validation, `git worktree add --detach ../NovaCore-cp03 fe5423e5a1f5e5c65f2a0fc19e25b481f974b72e`.
+In that worktree, on Linux with installed native deps use `cmake --preset linux-clang-debug`;
+build the preset and the `novacore_studio_pipeline_probe` and
+`novacore_studio_swapchain_probe` targets; execute with a physical GPU ICD,
+`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, and a normal desktop WM
+(not lavapipe/Xvfb). Record driver/device, validation output, real frame counts,
+resize/restore, compute, allocation/cleanup, material/shadow/bloom and timing.
+Use the exact consumer commits and separate real game/editor capture of identical
+scenes, warm-up and settings; report frame-time percentiles and CPU/GPU memory,
+not LOC as performance. Check both pins, review dependency order #56 -> #60 -> #61
+and public #58, coordinate the lead for one main-reachable studio/editor renderer
+baseline; no aggregate unreviewed studio merge. Local clone/native SDK, usage
+counter, independent reviewer and physical GPU were unavailable in this session.
+
+B4 next: keep residency and retirement owners explicit; design failure-safe
+transfer completion (existing synchronous `vkQueueWaitIdle` return is ignored),
+then bounded staging and fence-based retirement with failure injection and
+matched transfer latency/peak staging memory. Do not free in-flight resources
+on unconfirmed completion, and do not replace the allocator or promise an
+upload performance gain without measured evidence. Remaining B4 texture/image
+and residency boundaries, then B5 recording and B6 coordinator reduction;
+progress physics/ECS/animation/network/asset/editor according to measured needs.
+
 ## 2026-11-30 Principal architecture — renderer B1 capability discovery candidate
 
 - Baseline: engine main `644355222ba622b6bd6d4383053d1dfb3d4d11a3` (merged PR #43).
