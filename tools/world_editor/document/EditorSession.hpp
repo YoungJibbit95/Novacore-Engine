@@ -9,8 +9,8 @@
 #include <vector>
 
 namespace novacore::editor {
-using namespace world;
-using math::Vec3;
+using world::WorldDocument;
+using world::WorldObject;
 
 // Only editor-session state lives here; persisted data remains the public
 // engine WorldDocument. No SDL, renderer, game or widget dependencies.

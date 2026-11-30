@@ -1,11 +1,22 @@
 #pragma once
 
-#include "novacore/render/Renderer.hpp"
+#include "novacore/math/Types.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace novacore::render {
+
+struct RenderCamera3D final {
+    bool enabled = false;
+    math::Vec3 position{0.0F, 1.7F, -8.0F};
+    float yawDegrees = 0.0F;
+    float pitchDegrees = 0.0F;
+    float verticalFovDegrees = 74.0F;
+    float nearPlane = 0.03F;
+    float farPlane = 1000.0F;
+    float rollDegrees = 0.0F;
+};
 
 // Shared framebuffer camera contract for rendering and authoring tools.
 // Vulkan framebuffer Y points downward; use this same basis for picking.

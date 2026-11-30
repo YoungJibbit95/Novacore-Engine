@@ -68,7 +68,8 @@ using absolute paths, for example:
 
 Save the map first, then click Play Map. The child process receives only
 the configured executable and the saved document via --map, with no shell or
-game recompilation. The working directory must be the Nemisis checkout.
+game recompilation. The working directory must be the selected project's root; the Nemisis
+launcher supplies its checkout and validates its asset catalog.
 The editor will not launch a second playtest until the first exits. Closing
 the editor does not terminate a running game. Unsupported assets, missing
 spawn or invalid spawn clearance are diagnosed by the actual game loader.
@@ -117,6 +118,7 @@ and WorldJson remain in NovaCore's public world subsystem.
 | ui/ | panel layout, hit testing, numeric input, inspector/hierarchy/toolbar drawing |
 | viewport/ | scene extraction, camera picking, grid and gizmo handles |
 | platform/ | SDL input sampling, file dialogs, close confirmation, child process lifetime |
+| project/ | project-neutral playtest path validation |
 | tests/ | CPU contract checks using the same production modules |
 
 CMakeLists.txt registers the existing optional target from the engine root so
@@ -125,6 +127,12 @@ The editor uses public engine headers, including render/CameraProjection.hpp
 for the exact renderer camera basis and projection (no copied math or private
 header access). The editor remains independent of game source code. Project
 content, asset catalog semantics and gameplay loading belong to the game.
-The inherited launch protocol is reviewed separately from this mechanical
-extraction. Future browser/asset placement and docked UI implementations must
+The project-neutral launcher validates the saved map and executable; the
+project-specific wrapper supplies the working directory and verifies its
+own asset catalog. No Nemisis path or header is required by the tool. Future browser/asset placement and docked UI implementations must
 extend the owning modules instead of accumulating in the application loop.
+
+The public CameraProjection header now depends only on the engine math types
+and standard headers. Renderer.hpp continues to expose RenderCamera3D via
+that header. The CPU contracts also verify generic playtest path preparation
+without needing a Nemisis checkout or launching a fixture executable.

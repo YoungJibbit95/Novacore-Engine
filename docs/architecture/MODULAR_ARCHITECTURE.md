@@ -166,7 +166,9 @@ The renderer executes at variable frequency; simulation always executes at a fix
 The optional World Editor lives under tools/world_editor, with its own CMake
 source list and private app, document, ui, viewport, platform and tests modules.
 It consumes Novacore::Engine only, including public world persistence and camera
-projection APIs. Runtime world document types remain engine-owned and do not
+projection APIs. The project module validates generic playtest paths; project
+launchers own asset catalog checks and working-directory selection. Runtime
+world document types remain engine-owned and do not
 depend on editor state, UI, dialogs or game code. Game repositories own authored
 content, asset catalog semantics and runtime loading. Preserve the executable
 target/path and the native readiness and subprocess protocols during extraction.

@@ -17,6 +17,7 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/ui/EditorPanels.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/viewport/EditorViewport.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/platform/EditorPlatform.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/project/PlaytestLaunch.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/EditorContracts.cpp"
 )
 target_include_directories(novacore_world_editor PRIVATE "${CMAKE_CURRENT_LIST_DIR}")

@@ -4,6 +4,7 @@
 #include "ui/EditorPanels.hpp"
 #include "viewport/EditorViewport.hpp"
 #include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/Renderer.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>

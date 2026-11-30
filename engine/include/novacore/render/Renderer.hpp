@@ -5,6 +5,7 @@
 #include "novacore/math/Types.hpp"
 #include "novacore/render/VulkanRuntime.hpp"
 #include "novacore/render/UiDrawData.hpp"
+#include "novacore/render/CameraProjection.hpp"
 
 #include <array>
 #include <cstdint>
@@ -144,17 +145,6 @@ struct RendererCreateInfo final {
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};
     bool preferVulkan = false;
     bool requireVulkan = false;
-};
-
-struct RenderCamera3D final {
-    bool enabled = false;
-    math::Vec3 position{0.0F, 1.7F, -8.0F};
-    float yawDegrees = 0.0F;
-    float pitchDegrees = 0.0F;
-    float verticalFovDegrees = 74.0F;
-    float nearPlane = 0.03F;
-    float farPlane = 1000.0F;
-    float rollDegrees = 0.0F;
 };
 
 struct RenderWorldLighting final {

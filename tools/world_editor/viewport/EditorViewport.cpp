@@ -2,6 +2,7 @@
 #include "document/EditorSession.hpp"
 #include "ui/EditorPanels.hpp"
 #include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/Renderer.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

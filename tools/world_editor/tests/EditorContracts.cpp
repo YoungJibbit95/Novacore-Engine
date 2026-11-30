@@ -1,8 +1,10 @@
 #include "app/EditorApplication.hpp"
 #include "document/EditorSession.hpp"
+#include "project/PlaytestLaunch.hpp"
 #include "ui/EditorPanels.hpp"
 #include "viewport/EditorViewport.hpp"
 #include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/Renderer.hpp"
 #include "novacore/world/WorldJson.hpp"
 #include <chrono>
 #include <filesystem>
@@ -95,7 +97,19 @@ int selfTest() {
     { std::ofstream malformed(invalid); malformed<<"{\"version\":invalid}"; }
     if (reopened.load(invalid) || reopened.source!=e.output || !reopened.object() ||
         reopened.object()->position.x!=3.125F) return 28;
-    std::cout<<"World editor CPU scene/UI/history/file contract passed (no Vulkan execution)\n";
+    // Playtest path validation is generic and can run without SDL, a game
+    // catalog, or an actual executable. Native launch is tested separately.
+    const auto fakeGame=temp/"project-game";
+    { std::ofstream fixture(fakeGame); fixture<<"test fixture, never executed"; }
+    std::string launchError;
+    if (preparePlaytest({},e.output,false,launchError) || launchError.empty()) return 29;
+    if (preparePlaytest(fakeGame,e.output,true,launchError) || launchError.empty()) return 30;
+    if (preparePlaytest(temp/"absent",e.output,false,launchError) || launchError.empty()) return 31;
+    if (preparePlaytest(fakeGame,temp/"absent",false,launchError) || launchError.empty()) return 32;
+    const auto launch=preparePlaytest(fakeGame,e.output,false,launchError);
+    if (!launch || !launchError.empty() || launch->executable!=fakeGame ||
+        launch->map!=e.output) return 33;
+    std::cout<<"World editor CPU scene/UI/history/file/playtest contract passed (no Vulkan execution)\n";
     return 0;
 }
 
