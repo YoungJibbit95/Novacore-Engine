@@ -41,6 +41,69 @@ working APIs unless a current need justifies changing them. No new render graph.
 After engine implementation changes, build/test Nemisis against the exact changed
 engine revision and record it. Tests for TTK, weapon tuning, objective scoring,
 and spawn safety belong in Nemisis.
+## Modular Architecture Workflow
+
+NovaCore follows a permanent modular engine architecture workflow defined in
+`docs/architecture/MODULAR_ARCHITECTURE.md`. The agent skill
+`.agents/skills/novacore-modular-architecture/SKILL.md` encodes the same rules
+for tool-assisted work. These rules apply to all future engine feature
+development, not only the current modularization initiative. They supplement,
+and do not replace, the existing ownership, contract, and recovery rules below.
+
+Mandatory principles:
+
+### Responsibility-based decomposition
+
+Each source file, class, and internal module has a clearly identifiable primary
+responsibility. Separate subsystem orchestration from detailed implementation.
+Avoid adding unrelated functionality to already oversized files. Prefer
+meaningful, cohesive implementation units over giant monolithic classes.
+
+### File size guidelines
+
+Use approximately 300–800 lines as an advisory range for ordinary
+implementation files. Investigate files approaching or exceeding 1,000 lines for
+possible responsibility boundaries. These are review guidelines, not hard
+limits. Do not split coherent algorithms, tables, template implementations, or
+tightly coupled code merely to satisfy a line-count metric. Do not create
+hundreds of trivial files or one-function wrappers without architectural value.
+
+### Dependency discipline
+
+Dependencies follow explicit, understandable directions. Prevent circular
+subsystem dependencies. Keep implementation details private. Use forward
+declarations where appropriate. Avoid unnecessary transitive includes. Keep
+public headers focused and independently compilable where practical. Do not
+introduce service locators, global managers, event buses, or speculative
+interfaces without a concrete need.
+
+### Feature development rule
+
+Before implementing a significant new engine feature:
+
+1. Identify its owning subsystem.
+2. Inspect existing modules and extension points.
+3. Determine whether the feature belongs in an existing component or requires a
+   new coherent component.
+4. Document new ownership and dependency boundaries.
+5. Implement the feature in the appropriate module.
+6. Add or update contract tests.
+7. Verify integration and performance where relevant.
+
+New rendering features must not automatically accumulate inside
+`VulkanBackend.cpp`. New physics features must not automatically accumulate
+inside `CharacterController.cpp`. New asset formats must not automatically
+accumulate inside a single importer implementation.
+
+### Preserve existing architectural contracts
+
+NovaCore remains reusable and independent of Nemisis. Nemisis depends on
+NovaCore, never the reverse. Preserve deterministic simulation, public API
+compatibility, resource ownership, headless support, standards-correct asset
+import, and server authority. The updated workflow replaces only conflicting
+restrictions on owner-authorized modularization; it does not weaken unrelated
+safeguards.
+
 ## Recovery workflow
 
 Prioritize stability, simplification, playability, and shipping. Prefer small to
