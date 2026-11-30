@@ -129,6 +129,13 @@ continue texture/resource retirement separately and then B6 coordination.
 No render-graph replacement. Reassess independent KCC/importer candidates
 with their owners, not a speculative parallel rewrite.
 
+## 2026-11-30 Principal checkpoint 04 — initial historical observations (superseded above)
+
+- Observed main cac2d00b112a4585019ba2595d2dd692829d30fd, studio fdd7cbc658245c2028e5cad4fcb7368d0902c434; #56/#60/#61 integrated into studio, #58/#59/#62 into main. Nemisis main 45bc31abbbbde4147e2de2dce8ba4e39b1f3e467 and studio 0a268c8e7c55a5e9417900d1429fc85429efb5bd.
+- B4.2 #66 candidate 876a05b764c39d8b83afa0dffbeb5c146e532949 checks transfer completion with bounded retries; success alone permits publication, device loss rejects upload, persistent unknown completion terminates without freeing pending objects. Backend shutdown follows same terminal policy. Five injected completion-state cases registered; fresh CI and independent review pending. No asynchronous staging or speedup claimed.
+- Nemisis #74 original runs 46402288859/46402288860 failed missing project_observer_index_lods.bin.zlib and 30 asset binding assertions; updated head 88e89b5436ef2523bbbf48a3e6d2233965e5f09e adds LOD file but runs 46408054780/46408054794 still fail missing rifle_graphite.jpg/rifle_normal.png and asset bindings. Previous studio pin 413f73997f6f498a6793fb999a104bd39f49c515; current #74 pin 835d77cc090ae2feeb3a8c512c04400da466d95b. Missing-file failures precede Vulkan; baseline reproduction and legitimate asset cook/publishing remain required. No fabricated asset or weakened test.
+- Next: check #66 exact CI, independently review submission/device-loss and teardown policy, perform controlled prior-pin vs new-pin consumer runs, restore real missing assets with studio owner. Then implement bounded fence-based staging with actual readback, fault injection and measured latency/memory; B5/B6 and independent subsystems remain on roadmap. Local hardware and usage monitoring unavailable.
+
 ## 2026-11-30 Principal engineering checkpoint 03
 
 Actual remote state at checkpoint: engine main `f7be8ff4bb60773a59efe4e090e4fb38b18302ca`;
