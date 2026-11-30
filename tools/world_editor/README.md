@@ -212,3 +212,10 @@ widget rectangles in window-logical coordinates once they change, after a
 successful submitted frame. It never invokes a command or injects input.
 Ordinary launches do not produce these diagnostics. Tests drive real native
 pointer/keyboard events and verify saved authored data.
+
+Inspector regression: the first native Studio interaction run exposed an
+InputScalar assertion from unsupported EnterReturnsTrue. Numeric inputs now
+use actual InputText validation, exact finite float parsing and the existing
+undoable session command. Only Enter commits; Escape or leaving a field
+without validation discards the draft. The CPU UI contract constructs the
+selected-object inspector so startup-only smoke cannot miss this again.

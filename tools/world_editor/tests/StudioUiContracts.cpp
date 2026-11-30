@@ -1,6 +1,10 @@
 #include "app/EditorApplication.hpp"
 #include "ui/studio/StudioDrawData.hpp"
 #include "ui/studio/StudioTheme.hpp"
+#include "ui/studio/StudioNumericField.hpp"
+#include "ui/studio/StudioPanels.hpp"
+#include "document/EditorSession.hpp"
+#include "input/EditorKeymap.hpp"
 #include "imgui.h"
 #include <algorithm>
 #include <iostream>
@@ -50,6 +54,22 @@ int studioUiTest() {
     if (convertStudioDrawData(*data,font,out,error)||error.empty()||
         out.vertices.size()!=vertexCount) return 6;
     command.TextureId=original;
+    if (parseStudioNumber("-2.75")!=-2.75F||parseStudioNumber("+1.25e1")!=12.5F||
+        parseStudioNumber("nan")||parseStudioNumber("1e99")||parseStudioNumber("1.0x")||
+        parseStudioNumber("+-2")||parseStudioNumber("")||parseStudioNumber("1,25")) return 7;
+
+    // Regression: constructing the selected-object inspector must execute
+    // real widgets (the earlier startup-only test missed InputScalar assert).
+    EditorSession editor;
+    EditorKeymap keys;
+    StudioPanelState panels;
+    editor.select("wall-a");
+    const auto before=editor.revision;
+    io.DisplaySize={1280,800};
+    ImGui::NewFrame();
+    drawStudioPanels(editor,keys,panels,true,false);
+    ImGui::Render();
+    if (editor.revision!=before||!convertStudioDrawData(*ImGui::GetDrawData(),font,out,error)) return 8;
     std::cout<<"Studio UI: real ImGui draw conversion, font alpha, clip and texture validation passed\n";
     return 0;
 }

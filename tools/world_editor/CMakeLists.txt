@@ -43,6 +43,7 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioTheme.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDockLayout.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioPanels.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioNumericField.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioUi.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/platform/StudioEventQueue.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioUiContracts.cpp"

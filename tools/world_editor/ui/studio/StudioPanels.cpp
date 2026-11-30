@@ -1,4 +1,5 @@
 #include "ui/studio/StudioPanels.hpp"
+#include "ui/studio/StudioNumericField.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorCommands.hpp"
 #include "input/EditorKeymap.hpp"
@@ -87,10 +88,9 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
                 constexpr std::array<const char*,6> labels{"Position X","Position Y","Position Z","Half size X","Half size Y","Half size Z"};
                 const bool box=std::holds_alternative<WorldBox>(object->data);
                 for (unsigned i=0;i<(box?6U:3U);++i) {
-                    float value=*EditorSession::component(*e.object(),i);
+                    const float committed=*EditorSession::component(*e.object(),i);
                     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.46F);
-                    if (ImGui::InputFloat(labels[i],&value,0,0,"%.6g",ImGuiInputTextFlags_EnterReturnsTrue))
-                        e.setValue(i,value);
+                    if (const auto value=studioNumericField(labels[i],committed)) e.setValue(i,*value);
                     if (state.probe) probe(state,"transform."+std::to_string(i)+"."+object->id);
                 }
                 ImGui::TextDisabled("Enter to apply; Esc to cancel.");
