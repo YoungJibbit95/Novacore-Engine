@@ -1,193 +1,185 @@
-# NovaCore Engine
+<h1 align="center">
+  <img src="docs/branding/hero.svg" alt="NovaCore Engine — Explicit architecture. Deterministic simulation." width="1200">
+</h1>
 
-NovaCore is a modern **C++23**, **Vulkan-first** game engine focused on deterministic simulation, high-performance rendering, and server-authoritative multiplayer.
-
-The engine is being developed as the reusable technology foundation for **Project Nemisis**, but is intentionally designed to remain independent of any game-specific content or gameplay logic.
-
+<p align="center"><strong>A modular C++23 game engine for real-time multiplayer worlds.</strong></p>
 <p align="center">
-  <img src="https://img.shields.io/github/last-commit/YoungJibbit95/Novacore-Engine?style=for-the-badge&color=8b5cf6" />
-  <img src="https://img.shields.io/github/repo-size/YoungJibbit95/Novacore-Engine?style=for-the-badge&color=6366f1" />
-  <img src="https://img.shields.io/github/issues/YoungJibbit95/Novacore-Engine?style=for-the-badge&color=ec4899" />
-  <img src="https://komarev.com/ghpvc/?username=YoungJibbit95-Novacore-Engine&label=repo%20views&color=8b5cf6&style=for-the-badge" />
+  Vulkan-first rendering · Fixed-step simulation · Server-authoritative architecture
 </p>
 
-## Design Goals
+<p align="center">
+  <a href="https://en.cppreference.com/w/cpp/23"><img alt="C++23" src="https://img.shields.io/badge/C%2B%2B-23-8b5cf6?style=flat-square"></a>
+  <a href="https://www.vulkan.org/"><img alt="Vulkan" src="https://img.shields.io/badge/Graphics-Vulkan-6366f1?style=flat-square"></a>
+  <a href="https://www.libsdl.org/"><img alt="SDL3" src="https://img.shields.io/badge/Platform-SDL3-6366f1?style=flat-square"></a>
+  <a href="https://cmake.org/"><img alt="CMake" src="https://img.shields.io/badge/Build-CMake-475569?style=flat-square"></a>
+</p>
+<p align="center">
+  <a href="docs/recovery/PROGRESS.md"><img alt="Development status: active development" src="https://img.shields.io/badge/Status-In%20Development-a78bfa?style=flat-square"></a>
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/commits/main/"><img alt="Last commit" src="https://img.shields.io/github/last-commit/YoungJibbit95/Novacore-Engine/main?style=flat-square&amp;color=8b5cf6"></a>
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=6366f1"></a>
+</p>
 
-NovaCore is built around a few core principles:
+<p align="center">
+  <a href="#engine-at-a-glance">Engine</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#getting-started">Build</a> ·
+  <a href="#validation">Validation</a> ·
+  <a href="docs/wiki/Home.md">Handbook</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="https://github.com/YoungJibbit95/Nemisis">Project Nemisis ↗</a>
+</p>
 
-* Modern explicit graphics APIs (Vulkan-first)
-* Deterministic fixed-step simulation
-* Server-authoritative multiplayer architecture
-* Data-oriented Entity Component System
-* Clean separation between engine and game code
-* Modular subsystems with minimal dependencies
-* Headless dedicated server support
-* Asynchronous asset pipeline and streaming
-* Long-term maintainability over short-term convenience
+---
 
-## Current Status
+## Engine at a glance
 
-The project currently includes a functional engine foundation featuring:
+**NovaCore** is the reusable technology foundation for [Project Nemisis](https://github.com/YoungJibbit95/Nemisis), built to remain independent of any particular game. Its focus is explicit ownership, reproducible simulation and a modular runtime that can evolve without coupling game code to graphics or platform internals.
 
-* C++23 runtime and modular architecture
-* Fixed-step application loop
-* Lightweight math library
-* Custom ECS with stable entity lifetime
-* SDL3 platform layer and input system
-* Relative mouse support for FPS controls
-* Vulkan runtime detection
-* Vulkan instance, device, swapchain, render pass, synchronization, and debug triangle pipeline
-* SDL debug renderer for immediate tooling and UI work
-* Asset manifests and registry
-* glTF metadata parsing
-* GLB scene inspection
-* CPU-side mesh extraction
-* Mesh handle registration
-* Packet serialization primitives
-* Loopback networking foundation
-* Dedicated server framework
-* Dependency-light smoke tests
+| Subsystem | Current foundation |
+| :--- | :--- |
+| 🎨 **Rendering** | Vulkan instance/device/swapchain, GPU mesh resources, depth-tested world rendering, sky and material presentation paths; SDL debug and null backends |
+| ⚙️ **Runtime & ECS** | Fixed-step application loop, math, entity lifetime and stable handles, configuration and logging |
+| 🧭 **Platform & input** | SDL3 window and input snapshots, relative mouse input, headless operation |
+| 🧱 **Physics** | Capsule character controller, collision sweeps, contact/grounding and moving-support mechanics; Jolt integration paths |
+| 🦴 **Animation** | Skeletons, pose sampling and blending, glTF skins, sockets, root motion and CPU skinning |
+| 📦 **Assets** | Manifests, registry, glTF/GLB import, mesh handles and asynchronous streaming foundations |
+| 🌐 **Networking** | Packet serialization, acknowledgements, snapshots, interpolation and prediction/reconciliation primitives; dedicated-server runtime |
+| 🛠️ **Tooling** | Standalone sandbox and a native World Editor development candidate |
 
-The renderer is currently transitioning from bootstrap infrastructure toward full GPU mesh rendering.
+> [!NOTE]
+> NovaCore is in active development. These are implemented foundations, not a claim that every subsystem is feature-complete or production-certified. See the [current recovery progress](docs/recovery/PROGRESS.md) and [roadmap](docs/recovery/ROADMAP.md) for acceptance evidence and open work.
 
-## Planned Near-Term Milestones
+### Direction
 
-The next major engine goals are:
+The long-term vision is a high-performance, extensible engine for visually compelling multiplayer games: richer lighting, shadows and materials; robust physics and animation; efficient asset residency; reliable networking; and intuitive world-authoring tools. Current work follows concrete product needs, verified contracts and incremental modularization rather than speculative rewrites.
 
-* GPU upload pipeline
-* Device-local vertex and index buffers
-* Mesh rendering through `MeshCatalog`
-* Camera matrices and depth buffering
-* Swapchain resize and recreation
-* First navigable greybox world
-* Capsule-based FPS character controller
-* UDP networking backend
-* Client prediction and reconciliation
-* Snapshot replication
-* Asset residency and streaming
+## Architecture
 
-## Repository Structure
+NovaCore owns reusable engine mechanisms; the consuming game owns content and gameplay policy. The dependency goes in one direction only.
 
-```text
-engine/     Core engine implementation
-server/     Dedicated server executable
-configs/    Engine runtime defaults
-tests/      Smoke and validation tests
-shaders/    Vulkan shader sources
-tools/      Future editor and asset tooling
-docs/       Architecture and subsystem documentation
+```mermaid
+flowchart TD
+    Game["Nemisis · gameplay, maps, UI, assets"] --> API["NovaCore public API"]
+    API --> Core["Runtime · ECS · simulation"]
+    API --> Render["Rendering · resources · platform"]
+    API --> Physics["Physics · animation"]
+    API --> Net["Networking · headless runtime"]
+    API --> Assets["Asset import · streaming"]
+    Editor["World Editor / sandbox"] --> API
 ```
 
-NovaCore intentionally contains **engine technology only**.
+| Location | Responsibility |
+| :--- | :--- |
+| [`engine/include/novacore/`](engine/include/novacore) | Public engine API |
+| [`engine/src/`](engine/src) | Subsystem implementations |
+| [`shaders/`](shaders) | Vulkan shader sources |
+| [`server/`](server) · [`sandbox/`](sandbox) | Dedicated server and standalone validation application |
+| [`tools/world_editor/`](tools/world_editor) | World-authoring candidate |
+| [`configs/`](configs) · [`tests/`](tests) | Runtime defaults and contract tests |
+| [`docs/`](docs) | Architecture, subsystem guides and development evidence |
 
-Game-specific assets, gameplay tuning, weapons, movement configuration, UI, and match rules belong in the consuming game project.
+**Architecture rules:** [Modular engine architecture](docs/architecture/MODULAR_ARCHITECTURE.md) · [Repository ownership](docs/00_REPOSITORY_ARCHITECTURE.md) · [Engine architecture](docs/01_ENGINE_ARCHITECTURE.md)
 
-## Key Technologies
+### World Editor
 
-* Modern C++23
-* Vulkan
-* SDL3
-* CMake
-* Custom ECS
-* Headless dedicated server support
-* JSON-based configuration
-* glTF / GLB asset pipeline
-* Deterministic packet serialization
-* Fixed-step simulation
+The native [World Editor](tools/world_editor/README.md) is a development candidate using NovaCore's SDL3 window and Vulkan world renderer. It provides an early hierarchy, inspector, object editing and map save/open workflow. The documented Play Map integration and graphical acceptance have their own candidate revisions and requirements.
 
-## Building
+> [!IMPORTANT]
+> The editor is not a stable release. Check its linked build guide and acceptance checklist before using it for production maps.
 
-### Visual Studio (recommended)
+## Getting started
+
+**Requirements:** C++23 compiler (Visual Studio 2022 or Clang/GCC), CMake 3.27+, and the appropriate generator for your preset. Vulkan development requires the Vulkan SDK; SDL3 is fetched or provided where applicable.
+
+### Windows · Visual Studio
 
 ```powershell
+git clone https://github.com/YoungJibbit95/Novacore-Engine.git
+cd Novacore-Engine
 cmake --preset windows-msvc-debug
 cmake --build --preset windows-msvc-debug
 ```
 
-### Visual Studio + vcpkg
+<details>
+<summary><strong>Alternative build presets · vcpkg, Ninja, Linux and no-dependency</strong></summary>
 
-```powershell
-cmake --preset windows-msvc-vcpkg-debug
-cmake --build --preset windows-msvc-vcpkg-debug
-```
+<br>
 
-### Ninja + vcpkg
+| Environment | Configure / build preset |
+| :--- | :--- |
+| Visual Studio + vcpkg | `windows-msvc-vcpkg-debug` |
+| Ninja + vcpkg | `windows-ninja-vcpkg-debug` |
+| Linux / Clang | `linux-clang-debug` |
+| Linux / Clang + vcpkg | `linux-clang-vcpkg-debug` |
+| Visual Studio, no dependencies | `windows-vs2022-no-deps` |
+| Local Ninja, no dependencies | `local-debug-no-deps` |
 
-```powershell
-cmake --preset windows-ninja-vcpkg-debug
-cmake --build --preset windows-ninja-vcpkg-debug
-```
-
-### Minimal dependency build
+For example, for the minimal local build:
 
 ```powershell
 cmake --preset local-debug-no-deps
 cmake --build --preset local-debug-no-deps
-ctest --test-dir build/local-debug-no-deps
+ctest --test-dir build/local-debug-no-deps --output-on-failure
 ```
 
-## Requirements
+For any other preset in the table, use its name for both `cmake --preset` and `cmake --build --preset`. See [CMakePresets.json](CMakePresets.json) and the [IDE and toolchain runbook](docs/14_IDE_AND_TOOLCHAIN_RUNBOOK.md) for dependencies and setup.
 
-Minimum development requirements:
+</details>
 
-* C++23 compiler
-* CMake 3.27+
-* Visual Studio 2022 or Clang/GCC
-* Vulkan SDK (for Vulkan development)
-* SDL3 (automatically fetched for supported presets where applicable)
+## Validation
 
-## Testing
+The recovery baseline uses `ci-headless-linux` (Ubuntu/Clang), `ci-headless-windows` (Windows/MSVC) or `ci-headless` (local Ninja). Configure, build and test with the same preset:
 
-The recovery baseline uses `ci-headless-linux` (Ubuntu/Clang) and
-`ci-headless-windows` (Windows/MSVC). Configure, build and test with the same name:
-
-```text
+```bash
 cmake --preset ci-headless-linux
 cmake --build --preset ci-headless-linux --parallel 2
 ctest --preset ci-headless-linux
 ```
 
-`ci-headless` provides the same dependency-light configuration with the local
-Ninja toolchain. These presets disable SDL3/Vulkan and do not validate GPU
-rendering. See [recovery progress](docs/recovery/PROGRESS.md) before continuing.
+The dependency-light suites cover runtime and ECS contracts, timing, configuration, asset import and handles, animation, physics, networking and platform behavior. Review the [testing strategy](docs/13_TESTING_ACCEPTANCE.md) for scope.
 
-NovaCore includes a dependency-light smoke test suite covering core engine functionality, including:
-
-* Entity lifetime
-* Fixed-step timing
-* Configuration loading
-* Packet serialization
-* Asset manifests
-* Asset registry
-* GLB metadata and mesh extraction
-* Mesh handle registration
-* Vulkan runtime probing
-* Platform input behavior
-
-Additional replay, networking, renderer, and gameplay validation will expand alongside engine development.
+> [!WARNING]
+> Headless presets disable SDL3/Vulkan and do not validate GPU rendering. Actual graphics, device lifecycle, editor interaction and visual acceptance require separate graphical validation.
 
 ## Documentation
 
-The `docs/` directory contains detailed technical documentation for:
+**[📘 NovaCore Engine Handbook](docs/wiki/Home.md)** — a guided reference for engine architecture, World Editor, Vulkan rendering, physics, ECS, animation, assets, netcode and dedicated servers.
 
-* Repository architecture
-* Engine architecture
-* Vulkan renderer
-* ECS
-* Networking
-* Server runtime
-* Asset pipeline
-* Testing strategy
-* Toolchain and build workflow
+| Start here | Deep dive |
+| :--- | :--- |
+| [Current recovery progress](docs/recovery/PROGRESS.md) | [Project status / historical milestones](docs/PROJECT_STATUS.md) |
+| [Active recovery roadmap](docs/recovery/ROADMAP.md) | [Testing and acceptance](docs/13_TESTING_ACCEPTANCE.md) |
+| [Modular architecture](docs/architecture/MODULAR_ARCHITECTURE.md) | [Engine architecture](docs/01_ENGINE_ARCHITECTURE.md) |
+| [Vulkan renderer](docs/02_RENDERER_VULKAN.md) | [ECS and entities](docs/03_ECS_ENTITIES.md) |
+| [Networking](docs/08_NETCODE.md) | [Dedicated server](docs/09_SERVER_ARCHITECTURE.md) |
+| [Asset pipeline and streaming](docs/12_ASSET_PIPELINE_STREAMING.md) | [Toolchain and IDE setup](docs/14_IDE_AND_TOOLCHAIN_RUNBOOK.md) |
+| [World Editor guide](tools/world_editor/README.md) | [Project working rules](AGENTS.md) |
 
-The `PROJECT_STATUS.md` document tracks implemented systems and upcoming milestones.
+## Project ecosystem
 
-## Philosophy
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <h3>NovaCore Engine</h3>
+      <p>Reusable engine technology and authoring tools.</p>
+      <strong>You are here</strong>
+    </td>
+    <td width="50%" align="center">
+      <h3>Project Nemisis</h3>
+      <p>Competitive arena FPS, gameplay, maps and assets.</p>
+      <a href="https://github.com/YoungJibbit95/Nemisis"><strong>Explore the game ↗</strong></a>
+    </td>
+  </tr>
+</table>
 
-NovaCore prioritizes correctness, explicit ownership, and maintainability over unnecessary abstraction.
+<sub>Public repository; no repository-level license is currently published. Third-party license notices are retained in <a href="third_party/licenses">third_party/licenses</a> and their respective source directories.</sub>
 
-Engine systems are designed to be independently testable, reusable across projects, and capable of running in both client and headless server environments.
+---
 
-## License
-
-See the `LICENSE` file for licensing information.
+<p align="center">
+  <strong>NovaCore Engine</strong><br>
+  <sub>Build the foundation. Keep the boundaries clean.</sub><br><br>
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/issues">Issues</a> ·
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/pulls">Pull requests</a> ·
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/commits/main/">Development activity</a>
+</p>

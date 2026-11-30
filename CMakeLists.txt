@@ -169,20 +169,8 @@ endif()
 
 
 
-if(NOVACORE_BUILD_WORLD_EDITOR)
-    if(NOVACORE_REQUIRE_EDITOR_NATIVE AND (NOT NOVACORE_HAS_SDL3 OR NOT NOVACORE_HAS_VULKAN OR NOT Vulkan_GLSLC_EXECUTABLE))
-        message(FATAL_ERROR "Native editor requires SDL3, Vulkan and glslc")
-    endif()
-    add_executable(novacore_world_editor tools/world_editor/main.cpp)
-    target_link_libraries(novacore_world_editor PRIVATE novacore_engine)
-    novacore_copy_mingw_runtime(novacore_world_editor)
-endif()
-
 enable_testing()
-if(NOVACORE_BUILD_WORLD_EDITOR AND NOVACORE_BUILD_TESTS)
-    add_test(NAME novacore_world_editor_cpu COMMAND novacore_world_editor --self-test)
-    add_test(NAME novacore_world_editor_help COMMAND novacore_world_editor --help)
-endif()
+include(tools/world_editor/CMakeLists.txt)
 
 include(cmake/Physics.cmake)
 
