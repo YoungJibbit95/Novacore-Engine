@@ -1,0 +1,77 @@
+#pragma once
+
+#include "novacore/world/WorldDocument.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace novacore::editor {
+using world::WorldDocument;
+using world::WorldObject;
+
+// Only editor-session state lives here; persisted data remains the public
+// engine WorldDocument. No SDL, renderer, game or widget dependencies.
+inline constexpr float snap = 0.25F;
+[[nodiscard]] WorldDocument example();
+
+struct Edit {
+    std::size_t index{};
+    std::optional<WorldObject> before, after;
+    std::string beforeSelection, afterSelection;
+    std::uint64_t beforeRevision{}, afterRevision{};
+};
+struct AxisDrag {
+    WorldObject original;
+    unsigned axis{};
+    float mouseX{},mouseY{},dx{},dy{},metres{};
+};
+
+enum class FileRequest { None, Open, SaveAs, Play };
+
+struct EditorSession {
+    WorldDocument doc = example();
+    std::string selected;
+    std::string status = "READY - GREYBOX CANDIDATE";
+    std::filesystem::path source, output, game;
+    FileRequest request=FileRequest::None;
+    std::size_t firstRow = 0;
+    unsigned nextId = 1;
+    bool dirty = false;
+    static constexpr std::size_t historyLimit=128;
+    std::vector<Edit> history;
+    std::size_t cursor=0;
+    std::uint64_t revision=0,savedRevision=0,nextRevision=1;
+    std::optional<unsigned> numericRow;
+    std::string numericText;
+    bool replaceNumeric=false;
+    std::optional<AxisDrag> drag;
+
+    WorldObject* object();
+    void select(std::string id);
+    void refreshDirty();
+    void apply(const Edit& edit,bool forward);
+    void commit(std::size_t index,std::optional<WorldObject> before,
+                std::optional<WorldObject> after,std::string selection,std::string message);
+    void undo();
+    void redo();
+    static float* component(WorldObject& object,unsigned row);
+    bool valid(const WorldObject& changed);
+    void setValue(unsigned row,float amount);
+    void change(unsigned row,float amount);
+    void toggleCollision();
+    std::string newId();
+    void addBox();
+    void duplicateObject();
+    void deleteObject();
+    void beginDrag(unsigned axis,float mx,float my,float dx,float dy,float metres);
+    void updateDrag(float mx,float my);
+    void finishDrag(bool cancel);
+    bool load(const std::filesystem::path& path);
+    bool save();
+    void reload();
+};
+
+} // namespace novacore::editor

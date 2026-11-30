@@ -1,0 +1,116 @@
+#include "app/EditorApplication.hpp"
+#include "document/EditorSession.hpp"
+#include "project/PlaytestLaunch.hpp"
+#include "ui/EditorPanels.hpp"
+#include "viewport/EditorViewport.hpp"
+#include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/Renderer.hpp"
+#include "novacore/world/WorldJson.hpp"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+
+namespace novacore::editor {
+using namespace world;
+using math::Vec3;
+
+int selfTest() {
+    EditorSession e;
+    if (validateWorldDocument(e.doc)) return 1;
+    const Layout l(1280,720);
+    clickPanels(e,l,l.add().x+2,l.add().y+2);
+    if (e.doc.objects.size()!=7 || e.selected!="box-1" || !e.dirty) return 2;
+    e.change(0,snap);
+    if (!e.object() || e.object()->position.x!=snap) return 3;
+    e.change(3,-10);
+    if (std::get<WorldBox>(e.object()->data).halfExtents.x!=0.5F) return 4;
+    e.toggleCollision();
+    if (std::get<WorldBox>(e.object()->data).blocksMovement) return 5;
+    std::string json;
+    WorldDocument decoded;
+    if (serializeWorldJson(e.doc,json) || deserializeWorldJson(json,decoded) ||
+        !findWorldObject(decoded,e.selected)) return 6;
+    render::RenderCamera3D c;
+    c.enabled=true; c.position={};
+    WorldDocument d{kWorldSchemaVersion,"ray",{{"center","Center",{0,0,5},WorldBox{}},
+        {"right","Right",{-3,0,5},WorldBox{}}}};
+    auto hit=pick(d,c,1280,720,640,360);
+    if (!hit || hit->objectId!="center") return 7;
+    const auto projection=render::cameraProjection(c,1280,720);
+    const float rightPixel=640.0F*(1.0F+0.6F/projection.horizontalRayScale);
+    hit=pick(d,c,1280,720,rightPixel,360);
+    if (!hit || hit->objectId!="right") return 10;
+    if (pick(d,c,1280,720,1280-rightPixel,360)) return 11;
+    const auto f=frameFor(e,c,l);
+    if (f.worldBoxes.size()!=6 || f.worldLines.size()<82 || f.debugRects.empty() || f.debugTexts.empty()) return 8;
+    if (l.viewport().contains(l.add().x,l.add().y) || !l.viewport().contains(640,360)) return 9;
+    // Delta history retains IDs, ordering and the saved revision marker.
+    const auto original=e.doc.objects.size();
+    e.savedRevision=e.revision; e.refreshDirty();
+    e.duplicateObject();
+    if (e.doc.objects.size()!=original+1 || e.selected=="box-1" || !e.dirty) return 12;
+    const auto copied=e.selected;
+    e.deleteObject();
+    if (findWorldObject(e.doc,copied)) return 13;
+    e.undo();
+    if (e.selected!=copied || !findWorldObject(e.doc,copied)) return 14;
+    e.undo();
+    if (e.dirty || e.selected!="box-1") return 15;
+    e.redo(); e.redo();
+    if (e.doc.objects.size()!=original || !e.dirty) return 16;
+    e.undo(); e.select("box-1"); e.setValue(0,1.125F);
+    if (!e.object() || e.object()->position.x!=1.125F || e.cursor!=e.history.size()) return 17;
+    e.beginDrag(0,10,10,100,0,2);
+    e.updateDrag(60,10); e.finishDrag(false);
+    if (e.object()->position.x!=2.125F) return 18;
+    e.undo();
+    if (e.object()->position.x!=1.125F) return 19;
+    e.beginDrag(0,10,10,100,0,2); e.updateDrag(60,10); e.finishDrag(true);
+    if (e.object()->position.x!=1.125F) return 20;
+    beginNumeric(e,0);
+    platform::InputSnapshot keys;
+    keys.setButton({platform::InputControlKind::KeyboardKey,'2'},true,platform::InputDeviceKind::KeyboardMouse);
+    numericInput(e,keys); keys.beginFrame();
+    keys.setButton({platform::InputControlKind::KeyboardKey,13},true,platform::InputDeviceKind::KeyboardMouse);
+    numericInput(e,keys);
+    if (e.object()->position.x!=2 || e.numericRow) return 21;
+    // Exercise actual editor file writes, replacement and transactional reopen.
+    std::error_code ec;
+    const auto root=std::filesystem::temp_directory_path(ec);
+    if (ec) return 22;
+    const auto temp=root/("novacore-editor-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!std::filesystem::create_directory(temp,ec)) return 23;
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup(){ std::error_code ignored; std::filesystem::remove_all(p,ignored); }
+    } cleanup{temp};
+    e.output=temp/"room.world.json";
+    if (!e.save() || e.dirty) return 24;
+    e.setValue(0,3.125F);
+    if (!e.save() || e.dirty) return 25;
+    EditorSession reopened;
+    if (!reopened.load(e.output)) return 26;
+    reopened.select("box-1");
+    if (!reopened.object() || reopened.object()->position.x!=3.125F) return 27;
+    const auto invalid=temp/"invalid.world.json";
+    { std::ofstream malformed(invalid); malformed<<"{\"version\":invalid}"; }
+    if (reopened.load(invalid) || reopened.source!=e.output || !reopened.object() ||
+        reopened.object()->position.x!=3.125F) return 28;
+    // Playtest path validation is generic and can run without SDL, a game
+    // catalog, or an actual executable. Native launch is tested separately.
+    const auto fakeGame=temp/"project-game";
+    { std::ofstream fixture(fakeGame); fixture<<"test fixture, never executed"; }
+    std::string launchError;
+    if (preparePlaytest({},e.output,false,launchError) || launchError.empty()) return 29;
+    if (preparePlaytest(fakeGame,e.output,true,launchError) || launchError.empty()) return 30;
+    if (preparePlaytest(temp/"absent",e.output,false,launchError) || launchError.empty()) return 31;
+    if (preparePlaytest(fakeGame,temp/"absent",false,launchError) || launchError.empty()) return 32;
+    const auto launch=preparePlaytest(fakeGame,e.output,false,launchError);
+    if (!launch || !launchError.empty() || launch->executable!=fakeGame ||
+        launch->map!=e.output) return 33;
+    std::cout<<"World editor CPU scene/UI/history/file/playtest contract passed (no Vulkan execution)\n";
+    return 0;
+}
+
+} // namespace novacore::editor

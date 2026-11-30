@@ -1,0 +1,14 @@
+#pragma once
+#include "novacore/world/WorldDocument.hpp"
+#include <optional>
+
+namespace novacore::render { struct RenderFrameInfo; struct RenderCamera3D; }
+namespace novacore::editor {
+struct EditorSession;
+struct Layout;
+
+render::RenderFrameInfo frameFor(const EditorSession& editor, const render::RenderCamera3D& camera, const Layout& layout);
+bool hitAxis(EditorSession& editor, const render::RenderCamera3D& camera, const Layout& layout, float x, float y);
+std::optional<world::WorldBoxHit> pick(const world::WorldDocument& document, const render::RenderCamera3D& camera,
+                                     unsigned width, unsigned height, float x, float y);
+} // namespace novacore::editor
