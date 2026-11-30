@@ -41,6 +41,23 @@ int main() {
     check(Accepted, std::array{W::Unknown, W::Unknown, W::Unknown}, O::Unconfirmed, 3, "unconfirmed completion forbids retirement");
     check(Unknown, std::array{W::Complete}, O::Rejected, 1, "unknown submit can retire after idle but never publish");
     check(Unknown, std::array{W::Unknown, W::Unknown, W::Unknown}, O::Unconfirmed, 3, "unknown submit and wait forbid retirement");
+    int fenceWaits = 0;
+    int idleWaits = 0;
+    const auto fallback = resolveFenceTransferSubmission(Accepted,
+        [&]() noexcept { ++fenceWaits; return W::Unknown; },
+        [&]() noexcept { ++idleWaits; return W::Complete; });
+    expect(fallback == O::Complete && fenceWaits == 2 && idleWaits == 1, "accepted fence fallback");
+    fenceWaits = idleWaits = 0;
+    const auto ambiguous = resolveFenceTransferSubmission(Unknown,
+        [&]() noexcept { ++fenceWaits; return W::Complete; },
+        [&]() noexcept { ++idleWaits; return W::Complete; });
+    expect(ambiguous == O::Rejected && fenceWaits == 0 && idleWaits == 1, "ambiguous submit never waits its fence");
+    fenceWaits = idleWaits = 0;
+    const auto stalled = resolveFenceTransferSubmission(Accepted,
+        [&]() noexcept { ++fenceWaits; return W::Unknown; },
+        [&]() noexcept { ++idleWaits; return W::Unknown; });
+    expect(stalled == O::Unconfirmed && fenceWaits == 2 && idleWaits == 1 &&
+        !transferMayRetire(stalled), "failed fence and idle do not retire");
     std::size_t shutdownWaits = 0;
     const auto shutdown = awaitTransferCompletion([&]() noexcept {
         ++shutdownWaits;
