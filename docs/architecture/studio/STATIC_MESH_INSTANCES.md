@@ -23,3 +23,19 @@ load/registration counts and resource sharing in the actual consumer.
 This package is staged in two coherent commits: schema and common import/draw
 contracts, followed by native placement and the exact Nemisis runtime consumer.
 Independent review and physical-GPU/manual acceptance remain separate.
+
+## Direct viewport selection (candidate)
+
+The editor now queries the imported static mesh triangles on a viewport click.
+The existing asset-level bounds reject misses but never count as a mesh hit.
+The inverse model transform matches the renderer's T * Ry * Rx * Rz * S
+contract, including nonuniform scale. The framebuffer ray and clip interval
+are shared with box picking; nearest geometry wins, with persistent-ID tie
+breaking. A read-only static CPU resource snapshot shares the renderer's
+existing immutable mesh storage; no new per-instance mesh copies or importer.
+No collision behavior changes. This is a geometry query, not per-pixel alpha
+or material visibility picking. Selection currently tests candidate triangles
+on click; BVH/large-scene performance, multiple selection and transform gizmos
+are follow-up work. CPU fixture covers real GLB triangles, bounds-only misses,
+combined TRS, occluding boxes, equal-distance instances and resource lifetime.
+Native consumer validation and independent review remain required.

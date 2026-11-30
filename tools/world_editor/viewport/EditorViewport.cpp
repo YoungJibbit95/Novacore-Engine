@@ -1,4 +1,5 @@
 #include "viewport/EditorViewport.hpp"
+#include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "ui/EditorPanels.hpp"
 #include "novacore/render/CameraProjection.hpp"
@@ -92,15 +93,22 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
 // Use exactly the renderer's Vulkan framebuffer ray basis, including its
 // right-handed camera convention and downward framebuffer Y.
 std::optional<WorldBoxHit> pick(const WorldDocument& doc,const render::RenderCamera3D& c,
-                              unsigned w,unsigned h,float x,float y) {
+                              unsigned w,unsigned h,float x,float y,const WorldMeshResources* meshes) {
     if (!w || !h) return std::nullopt;
     const auto basis=render::skyRayBasis(c,w,h);
     const auto ray=basis.forward+basis.right*(2*x/static_cast<float>(w)-1)+
         basis.down*(2*y/static_cast<float>(h)-1);
     const auto projection=render::cameraProjection(c,w,h);
     const double len=math::length(ray);
-    return pickWorldBox(doc,c.position+ray*projection.nearPlane,ray,
-        len*(projection.farPlane-projection.nearPlane));
+    const auto origin=c.position+ray*projection.nearPlane;
+    const auto maxDistance=len*(projection.farPlane-projection.nearPlane);
+    auto best=pickWorldBox(doc,origin,ray,maxDistance);
+    if (meshes) {
+        auto hit=meshes->pickMesh(doc,origin,ray,best?best->distance:maxDistance);
+        if (hit&&(!best||hit->distance<best->distance||
+            (hit->distance==best->distance&&hit->objectId<best->objectId))) return hit;
+    }
+    return best;
 }
 
 } // namespace novacore::editor

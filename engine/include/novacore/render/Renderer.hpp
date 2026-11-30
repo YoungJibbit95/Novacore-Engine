@@ -321,6 +321,9 @@ public:
         const assets::GltfMeshData& meshData);
     void releaseMeshResource(MeshResourceHandle handle);
     [[nodiscard]] MeshResourceHandle findMeshResource(std::string_view assetId) const;
+    // Read-only CPU snapshot of a live static mesh; no geometry copy.
+    // A released/stale handle or dynamic resource returns an empty pointer.
+    [[nodiscard]] std::shared_ptr<const assets::GltfMeshData> staticMeshData(MeshResourceHandle handle) const;
     [[nodiscard]] MeshResourceStats meshResourceStats() const;
     [[nodiscard]] RenderBackendFrameStats backendFrameStats() const;
     void beginFrame(const RenderFrameInfo& info);

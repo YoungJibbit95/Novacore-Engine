@@ -1,6 +1,7 @@
 #pragma once
 #include "assets/AssetBrowser.hpp"
 #include "novacore/render/Renderer.hpp"
+#include "novacore/world/WorldDocument.hpp"
 #include <cstdint>
 #include <unordered_map>
 
@@ -18,10 +19,16 @@ public:
     bool arm(const AssetBrowser& browser,EditorSession& editor,std::string_view id);
     void refresh(const AssetBrowser& browser,EditorSession& editor);
     void append(const EditorSession& editor,render::RenderFrameInfo& frame) const;
+    [[nodiscard]] std::optional<world::WorldBoxHit> pickMesh(const world::WorldDocument& doc,
+        math::Vec3 origin,math::Vec3 direction,double maxDistance) const;
     [[nodiscard]] std::size_t count() const { return entries_.size(); }
     [[nodiscard]] const std::string& error() const { return error_; }
 private:
-    struct Entry { render::MeshResourceHandle handle; PreviewBounds bounds; };
+    struct Entry {
+        render::MeshResourceHandle handle;
+        PreviewBounds bounds;
+        std::shared_ptr<const assets::GltfMeshData> geometry;
+    };
     bool ensure(const AssetBrowser& browser,std::string_view id);
     render::Renderer& renderer_;
     std::unordered_map<std::string,Entry> entries_;

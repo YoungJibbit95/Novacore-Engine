@@ -4,6 +4,9 @@
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "viewport/MeshPlacement.hpp"
+#include "viewport/MeshPicking.hpp"
+#include "viewport/EditorViewport.hpp"
+#include <cmath>
 #include "novacore/world/WorldJson.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
 #include "ui/EditorPanels.hpp"
@@ -69,6 +72,37 @@ int assetBrowserTest() {
     resources.append(editor,frame);
     if (frame.worldMeshes.size()!=2||resources.count()!=1||renderer.meshResourceStats().registeredResources!=1||
         frame.worldMeshes[0].mesh!=frame.worldMeshes[1].mesh||frame.worldMeshes[0].yawDegrees!=45||frame.worldMeshes[1].scale.x!=2) return 11;
+    // Query the actual imported triangle. Bounds alone would incorrectly
+    // select the empty top-right corner. Non-unit ray and non-uniform TRS
+    // must preserve distances in metres.
+    world::WorldObject triangle{"triangle","Triangle",{0,0,0},world::WorldMeshInstance{"test_mesh"}};
+    const auto straight=meshRayDistance(triangle,mesh,bounds,{0,1,-5},{0,0,2},10);
+    if (!straight||std::abs(*straight-5)>1.e-6||
+        meshRayDistance(triangle,mesh,bounds,{0.9F,1.9F,-5},{0,0,1},10)||
+        meshRayDistance(triangle,mesh,bounds,{0,1,-5},{0,0,1},4.9)) return 16;
+    triangle.position={5,1,2};
+    auto& transform=std::get<world::WorldMeshInstance>(triangle.data);
+    transform.rotationDegrees={90,90,90}; transform.scale={2,3,0.5F};
+    const auto rotated=meshRayDistance(triangle,mesh,bounds,{5,6,5},{0,-2,0},10);
+    if (!rotated||std::abs(*rotated-5)>1.e-5) return 17;
+
+    // The viewport uses the nearest actual mesh/box hit, including a stable
+    // tie-break for coincident instances. Cached resources are shared.
+    world::WorldDocument selection{world::kWorldMeshSchemaVersion,"selection",{
+        {"z-near","Near",{0,0,0},world::WorldMeshInstance{"test_mesh"}},
+        {"a-near","Near",{0,0,0},world::WorldMeshInstance{"test_mesh"}},
+        {"far","Far",{0,0,2},world::WorldMeshInstance{"test_mesh"}},
+        {"missing","Missing",{0,0,-1},world::WorldMeshInstance{"unresolved"}}}};
+    render::RenderCamera3D pickCamera;
+    pickCamera.enabled=true; pickCamera.position={0,1,-5};
+    auto selected=pick(selection,pickCamera,1280,800,640,400,&resources);
+    if (!selected||selected->objectId!="a-near") return 18;
+    selection.objects.push_back({"wall","Wall",{0,1,-2},world::WorldBox{}});
+    selected=pick(selection,pickCamera,1280,800,640,400,&resources);
+    if (!selected||selected->objectId!="wall") return 19;
+    const auto handle=frame.worldMeshes[0].mesh;
+    const auto snapshot=renderer.staticMeshData(handle);
+    if (!snapshot||snapshot->vertexCount()!=3) return 20;
     std::string json;
     if (world::serializeWorldJson(editor.doc,json)) return 12;
     world::WorldDocument reopened;
@@ -77,6 +111,7 @@ int assetBrowserTest() {
     if (editor.doc.schemaVersion!=1||editor.dirty) return 14;
     resources.refresh(browser,editor);
     if (resources.count()!=0||renderer.meshResourceStats().registeredResources!=0) return 15;
+    if (renderer.staticMeshData(handle)||snapshot->vertexCount()!=3) return 21;
     std::cout<<"Asset browser: manifest search, actual GLB import, bounds, missing/traversal rejection passed\n";
     return 0;
 }
