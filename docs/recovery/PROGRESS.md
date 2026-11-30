@@ -1,5 +1,109 @@
 # Recovery progress
 
+## 2026-11-30 Principal engineering checkpoint 07
+
+Canonical NovaCore Main at entry and last observed: `5ec6f3ec783fc0e35bb7176429969a8c5e68acdc`.
+Nemisis Main: `fed5a71dac62bd59a55daa05d88277689d4f6983`.
+Verified #83 B5.3, #84 C3.1, and #85 recovery merged at
+6d7a5f9bce0d94941bd575e35777c1505405ee21,
+845103289819c4e08d3f6f114a204e67f2532fd0, and 5ec6f3e respectively.
+B5.3 matched job 141849029939: all 14 selected surface/pipeline frames
+exactly equal (zero changed pixels and zero RGB delta). No physical GPU
+claim. Do not restart the Studio/Main renderer integration.
+
+- B5.4 [#86](https://github.com/YoungJibbit95/Novacore-Engine/pull/86),
+  2c745af4f03d177c6b017adf49db64d6c10d4132: private DirectionalShadowPass,
+  SkinningPass and BloomPass. Preserve caster visibility, transform/LOD,
+  palette/dispatch/barrier, world/HUD pass transition and capture ordering.
+  Backend 2127 -> 2018 split lines. All five hosted workflows green:
+  46421261756, 46421262127, 46421261799, 46421261765, 46421261656.
+  Matched native software-Vulkan job 141856743073: 14/14 frames exact,
+  zero changed pixels/max RGB delta.
+- C3.2 [#87](https://github.com/YoungJibbit95/Novacore-Engine/pull/87),
+  2e556848cf0c11b57096f87a255bd0e71e562a7c: true upright arbitrary yaw in
+  canonical StaticCollider. BoxYawFrame transforms to local geometry for
+  rounded sweep, overlap/grounding, depenetration and wall/mantle probes;
+  transforms normals/points back. Conservative broad bounds reject only;
+  existing local expanded-box mantle entry remains conservative. Preserve
+  exact orthogonal conversion and legacy zero-yaw behavior; reject tilted
+  nonorthogonal authored boxes and rotated ramps explicitly. Jolt uses
+  corresponding quaternion/local extents and orientation replacement.
+  New fixtures test high-speed thin wall, sliding, empty broad-only corner,
+  overlap resolution, grounding, wall/mantle, insertion order, native ray
+  and overlap. All four regular hosted workflows green (46421764133,
+  46421764247, 46421764915, 46421764128); actual authored collision tests
+  passed Ubuntu and Windows with Jolt (17/17 each). Separate opted-in
+  legacy comparison 46423162085 job 141863252908 green, replay
+  2230666197585992907, motor state 4062779871168109563, corner
+  11442399152544984025. No arbitrary pitch/roll or full gameplay/asset
+  adapter claim. The artist cabinet/workbench/locker files and explicit
+  proxy metadata were not found by filename in inspected Nemisis Main,
+  playable #82 or Studio #87 trees. Coordinate one metadata contract with
+  artist, Studio and Game; do not register unverified files. Validate real
+  workbench gap with actual asset when available.
+- A1 [#88](https://github.com/YoungJibbit95/Novacore-Engine/pull/88),
+  a1d43192e81cf607738d8ea0fa962289d8fd243a: private assets/import/gltf/
+  GltfSource and GltfReadUtils, preserve original borrowed GLB BIN/owned
+  URI buffers, parsing/error/publication behavior. GltfDocument 2436 -> 1976
+  split lines. All five workflows green (46422252440, 46422252239,
+  46422252387, 46422252294, 46422252320). Matched import job 141860124493:
+  typed representative geometry/material/image/joint/animation hash
+  16334335841493916149 for both GLB and external glTF in both revisions;
+  malformed source diagnostics/transactional behavior and material fixtures
+  pass. No new importer/security/performance claim.
+- B6.1 [#90](https://github.com/YoungJibbit95/Novacore-Engine/pull/90),
+  c37d7509bb3001548f7ce6a45da0d12371a45692, stacked on B5.4: private
+  GpuMeshStore owns live/retired meshes, bounded synchronous uploader,
+  shared index/bind buffers, skinning resource allocations, pending
+  dynamic updates and counters. Separate GpuMeshStore.cpp, GpuMeshUpload.cpp,
+  GpuMeshSkinningResources.cpp. Borrow device/pool/skinning pipeline; retain
+  frame serial/slot and submission at coordinator. Backend 2018 -> 1320
+  split lines. All five hosted workflows green (46422983139, 46422983176,
+  46422983144, 46422983159, 46422983188). Matched job 141862637402:
+  14/14 selected frames bit-identical, zero changed pixels/max RGB delta.
+  Native job 141862637506: CPU/GPU parity for 130 vertices and two slots,
+  33 submitted pipeline frames, 608 skinning bytes, 1280 material bytes,
+  12 successful pipelines; 24 x 65536 byte upload diagnostic uncached/cached
+  allocations 24/1, cumulative allocated bytes 1572864/65536, 5.01222/
+  3.18243 ms total, p95 0.224538/0.151562 ms. Existing staging reuse
+  benefit only; not a B6 speedup, physical GPU measure or asynchronous path.
+- Consumer: Nemisis #83 and #85 exact Ubuntu jobs 141846227842 and
+  141846301952 both 56/57 with matching rifle-ready projection and
+  hand-occlusion assertions; playable #82 job 141847289321 same failure.
+  Network fixture recovery effective, do not weaken rifle quality tests.
+  Studio #87 exact 0825482c813498b3e1afcbfe9c742790fdeaab18 passed all
+  three workflows 46421572446, 46421572329, 46421572576 and both pins use
+  5ec6f3e. Main game pins observed d8dbcbccd8c7409ed4507acb3cb35152c5563ef5,
+  Studio owner handles production correction. Created exact combined
+  validation engine 99c58afb07a0e594950952a9efcaacc2fdd97c91 (tree
+  99091f9b4eff7e67657411ab8628c1642ad633f8) with B5.4/B6.1, C3.2 and A1
+  disjoint path sets (13/10/7) on common Main. Nemisis
+  [#89](https://github.com/YoungJibbit95/Nemisis/pull/89) head
+  badce198923091bb94d6fc3b23665de35538b5c3 changes only both temporary
+  pins on green #87. Native round-trip 46423511166, headless 46423511134,
+  Jolt 46423511205 pending at last check. Never merge validation pins.
+- All new engine packages remain candidates at last observation; no
+  independent review was available and no local project checkout or physical
+  GPU was accessible here. Do not bypass the established acceptance gates.
+  Next: integrate eligible #86–88 and #90 in order after independent review
+  and exact consumer/hardware acceptance; retarget B6.1 to Main after #86.
+  Repeat exact post-merge CI and pin actual Main-reachable revision. Verify
+  asset metadata and real oriented collision in editor/game; proceed with
+  focused C4 contact/grounding improvements, remaining backend lifecycle
+  responsibilities, glTF accessor/material extraction, and measured new
+  graphics/animation/ECS/networking capabilities. No account-wide usage
+  readings available.
+
+Physical GPU reproduction on a clean exact engine checkout with SDL3 and
+Vulkan validation layers: configure
+`cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON`;
+build `cmake --build --preset linux-clang-debug --target novacore_surface_inspection_probe novacore_studio_pipeline_probe novacore_studio_upload_probe novacore_vulkan_skinning_parity_tests`.
+Run the existing matched fixture and capture commands on both exact revisions
+without a software ICD override, record physical driver/device, validation
+logs, RGB deltas, and comparable performance samples. On Windows use the
+existing AGENTS.md private-desktop runner and installed SDK preset. The
+hosted software Vulkan parity evidence is not hardware/manual acceptance.
+
 ## 2026-11-30 Principal engineering checkpoint 06
 
 Observed Main: `0189ac26fd9598414f6bea82ef62d9bfdb773443`, including R4 #80 at
