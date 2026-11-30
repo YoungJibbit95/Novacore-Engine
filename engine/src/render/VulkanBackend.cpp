@@ -1,5 +1,6 @@
 #include "VulkanBackend.hpp"
 #include "VulkanDiagnostics.hpp"
+#include "ShaderModule.hpp"
 #include "VulkanUiRenderer.hpp"
 #include "CameraMath.hpp"
 #include "DirectionalShadowMath.hpp"
@@ -91,23 +92,14 @@ template <typename Handle>
     }
 }
 
-[[nodiscard]] std::vector<char> readBinaryFile(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::ate | std::ios::binary);
-    if (!file) {
-        core::logWarning("render", "Failed to open shader binary: " + path.generic_string());
-        return {};
+[[nodiscard]] std::string deviceTypeName(VkPhysicalDeviceType type) {
+    switch (type) {
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated";
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "discrete";
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "virtual";
+    case VK_PHYSICAL_DEVICE_TYPE_CPU: return "cpu";
+    default: return "other";
     }
-
-    const auto size = static_cast<std::size_t>(file.tellg());
-    if (size == 0) {
-        core::logWarning("render", "Shader binary is empty: " + path.generic_string());
-        return {};
-    }
-
-    std::vector<char> buffer(size);
-    file.seekg(0);
-    file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    return buffer;
 }
 
 using detail::Mat4;
@@ -1324,24 +1316,6 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] VkShaderModule createShaderModule(const std::vector<char>& bytes) {
-        if (bytes.empty() || (bytes.size() % sizeof(std::uint32_t)) != 0) {
-            core::logWarning("render", "Invalid SPIR-V bytecode size");
-            return VK_NULL_HANDLE;
-        }
-
-        VkShaderModuleCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        createInfo.codeSize = bytes.size();
-        createInfo.pCode = reinterpret_cast<const std::uint32_t*>(bytes.data());
-
-        VkShaderModule module = VK_NULL_HANDLE;
-        if (!vkOk(vkCreateShaderModule(device, &createInfo, nullptr, &module), "vkCreateShaderModule")) {
-            return VK_NULL_HANDLE;
-        }
-        return module;
-    }
-
     [[nodiscard]] bool createSkyPipeline() {
         beginPipelineCreate();
         const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
@@ -1353,8 +1327,8 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
+        const VkShaderModule vertexShader = createShaderModule(device, vertexShaderBytes);
+        const VkShaderModule fragmentShader = createShaderModule(device, fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
                 vkDestroyShaderModule(device, vertexShader, nullptr);
@@ -1502,8 +1476,8 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
+        const VkShaderModule vertexShader = createShaderModule(device, vertexShaderBytes);
+        const VkShaderModule fragmentShader = createShaderModule(device, fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
                 vkDestroyShaderModule(device, vertexShader, nullptr);
@@ -1638,8 +1612,8 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
+        const VkShaderModule vertexShader = createShaderModule(device, vertexShaderBytes);
+        const VkShaderModule fragmentShader = createShaderModule(device, fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
                 vkDestroyShaderModule(device, vertexShader, nullptr);
@@ -1796,8 +1770,8 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
+        const VkShaderModule vertexShader = createShaderModule(device, vertexShaderBytes);
+        const VkShaderModule fragmentShader = createShaderModule(device, fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
                 vkDestroyShaderModule(device, vertexShader, nullptr);
@@ -1957,8 +1931,8 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
+        const VkShaderModule vertexShader = createShaderModule(device, vertexShaderBytes);
+        const VkShaderModule fragmentShader = createShaderModule(device, fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
                 vkDestroyShaderModule(device, vertexShader, nullptr);
@@ -2145,8 +2119,8 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
-        const VkShaderModule vertexShader = createShaderModule(vertexShaderBytes);
-        const VkShaderModule fragmentShader = createShaderModule(fragmentShaderBytes);
+        const VkShaderModule vertexShader = createShaderModule(device, vertexShaderBytes);
+        const VkShaderModule fragmentShader = createShaderModule(device, fragmentShaderBytes);
         if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE) {
             if (vertexShader != VK_NULL_HANDLE) {
                 vkDestroyShaderModule(device, vertexShader, nullptr);
