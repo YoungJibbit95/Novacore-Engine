@@ -9,6 +9,7 @@ endif()
 # --- Rendering tests ---
 
 add_executable(novacore_vulkan_enumeration_tests tests/vulkan_enumeration_tests.cpp)
+novacore_copy_mingw_runtime(novacore_vulkan_enumeration_tests)
 add_test(NAME novacore_vulkan_enumeration_tests COMMAND novacore_vulkan_enumeration_tests)
 
 # Manual device fixture, run with the Vulkan SDK screenshot layer on a private test display.
