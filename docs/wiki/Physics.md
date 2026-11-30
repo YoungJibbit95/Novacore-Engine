@@ -1,8 +1,8 @@
 # Physics · Character controller & rigid bodies
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/diagrams/physics.svg" alt="Fixed-step physics boundary: Tick inputs → KCC / solver → State → Presentation" width="1040"></p>
+<p align="center"><img src="../branding/diagrams/physics.svg" alt="Fixed-step physics boundary: Tick inputs → KCC / solver → State → Presentation" width="1040"></p>
 
 <sub>KCC and optional rigid bodies are separate mechanisms.</sub>
 

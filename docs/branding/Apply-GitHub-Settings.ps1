@@ -101,6 +101,7 @@ if ($PublishWiki) {
         $content = [IO.File]::ReadAllText($inputPath)
         # Use absolute native Wiki links rather than repository Markdown paths.
         $content = $content -replace '\]\(\./([A-Za-z0-9_-]+)\.md\)', ('](https://github.com/' + $engine + '/wiki/$1)')
+        $content = $content -replace 'src="\.\./branding/', 'src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/'
         $target = Join-Path $checkout $page
         if ((Test-Path -LiteralPath $target) -and ([IO.File]::ReadAllText($target) -ne $content) -and -not $ReplaceWikiPages) {
             throw "Existing page $page differs. Review $checkout and rerun with -ReplaceWikiPages only if intentional."

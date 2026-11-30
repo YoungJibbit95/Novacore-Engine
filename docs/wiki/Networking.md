@@ -1,8 +1,8 @@
 # Networking · Netcode
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/diagrams/networking.svg" alt="Authoritative replication: Client → Transport → Server → Client" width="1040"></p>
+<p align="center"><img src="../branding/diagrams/networking.svg" alt="Authoritative replication: Client → Transport → Server → Client" width="1040"></p>
 
 <sub>Conceptual flow — verify exact configuration and consumer integration.</sub>
 

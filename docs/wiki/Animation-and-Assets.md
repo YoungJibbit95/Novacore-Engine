@@ -1,8 +1,8 @@
 # Animation · Asset pipeline
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/diagrams/animation-and-assets.svg" alt="Asset and pose lifecycle: Author → Cook → CPU runtime → GPU resources" width="1040"></p>
+<p align="center"><img src="../branding/diagrams/animation-and-assets.svg" alt="Asset and pose lifecycle: Author → Cook → CPU runtime → GPU resources" width="1040"></p>
 
 <sub>Conceptual stages; confirm actual residency and backend readiness.</sub>
 

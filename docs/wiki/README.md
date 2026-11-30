@@ -39,7 +39,8 @@ $pages = @(
 )
 foreach ($page in $pages) {
     $content = Get-Content -Raw -Encoding UTF8 (Join-Path $source $page)
-    $content = $content -replace '\]\(\./([A-Za-z0-9_-]+)\.md\)', ']($1)'
+    $content = $content -replace '\]\(\./([A-Za-z0-9_-]+)\.md\)', '](https://github.com/YoungJibbit95/Novacore-Engine/wiki/$1)'
+    $content = $content -replace 'src="\.\./branding/', 'src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/'
     [System.IO.File]::WriteAllText((Join-Path $target $page), $content, [System.Text.UTF8Encoding]::new($false))
 }
 git -C $target status --short

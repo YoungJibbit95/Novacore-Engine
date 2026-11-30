@@ -1,8 +1,8 @@
 # Engine architecture
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/diagrams/architecture.svg" alt="Ownership and public interfaces: Consumers → Public API → Subsystems → Evidence" width="1040"></p>
+<p align="center"><img src="../branding/diagrams/architecture.svg" alt="Ownership and public interfaces: Consumers → Public API → Subsystems → Evidence" width="1040"></p>
 
 <sub>Conceptual boundary — not a literal CMake dependency graph.</sub>
 

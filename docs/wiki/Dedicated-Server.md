@@ -1,8 +1,8 @@
 # Dedicated server · Headless runtime
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/diagrams/dedicated-server.svg" alt="Server authority boundary: Commands → Server tick → World state → Replication" width="1040"></p>
+<p align="center"><img src="../branding/diagrams/dedicated-server.svg" alt="Server authority boundary: Commands → Server tick → World state → Replication" width="1040"></p>
 
 <sub>Target integration contract — standalone server is a tick foundation.</sub>
 

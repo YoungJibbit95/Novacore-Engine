@@ -1,4 +1,4 @@
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
 <h1 align="center">NovaCore Engine Handbook</h1>
 <p align="center"><strong>Understand the engine. Build worlds. Extend the technology.</strong></p>
@@ -15,7 +15,7 @@
 
 <br>
 
-<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/focus.svg" alt="Rendering, simulation, worlds and multiplayer" width="1040"></p>
+<p align="center"><img src="../branding/focus.svg" alt="Rendering, simulation, worlds and multiplayer" width="1040"></p>
 
 ## Systems reference
 
