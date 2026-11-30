@@ -50,7 +50,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     WorldMeshResources mapMeshes(renderer);
     MeshPlacementGesture meshDrag;
     std::size_t reportedInstances=0;
-    bool reportedPlacementPreview=false;
+    std::string lastPlacementReport;
     std::string reportedAsset;
     std::string uiError,lastProbeReport;
     if (options.enabled) {
@@ -238,14 +238,21 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                          <<" indices="<<resources.totalIndices<<'\n'<<std::flush;
             }
         } else if (!assetPreview.active()) reportedAsset.clear();
-        if (!placementPreviewDrawn) reportedPlacementPreview=false;
-        if (frameReady&&studio&&options.probe&&placementPreviewDrawn&&!reportedPlacementPreview&&
+        if (!placementPreviewDrawn) lastPlacementReport.clear();
+        if (frameReady&&studio&&options.probe&&placementPreviewDrawn&&editor.pendingMesh&&dragPoint&&
             stats.lastWorldMeshCount==frame.worldMeshes.size()) {
             const auto resources=renderer.meshResourceStats();
             if (resources.failedResources==0&&resources.residentResources==mapMeshes.count()) {
-                std::cout<<"NOVACORE_STUDIO_PLACEMENT_PREVIEW asset="<<editor.pendingMesh->assetId
-                    <<" yaw="<<editor.placement.yawDegrees<<'\n'<<std::flush;
-                reportedPlacementPreview=true;
+                std::ostringstream report;
+                report.imbue(std::locale::classic());
+                report<<std::setprecision(9)<<"NOVACORE_STUDIO_PLACEMENT_PREVIEW asset="<<editor.pendingMesh->assetId
+                    <<" yaw="<<editor.placement.yawDegrees<<" x="<<dragPoint->x
+                    <<" y="<<dragPoint->y<<" z="<<dragPoint->z;
+                const auto line=report.str();
+                if (line!=lastPlacementReport) {
+                    std::cout<<line<<'\n'<<std::flush;
+                    lastPlacementReport=line;
+                }
             }
         }
         if (frameReady&&studio&&!assetPreview.active()&&!dragFrame&&!placementPreviewDrawn) {

@@ -191,7 +191,9 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         menuCommand(e,keys,A::Delete,"Delete",e.object()!=nullptr);
         ImGui::EndMenu();
     }
-    if (preview&&ImGui::BeginMenu("Placement")) {
+    const bool placementMenu=preview&&ImGui::BeginMenu("Placement");
+    if (preview&&!placementMenu) probeStudioWidget(state,"placement-menu");
+    if (placementMenu) {
         auto& p=e.placement;
         if (ImGui::MenuItem("Construction grid",nullptr,!p.surface)) p.surface=false;
         if (ImGui::MenuItem("Visible horizontal surface",nullptr,p.surface)) p.surface=true;
