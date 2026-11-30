@@ -19,6 +19,8 @@ public:
     bool arm(const AssetBrowser& browser,EditorSession& editor,std::string_view id);
     void refresh(const AssetBrowser& browser,EditorSession& editor);
     void append(const EditorSession& editor,render::RenderFrameInfo& frame) const;
+    [[nodiscard]] bool appendPlacementPreview(const EditorSession& editor,math::Vec3 position,
+        render::RenderFrameInfo& frame) const;
     [[nodiscard]] std::optional<world::WorldBoxHit> pickMesh(const world::WorldDocument& doc,
         math::Vec3 origin,math::Vec3 direction,double maxDistance) const;
     [[nodiscard]] std::size_t count() const { return entries_.size(); }

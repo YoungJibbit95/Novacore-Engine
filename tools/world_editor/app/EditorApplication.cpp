@@ -7,6 +7,7 @@
 #include "ui/studio/StudioUi.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
+#include "viewport/MeshPlacement.hpp"
 #include <sstream>
 #include <iomanip>
 #include <locale>
@@ -17,6 +18,7 @@
 #include "novacore/render/CameraProjection.hpp"
 #include "novacore/render/Renderer.hpp"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -46,6 +48,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     AssetBrowser assetBrowser;
     AssetPreview assetPreview(renderer);
     WorldMeshResources mapMeshes(renderer);
+    MeshPlacementGesture meshDrag;
     std::size_t reportedInstances=0;
     std::string reportedAsset;
     std::string uiError,lastProbeReport;
@@ -90,6 +93,11 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         if (blockedByDialog||!drawable) {
 #if NOVACORE_EDITOR_IMGUI
             if (studio) studio->discardInput();
+            if (meshDrag.active()) {
+                editor.pendingMesh.reset();
+                (void)meshDrag.advance(n.left,false,true);
+                editor.status="ASSET DRAG CANCELLED";
+            }
 #endif
             controls.update(window,editor,camera,shownCamera,n,editorKeys,l,false,shownW,shownH,dt);
             std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue;
@@ -100,7 +108,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         StudioFrame studioFrame;
         if (studio) {
             if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
-                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes)) {
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active())) {
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
@@ -120,6 +128,48 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
 #if NOVACORE_EDITOR_IMGUI
         if (assetPreview.active()) mapInput=false;
         else if (studio) pickMeshes=&mapMeshes;
+        std::optional<math::Vec3> dragPoint;
+        bool dragFrame=false;
+        const float mx=n.width?n.mouseX*static_cast<float>(n.pixelWidth)/n.width:0;
+        const float my=n.height?n.mouseY*static_cast<float>(n.pixelHeight)/n.height:0;
+        if (studio) {
+            if (studioFrame.dragAsset&&n.left&&n.focused&&!meshDrag.active()&&!controls.navigating()) {
+                editor.pendingMesh.reset();
+                const bool armed=mapMeshes.arm(assetBrowser,editor,*studioFrame.dragAsset);
+                meshDrag.begin(armed);
+                if (armed) {
+                    assetPreview.close();
+                    editor.status="DRAG TO GRID / RELEASE TO PLACE / ESC CANCEL";
+                }
+            }
+            // Suppress normal routing on every drag frame, including release
+            // and cancelled holds. A release is not a fresh selection click.
+            dragFrame=meshDrag.active();
+            if (dragFrame) {
+                mapInput=false;
+                const bool abort=!n.focused||n.relative||studioFrame.help||
+                    editorKeys.wasPressed({platform::InputControlKind::KeyboardKey,keyEscape});
+                if (abort&&meshDrag.previewAllowed()) {
+                    editor.pendingMesh.reset();
+                    editor.status="ASSET DRAG CANCELLED";
+                }
+                if (!abort&&meshDrag.previewAllowed()&&editor.pendingMesh&&
+                    editor.doc.objects.size()<world::kWorldObjectLimit&&
+                    matchingRegion&&shownW==n.pixelWidth&&shownH==n.pixelHeight&&
+                    !studioFrame.dropBlocked&&l.viewport().contains(mx,my)) {
+                    dragPoint=meshPlacementOnGrid(shownCamera,shownW,shownH,mx,my,editor.pendingMesh->originHeight);
+                }
+                const auto outcome=meshDrag.advance(n.left,dragPoint.has_value(),abort);
+                if (outcome==MeshPlacementGesture::Result::Place&&editor.pendingMesh&&dragPoint) {
+                    (void)editor.addMesh(editor.pendingMesh->assetId,*dragPoint);
+                    editor.pendingMesh.reset();
+                } else if (outcome==MeshPlacementGesture::Result::Cancel&&editor.pendingMesh) {
+                    editor.pendingMesh.reset();
+                    editor.status="ASSET DROP CANCELLED - NO VALID GRID POINT";
+                }
+                if (!n.left||!meshDrag.previewAllowed()) dragPoint.reset();
+            }
+        }
 #endif
         controls.update(window,editor,camera,shownCamera,n,editorKeys,l,
                         mapInput,shownW,shownH,dt,ui,pickMeshes);
@@ -130,7 +180,19 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         if (studio) {
             mapMeshes.refresh(assetBrowser,editor);
             if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
-            else mapMeshes.append(editor,frame);
+            else {
+                mapMeshes.append(editor,frame);
+                const bool ghost=dragPoint&&mapMeshes.appendPlacementPreview(editor,*dragPoint,frame);
+                if (dragFrame&&n.left&&matchingRegion&&l.viewport().contains(mx,my)&&!studioFrame.dropBlocked) {
+                    // The same framebuffer coordinates as picking. The
+                    // cross indicates validity even for a ray that misses Y=0.
+                    const std::array<float,4> color=ghost?
+                        std::array<float,4>{0.35F,1.0F,0.55F,1.0F}:
+                        std::array<float,4>{1.0F,0.36F,0.32F,1.0F};
+                    frame.debugLines.push_back({mx-7,my,mx+7,my,color});
+                    frame.debugLines.push_back({mx,my-7,mx,my+7,color});
+                }
+            }
         }
         if (studio) frame.ui=std::move(studioFrame.geometry);
 #endif
@@ -168,7 +230,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                          <<" indices="<<resources.totalIndices<<'\n'<<std::flush;
             }
         } else if (!assetPreview.active()) reportedAsset.clear();
-        if (frameReady&&studio&&!assetPreview.active()) {
+        if (frameReady&&studio&&!assetPreview.active()&&!dragFrame) {
             const auto resources=renderer.meshResourceStats();
             if (mapMeshes.error().empty()&&resources.failedResources==0&&resources.residentResources==mapMeshes.count()&&
                 stats.lastWorldMeshCount==frame.worldMeshes.size()&&reportedInstances!=frame.worldMeshes.size()) {
