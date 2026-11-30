@@ -9,6 +9,7 @@
 #include "vulkan/resources/VulkanBufferOperations.hpp"
 #include "vulkan/resources/VulkanBufferUploader.hpp"
 #include "vulkan/resources/TransferCompletion.hpp"
+#include "vulkan/passes/DebugOverlayPass.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -34,7 +35,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cctype>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -115,60 +115,7 @@ using detail::TranslucentQuadPushConstants;
 using detail::WorldBoxPushConstants;
 using detail::WorldMeshPushConstants;
 using detail::WorldLinePushConstants;
-using detail::UiPushConstants;
 using detail::VulkanMeshVertex;
-
-[[nodiscard]] std::array<std::uint8_t, 7> glyphRows(char raw) {
-    const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(raw)));
-    switch (c) {
-    case 'A': return {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11};
-    case 'B': return {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E};
-    case 'C': return {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E};
-    case 'D': return {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E};
-    case 'E': return {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F};
-    case 'F': return {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10};
-    case 'G': return {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F};
-    case 'H': return {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11};
-    case 'I': return {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E};
-    case 'J': return {0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C};
-    case 'K': return {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11};
-    case 'L': return {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F};
-    case 'M': return {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11};
-    case 'N': return {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11};
-    case 'O': return {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E};
-    case 'P': return {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10};
-    case 'Q': return {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D};
-    case 'R': return {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11};
-    case 'S': return {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E};
-    case 'T': return {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04};
-    case 'U': return {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E};
-    case 'V': return {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04};
-    case 'W': return {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A};
-    case 'X': return {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11};
-    case 'Y': return {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04};
-    case 'Z': return {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F};
-    case '0': return {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E};
-    case '1': return {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E};
-    case '2': return {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F};
-    case '3': return {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E};
-    case '4': return {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02};
-    case '5': return {0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E};
-    case '6': return {0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E};
-    case '7': return {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08};
-    case '8': return {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E};
-    case '9': return {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E};
-    case ':': return {0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00};
-    case '.': return {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C};
-    case '-': return {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00};
-    case '/': return {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10};
-    case '>': return {0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10};
-    case '<': return {0x01, 0x02, 0x04, 0x08, 0x04, 0x02, 0x01};
-    case '+': return {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00};
-    case '%': return {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03};
-    case '_': return {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
-    default: return {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    }
-}
 
 [[nodiscard]] float degreesToRadians(float degrees) {
     constexpr float kPi = 3.14159265358979323846F;
@@ -1470,71 +1417,6 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] UiPushConstants uiConstants(std::array<float, 4> rectOrLine, std::array<float, 4> color) const {
-        return UiPushConstants{
-            {
-                static_cast<float>(std::max<std::uint32_t>(swapchainResources.extent().width, 1U)),
-                static_cast<float>(std::max<std::uint32_t>(swapchainResources.extent().height, 1U)),
-            },
-            {},
-            rectOrLine,
-            color,
-        };
-    }
-
-    void drawUiRect(VkCommandBuffer commandBuffer, const DebugRect& rect,
-                    std::array<std::uint32_t, 2> glyphMask = {}) const {
-        if (rect.width <= 0.0F || rect.height <= 0.0F) {
-            return;
-        }
-        auto constants = uiConstants({rect.x, rect.y, rect.width, rect.height}, rect.color);
-        constants.glyphRows = glyphMask;
-        vkCmdPushConstants(
-            commandBuffer,
-            uiRectPipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(UiPushConstants)),
-            &constants);
-        const auto instances = (glyphMask[0] | glyphMask[1]) != 0 ? 35U : 1U;
-        vkCmdDraw(commandBuffer, 6, instances, 0, 0);
-    }
-
-    void drawUiLine(VkCommandBuffer commandBuffer, const DebugLine& line) const {
-        const auto constants = uiConstants({line.x0, line.y0, line.x1, line.y1}, line.color);
-        vkCmdPushConstants(
-            commandBuffer,
-            uiLinePipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(UiPushConstants)),
-            &constants);
-        vkCmdDraw(commandBuffer, 2, 1, 0, 0);
-    }
-
-    void drawUiText(VkCommandBuffer commandBuffer, const DebugText& text) const {
-        const float pixel = std::max(1.0F, text.scale);
-        const float step = pixel * 6.0F;
-        float cursorX = text.x;
-
-        for (const char c : text.text) {
-            if (c == ' ') {
-                cursorX += step;
-                continue;
-            }
-
-            const auto rows = glyphRows(c);
-            std::array<std::uint32_t, 2> mask{};
-            for (std::size_t row = 0; row < rows.size(); ++row) {
-                mask[row / 4] |= static_cast<std::uint32_t>(rows[row]) << (5 * (row % 4));
-            }
-            if ((mask[0] | mask[1]) != 0) {
-                drawUiRect(commandBuffer, {cursorX, text.y, pixel, pixel, text.color}, mask);
-            }
-            cursorX += step;
-        }
-    }
-
     void prepareDirectionalShadows(const RenderFrameInfo& frame) {
         directionalShadowsPrepared = directionalShadowMap.prepare(currentFrame, frame, swapchainResources.extent());
         if (!directionalShadowsPrepared) {
@@ -2086,35 +1968,9 @@ struct VulkanBackend::Impl final {
                            std::clamp(frame.bloomStrength, 0.0F, 1.0F), std::clamp(frame.bloomThreshold, 0.0F, 0.99F));
         }
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
-        if (uiRectPipeline != VK_NULL_HANDLE && (!frame.debugRects.empty() || !frame.debugTexts.empty())) {
-            if (!loggedUiSubmission) {
-                core::logInfo(
-                    "render",
-                    "Vulkan UI draw submission active: rects=" + std::to_string(frame.debugRects.size()) +
-                        " texts=" + std::to_string(frame.debugTexts.size()) +
-                        " lines=" + std::to_string(frame.debugLines.size()));
-                loggedUiSubmission = true;
-            }
-
-            deviceContext.beginDebugRegion(commandBuffer, "UI Rects Text", {0.84F, 0.84F, 0.18F, 1.0F});
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, uiRectPipeline);
-            for (const auto& rect : frame.debugRects) {
-                drawUiRect(commandBuffer, rect);
-            }
-            for (const auto& text : frame.debugTexts) {
-                drawUiText(commandBuffer, text);
-            }
-            deviceContext.endDebugRegion(commandBuffer);
-        }
-
-        if (uiLinePipeline != VK_NULL_HANDLE && !frame.debugLines.empty()) {
-            deviceContext.beginDebugRegion(commandBuffer, "UI Lines", {0.90F, 0.46F, 0.28F, 1.0F});
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, uiLinePipeline);
-            for (const auto& line : frame.debugLines) {
-                drawUiLine(commandBuffer, line);
-            }
-            deviceContext.endDebugRegion(commandBuffer);
-        }
+        detail::recordDebugOverlay(deviceContext, commandBuffer, swapchainResources.extent(),
+            {uiRectPipeline, uiRectPipelineLayout, uiLinePipeline, uiLinePipelineLayout},
+            frame.debugRects, frame.debugTexts, frame.debugLines, loggedUiSubmission);
 
         deviceContext.endDebugRegion(commandBuffer);
         materialTexturesReady = lastMaterialTextureDrawCount > 0;
