@@ -1,5 +1,7 @@
 #include "novacore/animation/AnimationRuntime.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -119,6 +121,64 @@ void testMathAndGlobalHierarchy() {
     expectNear(matrixTranslation(global.joints[0]).y, 2.0F, "unordered hierarchy keeps child transform");
 }
 
+void testPreparedGlobalPose() {
+    Skeleton skeleton;
+    skeleton.joints = {
+        Joint{"hand", 2, Transform{{1, 2, 3}, {}, {1, 1, 1}}},
+        Joint{"other_root", -1, Transform{{-2, 0, 1}, {}, {1, 1, 1}}},
+        Joint{"body", 3, Transform{{0, 4, 0}, axisAngle({0, 0, 1}, 0.4F), {1, 2, 1}}},
+        Joint{"root", -1, Transform{{4, 0, 0}, {}, {2, 1, 1}}},
+    };
+    auto local = makeBindPose(skeleton);
+    GlobalPoseEvaluator prepared;
+    const Skeleton other = skeleton;
+    expect(prepared.prepare(skeleton).valid() && prepared.matches(skeleton) && !prepared.matches(other),
+           "prepared evaluation is tied to the same immutable rig for trusted call sites");
+    GlobalPose checked, cached;
+    for (const auto offset : {0.0F, 0.5F, 1.0F}) {
+        local.joints[3].translation.z = offset;
+        expect(evaluateGlobalPose(skeleton, local, checked) && prepared.evaluate(local, cached),
+               "both paths accept unsorted storage, two roots and nonuniform scale");
+        for (std::size_t index = 0; index < checked.joints.size(); ++index) {
+            expect(cached.joints[index].values == checked.joints[index].values,
+                   "topological evaluation preserves exact joint matrices and authored indices");
+        }
+    }
+    const auto* outputStorage = cached.joints.data();
+    const auto lastValid = cached.joints[0].values;
+    expect(prepared.evaluate(local, cached) && cached.joints.data() == outputStorage,
+           "valid prepared evaluation reuses global pose storage");
+
+    auto invalid = local;
+    invalid.joints[0].rotation = {0, 0, 0, 0};
+    invalid.joints[0].scale.x = 0;
+    invalid.joints[2].translation.z = std::numeric_limits<float>::quiet_NaN();
+    ValidationResult errors;
+    expect(!prepared.evaluate(invalid, cached, &errors) && errors.errorCount() == 3 &&
+        errors.issues[0].path == "pose.joints[0].rotation" && errors.issues[1].path == "pose.joints[0].scale" &&
+        errors.issues[2].path == "pose.joints[2]", "failed fast validation retains all input diagnostics");
+    expect(cached.joints.data() == outputStorage && cached.joints[0].values == lastValid,
+           "invalid transforms leave the previous output untouched");
+    invalid.joints.pop_back();
+    expect(!prepared.evaluate(invalid, cached, &errors) && errors.errorCount() == 1 &&
+        errors.issues[0].path == "pose.joints", "prepared evaluation rejects a short pose");
+
+    AnimationRuntime live;
+    expect(live.setImmutableSkeleton(skeleton).valid() && live.globalPoseEvaluator() &&
+        live.evaluatePose(local, cached) && cached.joints[0].values == lastValid,
+        "immutable runtime uses the prepared path for its sampled and corrected poses");
+    auto mutableRig = skeleton;
+    AnimationRuntime dynamic;
+    expect(dynamic.setSkeleton(mutableRig).valid() && !dynamic.globalPoseEvaluator(),
+           "ordinary runtime binding keeps validation of mutable hierarchies");
+    mutableRig.joints[3].parent = 0;
+    expect(!dynamic.evaluatePose(local, cached, &errors) && errors.errorCount() > 0,
+           "mutable runtime still detects a cycle introduced after binding");
+    expect(!prepared.prepare(mutableRig).valid() && !prepared.matches(skeleton) &&
+        !prepared.evaluate(local, cached, &errors) && cached.joints[0].values == lastValid,
+        "a failed prepare cannot reuse stale topology or mutate global output");
+}
+
 void testSkeletonValidationAndSockets() {
     auto skeleton = makeSkeleton();
     expect(validateSkeleton(skeleton).valid(), "well-formed skeleton validates");
@@ -232,6 +292,38 @@ void testClipValidationAndSampling() {
     ValidationResult validation;
     expect(!sampleClip(malformed, skeleton, 0.0F, WrapMode::Clamp, pose, &validation), "invalid clip refuses sampling");
     expect(!validation.valid(), "failed sampling returns detailed validation");
+}
+
+void testClipKeyDiagnostics() {
+    const auto skeleton = makeSkeleton();
+    AnimationClip clip;
+    clip.name = "key_diagnostics";
+    clip.duration = 1.0F;
+    auto& track = clip.tracks.emplace_back();
+    track.joint = 0;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    track.translation.keys = {{0, {}}, {2, {nan, 0, 0}}, {2, {}}, {nan, {}}};
+    track.rotation.keys = {{0, {0, 0, 0, 0}}, {1, {0, 0, 0, 2}}};
+    track.scale.keys = {{0, {1, 0, 1}}};
+
+    const auto result = validateClip(clip, skeleton);
+    const std::array expected{
+        ValidationIssue{ValidationSeverity::Error, "tracks[0].translation.keys[1].time", "key time must be inside the clip duration"},
+        ValidationIssue{ValidationSeverity::Error, "tracks[0].translation.keys[2].time", "key time must be inside the clip duration"},
+        ValidationIssue{ValidationSeverity::Error, "tracks[0].translation.keys[2].time", "key times must be strictly increasing"},
+        ValidationIssue{ValidationSeverity::Error, "tracks[0].translation.keys[3].time", "key time must be finite"},
+        ValidationIssue{ValidationSeverity::Error, "tracks[0].translation.keys[1].value", "key value must be finite"},
+        ValidationIssue{ValidationSeverity::Error, "tracks[0].rotation.keys[0].value", "quaternion key has zero length"},
+        ValidationIssue{ValidationSeverity::Warning, "tracks[0].rotation.keys[1].value", "quaternion key will be normalized while sampling"},
+        ValidationIssue{ValidationSeverity::Error, "tracks[0].scale.keys[0].value", "scale key components must be non-zero"},
+    };
+    expect(result.errorCount() == 7 && result.issues.size() == expected.size(),
+           "clip validation emits every key error and normalization warning");
+    for (std::size_t i = 0; i < std::min(result.issues.size(), expected.size()); ++i) {
+        const auto& issue = result.issues[i];
+        expect(issue.severity == expected[i].severity && issue.path == expected[i].path && issue.message == expected[i].message,
+               "clip key diagnostics preserve the error path, severity, message and order");
+    }
 }
 
 void testPoseBlendingAndMasks() {
@@ -365,8 +457,10 @@ void testAnimationRuntime() {
 
 int main() {
     testMathAndGlobalHierarchy();
+    testPreparedGlobalPose();
     testSkeletonValidationAndSockets();
     testClipValidationAndSampling();
+    testClipKeyDiagnostics();
     testPoseBlendingAndMasks();
     testRootMotion();
     testAnimationRuntime();

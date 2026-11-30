@@ -348,22 +348,33 @@ GltfAnimationBridgeResult buildGltfAnimationAsset(
     return result;
 }
 
+GltfAnimationBridgeResult buildGltfSkinPalette(
+    const GltfAnimationAsset& animationAsset,
+    const animation::GlobalPose& pose,
+    std::vector<animation::Mat4>& palette) {
+    GltfAnimationBridgeResult result{};
+    if (animationAsset.inverseBindMatrices.size() != animationAsset.skeleton.joints.size() ||
+        pose.joints.size() != animationAsset.skeleton.joints.size()) {
+        palette.clear();
+        result.errors.push_back("Skinning pose, skeleton, and inverse-bind matrix counts do not match");
+        return result;
+    }
+
+    palette.resize(animationAsset.skeleton.joints.size());
+    for (std::size_t index = 0; index < palette.size(); ++index) {
+        palette[index] = animation::multiply(pose.joints[index], animationAsset.inverseBindMatrices[index]);
+    }
+    return result;
+}
+
 GltfAnimationBridgeResult skinGltfMesh(
     const GltfMeshData& source,
     const GltfAnimationAsset& animationAsset,
     const animation::GlobalPose& pose,
     GltfMeshData& outMesh) {
-    GltfAnimationBridgeResult result{};
-    if (animationAsset.inverseBindMatrices.size() != animationAsset.skeleton.joints.size() ||
-        pose.joints.size() != animationAsset.skeleton.joints.size()) {
-        result.errors.push_back("Skinning pose, skeleton, and inverse-bind matrix counts do not match");
-        return result;
-    }
-
-    std::vector<animation::Mat4> palette(animationAsset.skeleton.joints.size());
-    for (std::size_t index = 0; index < palette.size(); ++index) {
-        palette[index] = animation::multiply(pose.joints[index], animationAsset.inverseBindMatrices[index]);
-    }
+    std::vector<animation::Mat4> palette;
+    auto result = buildGltfSkinPalette(animationAsset, pose, palette);
+    if (!result.ok()) return result;
 
     bool reusable = outMesh.primitives.size() == source.primitives.size();
     if (reusable) {

@@ -37,6 +37,11 @@ struct GltfAnimationBridgeResult final {
     std::size_t skinIndex,
     GltfAnimationAsset& outAsset);
 
+[[nodiscard]] GltfAnimationBridgeResult buildGltfSkinPalette(
+    const GltfAnimationAsset& asset,
+    const animation::GlobalPose& pose,
+    std::vector<animation::Mat4>& palette);
+
 [[nodiscard]] GltfAnimationBridgeResult skinGltfMesh(
     const GltfMeshData& source,
     const GltfAnimationAsset& animationAsset,
