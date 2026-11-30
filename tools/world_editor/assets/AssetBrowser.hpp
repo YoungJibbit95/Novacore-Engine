@@ -1,6 +1,7 @@
 #pragma once
 
 #include "novacore/assets/AssetManifest.hpp"
+#include "novacore/assets/StaticWorldMesh.hpp"
 #include "novacore/math/Types.hpp"
 #include <filesystem>
 #include <optional>
@@ -11,10 +12,7 @@
 namespace novacore::assets { struct GltfMeshData; }
 namespace novacore::editor {
 
-struct PreviewBounds {
-    math::Vec3 center{};
-    math::Vec3 halfExtents{};
-};
+using PreviewBounds=assets::StaticMeshBounds;
 
 // View of the project's existing asset manifest, not a second asset registry.
 // A single explicitly selected project root resolves cooked project paths.
