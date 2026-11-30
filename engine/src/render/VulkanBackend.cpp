@@ -6,7 +6,7 @@
 #include "vulkan/pipelines/SkinningPipeline.hpp"
 #include "vulkan/presentation/VulkanSwapchain.hpp"
 #include "vulkan/presentation/VulkanRenderTargets.hpp"
-#include "vulkan/resources/VulkanMemoryType.hpp"
+#include "vulkan/resources/VulkanBufferOperations.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -390,13 +390,7 @@ using detail::VulkanMeshVertex;
     };
 }
 
-struct GpuBuffer final {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkDeviceSize size = 0;
-    VkDeviceSize allocationBytes = 0;
-    void* persistentMapping = nullptr;
-};
+using detail::GpuBuffer;
 
 using detail::GpuMeshState;
 
@@ -731,78 +725,6 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    void destroyBuffer(GpuBuffer& buffer) {
-        if (buffer.persistentMapping != nullptr) {
-            vkUnmapMemory(deviceContext.device(), buffer.memory);
-            buffer.persistentMapping = nullptr;
-        }
-        if (buffer.buffer != VK_NULL_HANDLE) {
-            vkDestroyBuffer(deviceContext.device(), buffer.buffer, nullptr);
-            buffer.buffer = VK_NULL_HANDLE;
-        }
-        if (buffer.memory != VK_NULL_HANDLE) {
-            vkFreeMemory(deviceContext.device(), buffer.memory, nullptr);
-            buffer.memory = VK_NULL_HANDLE;
-        }
-        buffer.size = 0;
-        buffer.allocationBytes = 0;
-    }
-
-    [[nodiscard]] bool createBuffer(
-        VkDeviceSize size,
-        VkBufferUsageFlags usage,
-        VkMemoryPropertyFlags properties,
-        GpuBuffer& outBuffer,
-        VkDeviceSize allocationLimit = std::numeric_limits<VkDeviceSize>::max()) {
-        if (size == 0) {
-            core::logWarning("render", "Refusing to create zero-byte Vulkan buffer");
-            return false;
-        }
-
-        VkBufferCreateInfo bufferInfo{};
-        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferInfo.size = size;
-        bufferInfo.usage = usage;
-        bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-        if (!vkOk(vkCreateBuffer(deviceContext.device(), &bufferInfo, nullptr, &outBuffer.buffer), "vkCreateBuffer")) {
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(outBuffer.buffer), VK_OBJECT_TYPE_BUFFER, "NovaCore GPU Buffer");
-
-        VkMemoryRequirements memoryRequirements{};
-        vkGetBufferMemoryRequirements(deviceContext.device(), outBuffer.buffer, &memoryRequirements);
-        if (memoryRequirements.size > allocationLimit) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-        const auto memoryType = detail::findVulkanMemoryType(deviceContext.physicalDevice(), memoryRequirements.memoryTypeBits, properties);
-        if (!memoryType.has_value()) {
-            core::logWarning("render", "No suitable memory type for Vulkan buffer");
-            destroyBuffer(outBuffer);
-            return false;
-        }
-
-        VkMemoryAllocateInfo allocateInfo{};
-        allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocateInfo.allocationSize = memoryRequirements.size;
-        allocateInfo.memoryTypeIndex = *memoryType;
-
-        if (!vkOk(vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &outBuffer.memory), "vkAllocateMemory(buffer)")) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(outBuffer.memory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore GPU Buffer Memory");
-        if (!vkOk(vkBindBufferMemory(deviceContext.device(), outBuffer.buffer, outBuffer.memory, 0), "vkBindBufferMemory")) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-
-        outBuffer.size = size;
-        outBuffer.allocationBytes = memoryRequirements.size;
-        return true;
-    }
-
     [[nodiscard]] bool startFrameCapture() {
         const char* path = SDL_getenv("NOVACORE_CAPTURE_BGRA");
         if (!path) return true;
@@ -814,8 +736,8 @@ struct VulkanBackend::Impl final {
         constexpr VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
         for (auto& buffer : frameCapture->buffers) {
             const auto bytes = frameCapture->frameBytes;
-            if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, buffer) &&
-                !createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host, buffer)) return false;
+            if (!detail::createGpuBuffer(deviceContext, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, buffer) &&
+                !detail::createGpuBuffer(deviceContext, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host, buffer)) return false;
             if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, bytes, 0, &buffer.persistentMapping),
                       "vkMapMemory(frame capture)")) return false;
         }
@@ -823,21 +745,10 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] bool writeHostVisibleBuffer(const void* data, VkDeviceSize size, const GpuBuffer& buffer) {
-        void* mapped = nullptr;
-        if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, size, 0, &mapped), "vkMapMemory")) {
-            return false;
-        }
-
-        std::memcpy(mapped, data, static_cast<std::size_t>(size));
-        vkUnmapMemory(deviceContext.device(), buffer.memory);
-        return true;
-    }
-
     [[nodiscard]] bool initializeDynamicVertexBuffer(
         std::span<const VulkanMeshVertex> vertices, GpuBuffer& buffer) {
         const auto packed = std::as_bytes(vertices);
-        if (!createBuffer(packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        if (!detail::createGpuBuffer(deviceContext, packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) {
             return false;
         }
@@ -847,110 +758,6 @@ struct VulkanBackend::Impl final {
         }
         buffer.persistentMapping = mapped;
         return detail::copyMappedDynamicVertices(buffer.persistentMapping, buffer.size, packed);
-    }
-
-    [[nodiscard]] std::optional<VkCommandBuffer> beginSingleTimeCommands() {
-        VkCommandBufferAllocateInfo allocateInfo{};
-        allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocateInfo.commandPool = commandPool;
-        allocateInfo.commandBufferCount = 1;
-
-        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
-        if (!vkOk(vkAllocateCommandBuffers(deviceContext.device(), &allocateInfo, &commandBuffer), "vkAllocateCommandBuffers(singleTime)")) {
-            return std::nullopt;
-        }
-
-        VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (!vkOk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "vkBeginCommandBuffer(singleTime)")) {
-            vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-            return std::nullopt;
-        }
-        return commandBuffer;
-    }
-
-    [[nodiscard]] bool endSingleTimeCommands(VkCommandBuffer commandBuffer) {
-        if (!vkOk(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer(singleTime)")) {
-            vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-            return false;
-        }
-
-        VkSubmitInfo submitInfo{};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers = &commandBuffer;
-
-        const bool submitted = vkOk(vkQueueSubmit(deviceContext.graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE), "vkQueueSubmit(singleTime)");
-        if (submitted) {
-            (void)vkQueueWaitIdle(deviceContext.graphicsQueue());
-        }
-        vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-        return submitted;
-    }
-
-    [[nodiscard]] bool copyBuffer(VkBuffer source, VkBuffer destination, VkDeviceSize size, bool computeInput) {
-        const auto commandBuffer = beginSingleTimeCommands();
-        if (!commandBuffer.has_value()) {
-            return false;
-        }
-
-        VkBufferCopy copyRegion{};
-        copyRegion.size = size;
-        vkCmdCopyBuffer(*commandBuffer, source, destination, 1, &copyRegion);
-        if (computeInput) {
-            VkBufferMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.buffer = destination;
-            barrier.size = size;
-            vkCmdPipelineBarrier(*commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 0, 0, nullptr, 1, &barrier, 0, nullptr);
-        }
-        return endSingleTimeCommands(*commandBuffer);
-    }
-
-    [[nodiscard]] bool uploadDeviceLocalBuffer(
-        const void* data,
-        VkDeviceSize size,
-        VkBufferUsageFlags finalUsage,
-        GpuBuffer& outBuffer,
-        VkDeviceSize allocationLimit = std::numeric_limits<VkDeviceSize>::max()) {
-        GpuBuffer staging{};
-        if (!createBuffer(
-                size,
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                staging)) {
-            return false;
-        }
-
-        if (!writeHostVisibleBuffer(data, size, staging)) {
-            destroyBuffer(staging);
-            return false;
-        }
-
-        if (!createBuffer(
-                size,
-                finalUsage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                outBuffer, allocationLimit)) {
-            destroyBuffer(staging);
-            return false;
-        }
-
-        const bool copied = copyBuffer(staging.buffer, outBuffer.buffer, size,
-                                       (finalUsage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0);
-        destroyBuffer(staging);
-        if (!copied) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-        return true;
     }
 
     [[nodiscard]] std::vector<VulkanMeshVertex> buildVertices(const assets::GltfPrimitiveData& primitive,
@@ -990,7 +797,7 @@ struct VulkanBackend::Impl final {
             }
         }
         const auto release = [this, key](SharedGpuIndexLods* shared) {
-            for (auto& buffer : shared->buffers) destroyBuffer(buffer);
+            for (auto& buffer : shared->buffers) detail::destroyGpuBuffer(deviceContext, buffer);
             gpuIndexLods.erase(key);
             delete shared;
         };
@@ -1004,7 +811,7 @@ struct VulkanBackend::Impl final {
             if (indices.size() > std::numeric_limits<std::uint32_t>::max() ||
                 indices.size() % 3 || indices.size() >= precedingCount ||
                 std::ranges::any_of(indices, [&](auto index) { return index >= source.positions.size(); })) return {};
-            if (!uploadDeviceLocalBuffer(indices.data(), indices.size() * sizeof(indices.front()),
+            if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, indices.data(), indices.size() * sizeof(indices.front()),
                     VK_BUFFER_USAGE_INDEX_BUFFER_BIT, shared->buffers[level])) return {};
             shared->counts[level] = static_cast<std::uint32_t>(indices.size());
             precedingCount = indices.size();
@@ -1048,12 +855,12 @@ struct VulkanBackend::Impl final {
             for (auto& buffer : outPrimitive.vertexBuffers) {
                 if (!initializeDynamicVertexBuffer(vertices, buffer)) {
                     for (auto& created : outPrimitive.vertexBuffers) {
-                        destroyBuffer(created);
+                        detail::destroyGpuBuffer(deviceContext, created);
                     }
                     return false;
                 }
             }
-        } else if (!uploadDeviceLocalBuffer(
+        } else if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, 
                        vertices.data(),
                        vertexBytes,
                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
@@ -1061,13 +868,13 @@ struct VulkanBackend::Impl final {
             return false;
         }
         outPrimitive.sharedIndexLods = uploadSharedIndexLods(source);
-        if (!uploadDeviceLocalBuffer(
+        if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, 
                 source.indices.data(),
                 indexBytes,
                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                 outPrimitive.indexBuffer)) {
             for (auto& buffer : outPrimitive.vertexBuffers) {
-                destroyBuffer(buffer);
+                detail::destroyGpuBuffer(deviceContext, buffer);
             }
             return false;
         }
@@ -1082,9 +889,9 @@ struct VulkanBackend::Impl final {
         if (skin.descriptorPool) vkDestroyDescriptorPool(deviceContext.device(), skin.descriptorPool, nullptr);
         for (auto& primitive : skin.primitives) {
             primitive.bindStream.reset();
-            for (auto& output : primitive.outputVertices) destroyBuffer(output);
+            for (auto& output : primitive.outputVertices) detail::destroyGpuBuffer(deviceContext, output);
         }
-        for (auto& palette : skin.paletteBuffers) destroyBuffer(palette);
+        for (auto& palette : skin.paletteBuffers) detail::destroyGpuBuffer(deviceContext, palette);
     }
 
     [[nodiscard]] bool allocateSkinningDescriptors(GpuSkinningAsset& skin, std::uint32_t setCount) {
@@ -1143,13 +950,13 @@ struct VulkanBackend::Impl final {
         const auto release = [this](SharedGpuBindStream* stream) {
             gpuBindStreams.erase(stream->source.get());
             gpuSkinningResidentBytes -= stream->buffer.allocationBytes;
-            destroyBuffer(stream->buffer);
+            detail::destroyGpuBuffer(deviceContext, stream->buffer);
             delete stream;
         };
         auto stream = std::shared_ptr<SharedGpuBindStream>(new SharedGpuBindStream{}, release);
         stream->source = std::shared_ptr<const assets::GltfPrimitiveData>(mesh, &source);
         stream->requiredJoints = *requiredJoints;
-        if (!uploadDeviceLocalBuffer(vertices.data(), vertices.size() * sizeof(vertices.front()),
+        if (!detail::uploadDeviceLocalGpuBuffer(deviceContext, commandPool, vertices.data(), vertices.size() * sizeof(vertices.front()),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, stream->buffer, available)) return {};
         gpuSkinningResidentBytes += stream->buffer.allocationBytes;
         gpuBindStreams[&source] = stream;
@@ -1182,7 +989,7 @@ struct VulkanBackend::Impl final {
             return false;
         }
         for (auto& palette : skin.paletteBuffers) {
-            if (!createBuffer(paletteBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            if (!detail::createGpuBuffer(deviceContext, paletteBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, palette, remaining())) {
                 return false;
             }
@@ -1199,7 +1006,7 @@ struct VulkanBackend::Impl final {
             skin.requiredJointCount = std::max(skin.requiredJointCount, primitive.bindStream->requiredJoints);
             primitive.vertexCount = static_cast<std::uint32_t>(source.positions.size());
             for (auto& output : primitive.outputVertices) {
-                if (!createBuffer(source.positions.size() * sizeof(VulkanMeshVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                if (!detail::createGpuBuffer(deviceContext, source.positions.size() * sizeof(VulkanMeshVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, output, remaining())) {
                     return false;
                 }
@@ -1218,9 +1025,9 @@ struct VulkanBackend::Impl final {
         }
         for (auto& primitive : asset.primitives) {
             for (auto& buffer : primitive.vertexBuffers) {
-                destroyBuffer(buffer);
+                detail::destroyGpuBuffer(deviceContext, buffer);
             }
-            destroyBuffer(primitive.indexBuffer);
+            detail::destroyGpuBuffer(deviceContext, primitive.indexBuffer);
             primitive.vertexCount = 0;
             primitive.indexCount = 0;
         }
@@ -2891,7 +2698,7 @@ void VulkanBackend::shutdown() {
         }
         if (impl_->frameCapture) {
             impl_->frameCapture->finish(completion == VK_SUCCESS);
-            for (auto& buffer : impl_->frameCapture->buffers) impl_->destroyBuffer(buffer);
+            for (auto& buffer : impl_->frameCapture->buffers) detail::destroyGpuBuffer(impl_->deviceContext, buffer);
             impl_->frameCapture.reset();
         }
         impl_->gpuTimers.shutdown(impl_->deviceContext.device());
