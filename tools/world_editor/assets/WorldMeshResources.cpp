@@ -1,0 +1,62 @@
+#include "assets/WorldMeshResources.hpp"
+#include "document/EditorSession.hpp"
+#include "novacore/assets/GltfDocument.hpp"
+#include "novacore/render/WorldMeshDraw.hpp"
+#include <unordered_set>
+#include <utility>
+
+namespace novacore::editor {
+WorldMeshResources::~WorldMeshResources() {
+    for (const auto& [id,entry]:entries_) renderer_.releaseMeshResource(entry.handle);
+}
+bool WorldMeshResources::ensure(const AssetBrowser& browser,std::string_view id) {
+    const std::string key(id);
+    if (entries_.contains(key)) return true;
+    if (entries_.size()>=256) { error_="Map preview exceeds 256 distinct mesh assets"; return false; }
+    assets::GltfMeshData mesh;
+    PreviewBounds bounds;
+    if (auto error=browser.loadStaticPreview(id,mesh,bounds)) { error_=key+": "+*error; return false; }
+    const auto handle=renderer_.registerMeshResource("authored:"+key,mesh);
+    if (!handle.isValid()) { error_=key+": renderer rejected mesh"; return false; }
+    entries_.emplace(key,Entry{handle,bounds});
+    return true;
+}
+bool WorldMeshResources::arm(const AssetBrowser& browser,EditorSession& e,std::string_view id) {
+    error_.clear();
+    if (!ensure(browser,id)) { e.status=error_; return false; }
+    const auto& b=entries_.at(std::string(id)).bounds;
+    e.pendingMesh=PendingMesh{std::string(id),b.halfExtents.y-b.center.y};
+    e.status="CLICK GRID TO PLACE MESH / ESC CANCEL";
+    return true;
+}
+void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
+    const auto pending=e.pendingMesh?e.pendingMesh->assetId:std::string{};
+    if (generation_==e.documentGeneration&&revision_==e.revision&&pending_==pending) return;
+    generation_=e.documentGeneration; revision_=e.revision; pending_=pending;
+    error_.clear();
+    std::unordered_set<std::string> wanted;
+    if (!pending.empty()) wanted.insert(pending);
+    for (const auto& o:e.doc.objects) {
+        if (const auto* mesh=std::get_if<world::WorldMeshInstance>(&o.data)) wanted.insert(mesh->assetId);
+    }
+    for (auto it=entries_.begin();it!=entries_.end();) {
+        if (!wanted.contains(it->first)) {
+            renderer_.releaseMeshResource(it->second.handle); it=entries_.erase(it);
+        } else ++it;
+    }
+    for (const auto& id:wanted) {
+        if (!ensure(browser,id)) { e.status=error_; break; }
+    }
+}
+void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& frame) const {
+    for (const auto& o:e.doc.objects) {
+        const auto* mesh=std::get_if<world::WorldMeshInstance>(&o.data);
+        if (!mesh) continue;
+        const auto found=entries_.find(mesh->assetId);
+        if (found==entries_.end()) continue; // refresh reports unresolved assets explicitly
+        if (auto draw=render::worldMeshDraw(o,found->second.handle))
+            frame.worldMeshes.push_back(std::move(*draw));
+    }
+    if (!frame.worldMeshes.empty()) frame.materialTexturesEnabled=true;
+}
+} // namespace novacore::editor

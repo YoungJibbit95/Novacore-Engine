@@ -81,7 +81,7 @@ void StudioUi::discardInput() {
 }
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
-    const AssetBrowser* browser,AssetPreview* preview) {
+    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources) {
     auto& p=*impl_;
     ImGui::SetCurrentContext(p.context);
     auto& io=ImGui::GetIO();
@@ -103,7 +103,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr);
     p.panels.resetLayout=false;
     drawStudioPanels(e,keys,p.panels,mapEditing,navigating);
-    if (browser&&preview) drawStudioAssets(*browser,*preview,p.assets,p.panels,accept&&!p.panels.help);
+    if (browser&&preview&&resources) drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,accept&&!p.panels.help);
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
     frame.probes=std::move(p.panels.probes);

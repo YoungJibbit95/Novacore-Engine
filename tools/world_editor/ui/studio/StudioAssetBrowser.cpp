@@ -1,6 +1,8 @@
 #include "ui/studio/StudioAssetBrowser.hpp"
 #include "assets/AssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
+#include "assets/WorldMeshResources.hpp"
+#include "document/EditorSession.hpp"
 #include "ui/studio/StudioPanels.hpp"
 #include "imgui.h"
 #include <algorithm>
@@ -9,7 +11,7 @@
 
 namespace novacore::editor {
 
-void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,
+void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
     AssetBrowserState& state,StudioPanelState& probes,bool enabled) {
     if (ImGui::Begin("Asset Browser",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
@@ -43,6 +45,9 @@ void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,
         ImGui::BeginDisabled(!selected||selected->kind!=assets::AssetKind::Mesh||selected->cookedPath.empty());
         if (ImGui::Button("Preview mesh")&&selected) (void)preview.open(browser,selected->id);
         probeStudioWidget(probes,"asset-preview");
+        ImGui::SameLine();
+        if (ImGui::Button("Place")&&selected&&resources.arm(browser,editor,selected->id)) preview.close();
+        probeStudioWidget(probes,"asset-place");
         ImGui::EndDisabled();
         const std::optional<assets::AssetKind> kind=state.kind==0?std::nullopt:
             std::optional<assets::AssetKind>{kinds[static_cast<std::size_t>(state.kind-1)]};
@@ -71,6 +76,8 @@ void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,
                 const std::string filename(file.begin(),file.end());
                 ImGui::TextWrapped("%s",filename.empty()?"No cooked file":filename.c_str());
             } else ImGui::TextWrapped("Select a catalog asset to inspect it.");
+            if (editor.pendingMesh) ImGui::TextWrapped("Click construction grid to place; Esc cancels. Nonblocking mesh.");
+            if (!resources.error().empty()) ImGui::TextWrapped("%s",resources.error().c_str());
             if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());
             if (preview.active()) {
                 ImGui::Separator();

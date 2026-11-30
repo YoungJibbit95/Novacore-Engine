@@ -39,6 +39,7 @@ void EditorSession::apply(const Edit& edit,bool forward) {
     else if (to) doc.objects.insert(it,*to);
     select(forward?edit.afterSelection:edit.beforeSelection);
     revision=forward?edit.afterRevision:edit.beforeRevision;
+    doc.schemaVersion=forward?edit.afterSchema:edit.beforeSchema;
     if (firstRow>=doc.objects.size()) firstRow=0;
     refreshDirty();
 }
@@ -46,7 +47,8 @@ void EditorSession::apply(const Edit& edit,bool forward) {
 void EditorSession::commit(std::size_t index,std::optional<WorldObject> before,
                 std::optional<WorldObject> after,std::string selection,std::string message) {
     history.erase(history.begin()+static_cast<std::ptrdiff_t>(cursor),history.end());
-    Edit edit{index,std::move(before),std::move(after),selected,std::move(selection),revision,nextRevision++};
+    const unsigned version=after&&std::holds_alternative<WorldMeshInstance>(after->data)?kWorldMeshSchemaVersion:doc.schemaVersion;
+    Edit edit{index,std::move(before),std::move(after),selected,std::move(selection),revision,nextRevision++,doc.schemaVersion,version};
     apply(edit,true);
     history.push_back(std::move(edit));
     if (history.size()>historyLimit) history.erase(history.begin());
@@ -68,8 +70,11 @@ float* EditorSession::component(WorldObject& object,unsigned row) {
     Vec3* v=&object.position;
     if (row>=3) {
         auto* box=std::get_if<WorldBox>(&object.data);
-        if (!box) return nullptr;
-        v=&box->halfExtents; row-=3;
+        if (box) { v=&box->halfExtents; row-=3; }
+        else if (auto* mesh=std::get_if<WorldMeshInstance>(&object.data)) {
+            if (row<6) { v=&mesh->rotationDegrees; row-=3; }
+            else { v=&mesh->scale; row-=6; }
+        } else return nullptr;
     }
     if (row==0) return &v->x;
     if (row==1) return &v->y;
@@ -78,7 +83,8 @@ float* EditorSession::component(WorldObject& object,unsigned row) {
 }
 
 bool EditorSession::valid(const WorldObject& changed) {
-    if (auto error=validateWorldDocument({kWorldSchemaVersion,doc.id,{changed}})) {
+    const auto version=std::holds_alternative<WorldMeshInstance>(changed.data)?kWorldMeshSchemaVersion:doc.schemaVersion;
+    if (auto error=validateWorldDocument({version,doc.id,{changed}})) {
         status=*error; return false;
     }
     return true;
@@ -121,6 +127,15 @@ void EditorSession::addBox() {
     commit(doc.objects.size(),{},WorldObject{id,"New box",{0,0.5F,2},WorldBox{}},id,"BOX ADDED");
 }
 
+bool EditorSession::addMesh(std::string assetId,Vec3 position) {
+    if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return false; }
+    const auto id=newId();
+    WorldObject mesh{id,assetId,position,WorldMeshInstance{assetId}};
+    if (!valid(mesh)) return false;
+    commit(doc.objects.size(),{},std::move(mesh),id,"STATIC MESH PLACED - NONBLOCKING");
+    pendingMesh.reset();
+    return true;
+}
 void EditorSession::duplicateObject() {
     const auto* current=object();
     if (!current) { status="SELECT AN OBJECT"; return; }

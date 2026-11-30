@@ -6,6 +6,7 @@
 #if NOVACORE_EDITOR_IMGUI
 #include "ui/studio/StudioUi.hpp"
 #include "assets/AssetPreview.hpp"
+#include "assets/WorldMeshResources.hpp"
 #include <sstream>
 #include <iomanip>
 #include <locale>
@@ -29,6 +30,9 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
 #if !NOVACORE_EDITOR_IMGUI
     if (options.enabled) { std::cerr<<"Build with -DNOVACORE_EDITOR_IMGUI=ON to use Studio UI\n"; return 6; }
 #endif
+    if (!options.enabled && std::ranges::any_of(editor.doc.objects,[](const auto& object){return std::holds_alternative<world::WorldMeshInstance>(object.data);})) {
+        std::cerr<<"Static mesh maps require Studio UI and the project asset manifest\n"; return 7;
+    }
     platform::Window window;
     render::Renderer renderer;
     if (!window.create({"NovaCore World Editor - Candidate",1280,800,true}) || window.isHeadless() ||
@@ -41,6 +45,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     std::unique_ptr<StudioUi> studio;
     AssetBrowser assetBrowser;
     AssetPreview assetPreview(renderer);
+    WorldMeshResources mapMeshes(renderer);
+    std::size_t reportedInstances=0;
     std::string reportedAsset;
     std::string uiError,lastProbeReport;
     if (options.enabled) {
@@ -94,7 +100,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         StudioFrame studioFrame;
         if (studio) {
             if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
-                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr)) {
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes)) {
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
@@ -119,7 +125,11 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         const auto before=renderer.backendFrameStats().submittedFrames;
         auto frame=frameFor(editor,camera,l,!options.enabled);
 #if NOVACORE_EDITOR_IMGUI
-        if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
+        if (studio) {
+            mapMeshes.refresh(assetBrowser,editor);
+            if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
+            else mapMeshes.append(editor,frame);
+        }
         if (studio) frame.ui=std::move(studioFrame.geometry);
 #endif
         if (!options.enabled) drawInputHints(frame,l,bindings,controls.navigating(),controls.helpVisible());
@@ -149,13 +159,21 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             if (resources.failedResources) {
                 assetPreview.close();
                 editor.status="Asset preview GPU upload failed";
-            } else if (resources.residentResources==1&&stats.lastWorldMeshCount==1&&reportedAsset!=assetPreview.assetId()) {
+            } else if (resources.residentResources==mapMeshes.count()+1&&stats.lastWorldMeshCount==1&&reportedAsset!=assetPreview.assetId()) {
                 reportedAsset=assetPreview.assetId();
                 std::cout<<"NOVACORE_STUDIO_ASSET_PREVIEW asset="<<reportedAsset
                          <<" resident="<<resources.residentResources<<" vertices="<<resources.totalVertices
                          <<" indices="<<resources.totalIndices<<'\n'<<std::flush;
             }
         } else if (!assetPreview.active()) reportedAsset.clear();
+        if (frameReady&&studio&&!assetPreview.active()) {
+            const auto resources=renderer.meshResourceStats();
+            if (mapMeshes.error().empty()&&resources.failedResources==0&&resources.residentResources==mapMeshes.count()&&
+                stats.lastWorldMeshCount==frame.worldMeshes.size()&&reportedInstances!=frame.worldMeshes.size()) {
+                reportedInstances=frame.worldMeshes.size();
+                std::cout<<"NOVACORE_STUDIO_MAP_MESHES instances="<<reportedInstances<<" resources="<<mapMeshes.count()<<'\n'<<std::flush;
+            }
+        }
         if (frameReady&&studio&&options.probe) {
             std::ostringstream report;
             report.imbue(std::locale::classic());

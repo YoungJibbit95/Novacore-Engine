@@ -86,12 +86,14 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
             labelValue("Persistent ID",object->id);
             ImGui::Separator();
             if (ImGui::CollapsingHeader("Transform",ImGuiTreeNodeFlags_DefaultOpen)) {
-                constexpr std::array<const char*,6> labels{"Position X","Position Y","Position Z","Half size X","Half size Y","Half size Z"};
+                constexpr std::array<const char*,6> boxLabels{"Position X","Position Y","Position Z","Half size X","Half size Y","Half size Z"};
+                constexpr std::array<const char*,9> meshLabels{"Position X","Position Y","Position Z","Pitch X","Yaw Y","Roll Z","Scale X","Scale Y","Scale Z"};
                 const bool box=std::holds_alternative<WorldBox>(object->data);
-                for (unsigned i=0;i<(box?6U:3U);++i) {
+                const bool mesh=std::holds_alternative<WorldMeshInstance>(object->data);
+                for (unsigned i=0;i<(mesh?9U:box?6U:3U);++i) {
                     const float committed=*EditorSession::component(*e.object(),i);
                     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.46F);
-                    if (const auto value=studioNumericField(labels[i],committed)) e.setValue(i,*value);
+                    if (const auto value=studioNumericField(mesh?meshLabels[i]:boxLabels[i],committed)) e.setValue(i,*value);
                     if (state.probe) probeStudioWidget(state,"transform."+std::to_string(i)+"."+object->id);
                 }
                 ImGui::TextDisabled("Enter to apply; Esc to cancel.");
@@ -103,6 +105,9 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
                     if (state.probe) probeStudioWidget(state,"collision."+object->id);
                     ImGui::TextDisabled("Axis-aligned box");
                 }
+            } else if (const auto* mesh=std::get_if<WorldMeshInstance>(&object->data)) {
+                labelValue("Mesh asset",mesh->assetId);
+                ImGui::TextWrapped("Render only / nonblocking. Use explicit world boxes for collision.");
             } else if (const auto* asset=std::get_if<WorldAssetReference>(&object->data)) {
                 labelValue("Asset reference",asset->assetId);
                 ImGui::TextWrapped("Mesh placement is not supported yet.");

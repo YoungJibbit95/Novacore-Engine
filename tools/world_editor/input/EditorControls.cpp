@@ -5,6 +5,7 @@
 #include "ui/EditorPanels.hpp"
 #include "viewport/EditorCamera.hpp"
 #include "viewport/EditorViewport.hpp"
+#include "viewport/MeshPlacement.hpp"
 #include "novacore/platform/Window.hpp"
 #include <iostream>
 
@@ -28,7 +29,7 @@ void EditorControls::release(platform::Window& window,const render::RenderCamera
 void EditorControls::suspend(platform::Window& window,EditorSession& e,const render::RenderCamera3D& camera) {
     routing_.stop();
     release(window,camera);
-    e.finishDrag(true); e.numericRow.reset();
+    e.finishDrag(true); e.numericRow.reset(); e.pendingMesh.reset();
 }
 void EditorControls::update(platform::Window& window,EditorSession& e,render::RenderCamera3D& camera,
     const render::RenderCamera3D& shownCamera,const NativeInput& n,
@@ -67,9 +68,18 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (intent.dragUpdate) e.updateDrag(mx,my);
     if (intent.dragFinish) e.finishDrag(false);
     if (intent.numeric) numericInput(e,keys);
-    if (intent.deselect) e.select({});
+    if (intent.deselect) {
+        if (e.pendingMesh) { e.pendingMesh.reset(); e.status="PLACEMENT CANCELLED"; }
+        else e.select({});
+    }
     if (intent.click && !ui.pointerBlocked) {
         const bool sceneClick=ui.legacyPanels?!clickPanels(e,layout,mx,my):layout.viewport().contains(mx,my);
+        if (sceneClick&&e.pendingMesh) {
+            if (const auto point=meshPlacementOnGrid(shownCamera,shownWidth,shownHeight,mx,my,e.pendingMesh->originHeight))
+                (void)e.addMesh(e.pendingMesh->assetId,*point);
+            else e.status="CLICK A VISIBLE POINT ON THE CONSTRUCTION GRID";
+            return;
+        }
         if (sceneClick && !hitAxis(e,shownCamera,layout,mx,my)) {
             auto hit=pick(e.doc,shownCamera,shownWidth,shownHeight,mx,my);
             e.select(hit?hit->objectId:std::string{});
