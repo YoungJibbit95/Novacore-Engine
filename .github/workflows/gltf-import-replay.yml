@@ -1,0 +1,50 @@
+name: Matched glTF import replay
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: Compatible baseline ref
+        required: true
+        type: string
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - 'engine/src/assets/**'
+      - 'tests/gltf_animation_import_tests.cpp'
+      - '.github/workflows/gltf-import-replay.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.body, '[gltf-import-parity]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref }}
+          path: baseline
+      - name: Build and compare identical importer fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp candidate/tests/gltf_animation_import_tests.cpp baseline/tests/gltf_animation_import_tests.cpp
+          for tree in baseline candidate; do
+            (
+              cd "$tree"
+              cmake --preset ci-headless-linux -DNOVACORE_BUILD_TESTS=ON
+              cmake --build --preset ci-headless-linux --target novacore_gltf_animation_import_tests novacore_gltf_material_texture_tests --parallel 2
+              build/ci-headless-linux/novacore_gltf_animation_import_tests | tee "../$tree-import.log"
+              build/ci-headless-linux/novacore_gltf_material_texture_tests
+            )
+            grep '^GLTF_TRACE ' "$tree-import.log" > "$tree-trace.txt"
+            test "$(wc -l < "$tree-trace.txt")" -ge 3
+          done
+          diff -u baseline-trace.txt candidate-trace.txt
+          cat candidate-trace.txt
