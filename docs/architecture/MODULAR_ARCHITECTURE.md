@@ -1,5 +1,11 @@
 # NovaCore Modular Architecture
 
+<p align="center"><img src="../branding/documentation.svg" alt="NovaCore Engine technical reference" width="1040"></p>
+
+<sub>[Engine handbook](../wiki/Home.md) · [Repository home](../../README.md)</sub>
+
+<p align="center"><img src="../branding/diagrams/architecture.svg" alt="Conceptual architecture system flow; see the technical text below" width="1040"></p>
+
 ## Purpose
 
 This document defines the permanent modular engine architecture workflow for NovaCore. It applies to all future engine feature development, not only the current modularization initiative. It supplements, and does not replace, the existing repository architecture, ownership, and contract rules in `docs/00_REPOSITORY_ARCHITECTURE.md`, `docs/01_ENGINE_ARCHITECTURE.md`, and `AGENTS.md`.
