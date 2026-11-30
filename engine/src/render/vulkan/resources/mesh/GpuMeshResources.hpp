@@ -18,8 +18,8 @@
 
 namespace novacore::render::detail {
 
-// Shared GPU mesh representation; backend still owns allocation, retirement and
-// lifetime. Render passes borrow the map and touch residency timestamps only.
+// Shared GPU mesh representation owned by GpuMeshStore. Render passes borrow
+// the map and touch residency timestamps only.
 struct SharedGpuBindStream final {
     GpuBuffer buffer;
     std::size_t requiredJoints = 0;
