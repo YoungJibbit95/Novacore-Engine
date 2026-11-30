@@ -1,5 +1,107 @@
 # Recovery progress
 
+## 2026-11-30 Principal engineering checkpoint 06
+
+Observed Main: `0189ac26fd9598414f6bea82ef62d9bfdb773443`, including R4 #80 at
+`0d4c978aa55debed41f4ce155a1adb886a81960c` and Physics C2 #81. Git compare
+against studio/local-sync-20261129 reports 29 Studio-side and 110 Main-side
+commits; this is divergence, not a count of missing features. Parallel
+integration merged #73–77 and #79–81; no force-push or production game pin
+migration initiated here. Nemisis #82 is still a draft playable-integration
+candidate and its owner continues updating it.
+
+- R4 [#80](https://github.com/YoungJibbit95/Novacore-Engine/pull/80): extended
+  actual playable integration #79 (`5d191122efb95f7d4a80eb49cc57419d6830532b`)
+  with 34 exact modern Studio blobs from df7c1acce94064474c5cbf3d7792bc37564e213a,
+  plus five integration files. Preserved Main editor, public projection/picking
+  and SDK contracts. Backend 3510 -> 2526 split lines. First candidate
+  0396fcf75768b3030fbd7248d1817dd599703285 passed all four workflows; exact
+  Main-ancestry head 3b23a22cbea1f84ca426c01b4011a3635a8b1103 also passed
+  all four (46417563361, 46417563320, 46417563336, 46417563294). Integrated as
+  0d4c978aa55debed41f4ce155a1adb886a81960c. Native job 141844044507: 32-frame
+  capture, seven surface checks, 33 pipeline frames, 608 skinning bytes,
+  1280 material bytes, 12 successful pipelines. Same-run staging cache
+  24 -> 1 allocation, 1572864 -> 65536 cumulative allocated bytes,
+  4.00115 -> 2.76667 ms software Vulkan diagnostic; no new historical FPS,
+  physical-GPU or peak-VRAM claim.
+- C2 [#81](https://github.com/YoungJibbit95/Novacore-Engine/pull/81), exact
+  head e2f88bd4248d7cf3d20df05a444feb146fb5ecc0: CharacterSweeps.cpp (592
+  lines), CharacterProbes.cpp (278); controller 1390 -> 534 split lines.
+  Existing arithmetic/API preserved. Reusable explicit PR opt-in or dispatch
+  replaces hardcoded replay branch/commit. All four workflows passed
+  (46417210377, 46417210460, 46417210392, 46417210390). Same-run matched job
+  141842838640: rounded high-speed sweep hash 4092116806120523479, corner
+  11442399152544984025, 120-tick replay 2230666197585992907, motor state
+  4062779871168109563, moving supports 45/45 ticks, steps, ramps, wall and
+  mantle queries and authored ground matched exactly. Integrated at Main above.
+- B5.3 [#83](https://github.com/YoungJibbit95/Novacore-Engine/pull/83), runtime
+  head b5ee8e538dfa9c56a4bf274b7ab688264a8f6602: private MeshPass,
+  MeshDrawMath and shared GpuMeshResources, borrowed pass inputs, unchanged
+  resource allocation/lifetime ownership; backend 2526 -> 2127 split lines.
+  Same resident mesh exercises world and textured viewmodel; native job
+  141845054168 confirms actual draw. All four original-head workflows passed
+  (46417861289, 46417861268, 46417861333, 46417861263). Cross-run RGB hashes
+  for normals/base colour match R4 exactly; Lit phases 7/19/31 are stable
+  within each run but differ across revisions (R4 28a5e267a2cab4686c0deb21978a32878146cc9ab0d32a8e6fe9f34b3e9c5919,
+  B5.3 fd5a92431bfe78731bff8e0822f25e826aa37b229f7863fa1116ccfaff79379d).
+  DO NOT infer visual parity or merge. Reported in PR comment 7278466731.
+  Exact new head 427e65b0579afd0b2fcaee2750b00edb49d77a33 adds opt-in
+  [renderer-pixel-parity] same-run baseline/candidate RGB comparison,
+  changed-pixel counts/max RGB delta/SHA and artifacts; identical surface
+  and mesh/viewmodel fixtures. Runs 46419015117/46419019531 pending; new
+  head's other workflows pending. Diagnose any matched Lit mismatch before
+  B5.4 shadow/compute/post execution or B6 lifetime ownership extraction.
+- C3 [#84](https://github.com/YoungJibbit95/Novacore-Engine/pull/84), head
+  0bc5c0e7d429151c14cd217af6e6dfec7595fbf5: public AuthoredCollision.hpp,
+  private physics/authoring/AuthoredCollision.cpp, authored collision test.
+  Explicit compound local boxes, positive nonuniform scale, offsets, exact
+  signed-axis quarter-turn rotations T*Ry*Rx*Rz*S, stable identity,
+  transactional invalid-input rejection; no arbitrary-angle AABB approximation.
+  Canonical boxes feed KCC and optional Jolt fixture; not yet an editor/game
+  metadata integration. Native editor workflow 46418713724 green, headless
+  46418713633, Jolt 46418713788, modern renderer 46418713694 pending.
+  Mechanical replay intentionally skipped for this additive behavior package.
+  Require actual Jolt test execution and metadata-owner agreement; C3.2
+  arbitrary yaw needs true narrow-phase, not a visual-mesh collider shortcut.
+- Nemisis [#82](https://github.com/YoungJibbit95/Nemisis/pull/82) original
+  head baf7d12d1e0a186da15c9fce9267908e2c9b6ac1 restores real map assets
+  (132 GLBs in tree vs 47 on preserved Studio), owner reports local seven-map
+  play evidence. Observer LOD Git blob 1265e644deeadf06eaba9fdb81d512d95229446a
+  and graphite blob 02104e5ffe43e814b3c407324b11ca4fed491a28 match recovery;
+  normal PNG differs from regenerated candidate (14044 vs 14160 bytes).
+  Original native UI and round-trip passed; headless 55/57, Jolt 46/47,
+  failed hosted match due missing Python module and headless rifle-ready
+  projection/hand-occlusion assertions. No asset-binding failure in that run.
+  Game [#83](https://github.com/YoungJibbit95/Nemisis/pull/83) head
+  f02d53ed9812d793fd7db050e5b4c328db86c9ee restores exact original
+  tools/match_test_network.py blob f657ad318c337237b761192d40b65c12cf4983df,
+  both original pins unchanged; runs 46418200352/46418200363 pending.
+  Game [#85](https://github.com/YoungJibbit95/Nemisis/pull/85) head
+  537da8fb072e5b0008e17bc9588644debaea2c9b changes only both temporary pins
+  to exact R4 head 3b23a22cbea1f84ca426c01b4011a3635a8b1103; native
+  round-trip 46418221751 passed, headless/Jolt 46418221917/46418221767 pending.
+  Compare against #83, not the moving #82 owner branch. Never merge #85
+  as a production pin migration. #82 advanced independently to
+  73ddcad76b87c89ebfade52ce7e4dbd1c035e8a2, new CI pending.
+- Gates: direct local Git DNS blocked (exit 128); actual repository writes
+  via authorized GitHub operations, hosted checks via Actions. No independently
+  commissioned review, physical GPU run by this agent, or account-wide usage
+  meter. Preserve original tests, no manufactured placeholders, no blind merge.
+  Next: resolve B5.3 matched pixels; finish C3 actual KCC/Jolt/metadata gates;
+  compare repaired exact Nemisis consumers including rifle-ready regression;
+  then B5.4/B6 and C3.2 true oriented collision. Preserve existing main
+  contracts and review concurrent branch changes before each package.
+
+Independent physical validation: use a clean checkout of the exact candidate
+on a workstation with SDL3, Vulkan validation layers and an actual hardware ICD.
+Configure with `cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON`.
+Build the existing native pipeline/surface probes and run them without a
+software-ICD override; use the matched replay workflow's capture settings
+for equal baseline/candidate fixtures. Record physical device/driver,
+validation errors, capture hashes/deltas and timing separately; then run
+the actual game on both repaired exact consumer pins. Hosted software
+Vulkan success does not replace these gates.
+
 ## 2026-11-30 Principal engineering checkpoint 05
 
 Observed integrated main `472d7cc0845aa7acf1985f9fc360cd84506fe92a` (includes #69 and #71); integrated studio `df7c1acce94064474c5cbf3d7792bc37564e213a` (includes #68, #70, #72). Git common ancestor fbbbfb3a18e945c28c2dc0bc7c5a8d8f8d541f56; studio 25 ahead, main 93 ahead, 123 changed Studio-side files. Not one renderer yet. Nemisis main 45bc31abbbbde4147e2de2dce8ba4e39b1f3e467; no production pin change by this checkpoint.
