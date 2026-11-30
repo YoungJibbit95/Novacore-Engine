@@ -141,6 +141,10 @@ void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,b
         ImGui::EndDisabled();
         ImGui::Separator();
         ImGui::TextColored({0.58F,0.80F,0.68F,1},"%s",e.status.c_str());
+        if (e.wall.active) {
+            ImGui::TextWrapped("Click start and end on grid. Dominant axis locks the wall. Esc exits. Height/thickness in Construction menu.");
+            ImGui::TextDisabled("%.2f m high | %.2f m thick",e.wall.height,e.wall.thickness);
+        }
         const auto hold=keys.label(A::Camera)+" / "+keys.label(A::CameraAlternate);
         ImGui::TextWrapped("%s",navigating?("Camera mode - release "+hold+" to edit").c_str():
             ("Hold "+hold+" in viewport to fly. "+keys.label(A::Focus)+" focuses selection.").c_str());
@@ -193,10 +197,10 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
     }
     if (ImGui::BeginMenu("Transform")) {
         auto& g=e.gizmo;
-        if (ImGui::MenuItem("Select",keys.label(A::SelectTool).c_str(),g.mode==GizmoMode::Select)) g.mode=GizmoMode::Select;
-        if (ImGui::MenuItem("Translate",keys.label(A::TranslateTool).c_str(),g.mode==GizmoMode::Translate)) g.mode=GizmoMode::Translate;
-        if (ImGui::MenuItem("Rotate mesh",keys.label(A::RotateTool).c_str(),g.mode==GizmoMode::Rotate)) g.mode=GizmoMode::Rotate;
-        if (ImGui::MenuItem("Scale",keys.label(A::ScaleTool).c_str(),g.mode==GizmoMode::Scale)) g.mode=GizmoMode::Scale;
+        if (ImGui::MenuItem("Select",keys.label(A::SelectTool).c_str(),g.mode==GizmoMode::Select)) (void)executeDocumentCommand(e,A::SelectTool);
+        if (ImGui::MenuItem("Translate",keys.label(A::TranslateTool).c_str(),g.mode==GizmoMode::Translate)) (void)executeDocumentCommand(e,A::TranslateTool);
+        if (ImGui::MenuItem("Rotate mesh",keys.label(A::RotateTool).c_str(),g.mode==GizmoMode::Rotate)) (void)executeDocumentCommand(e,A::RotateTool);
+        if (ImGui::MenuItem("Scale",keys.label(A::ScaleTool).c_str(),g.mode==GizmoMode::Scale)) (void)executeDocumentCommand(e,A::ScaleTool);
         ImGui::Separator();
         if (ImGui::MenuItem("World",nullptr,!g.local,g.mode!=GizmoMode::Scale)) g.local=false;
         if (ImGui::MenuItem("Local",nullptr,g.local,g.mode!=GizmoMode::Scale)) g.local=true;
@@ -224,7 +228,33 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         }
         ImGui::EndMenu();
     }
-    ImGui::TextDisabled("%s",e.gizmo.mode==GizmoMode::Select?"Select":e.gizmo.mode==GizmoMode::Translate?"Translate":
+    const bool constructionMenu=ImGui::BeginMenu("Construction");
+    if (!constructionMenu) probeStudioWidget(state,"construction-menu");
+    if (constructionMenu) {
+        if (ImGui::MenuItem("Draw wall",nullptr,e.wall.active)) {
+            if (e.wall.active) e.wall.leave();
+            else {
+                e.pendingMesh.reset(); e.wall.cancel(); e.wall.active=true;
+                e.status="WALL TOOL / CLICK START ON GRID";
+            }
+        }
+        probeStudioWidget(state,"construction-wall");
+        ImGui::TextDisabled("Axis-aligned, blocking box");
+        ImGui::SetNextItemWidth(145);
+        ImGui::SliderFloat("Height (m)",&e.wall.height,0.5F,12.0F,"%.2f");
+        probeStudioWidget(state,"construction-height");
+        ImGui::SetNextItemWidth(145);
+        ImGui::SliderFloat("Thickness (m)",&e.wall.thickness,0.05F,1.0F,"%.2f");
+        probeStudioWidget(state,"construction-thickness");
+        if (ImGui::MenuItem("Cancel wall",nullptr,false,e.wall.active)) e.wall.leave();
+        ImGui::TextDisabled("Grid: %.3f m",e.placement.gridStep);
+        ImGui::EndMenu();
+    }
+    if (e.wall.active) {
+        const auto segment=e.wall.start&&e.wall.hover?wallSegment(*e.wall.start,*e.wall.hover,e.wall.height,e.wall.thickness):std::nullopt;
+        if (segment) ImGui::TextDisabled("Wall %.2f x %.2f x %.2f m",segment->length,e.wall.height,e.wall.thickness);
+        else ImGui::TextDisabled("%s",e.wall.start?"Wall: end":"Wall: start");
+    } else ImGui::TextDisabled("%s",e.gizmo.mode==GizmoMode::Select?"Select":e.gizmo.mode==GizmoMode::Translate?"Translate":
         e.gizmo.mode==GizmoMode::Rotate?"Rotate":"Scale");
     const bool placementMenu=preview&&ImGui::BeginMenu("Placement");
     if (preview&&!placementMenu) probeStudioWidget(state,"placement-menu");
