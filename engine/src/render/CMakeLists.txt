@@ -22,6 +22,9 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/presentation/VulkanSwapchain.cpp
     engine/src/render/vulkan/resources/VulkanBufferOperations.cpp
     engine/src/render/vulkan/resources/VulkanBufferUploader.cpp
+    engine/src/render/vulkan/resources/mesh/GpuMeshSkinningResources.cpp
+    engine/src/render/vulkan/resources/mesh/GpuMeshUpload.cpp
+    engine/src/render/vulkan/resources/mesh/GpuMeshStore.cpp
     engine/src/render/vulkan/resources/VulkanTransferCommands.cpp
     engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
     engine/src/render/vulkan/device/VulkanDeviceContext.cpp
