@@ -1,4 +1,6 @@
 #include "novacore/physics/CharacterController.hpp"
+#include "character/CharacterGeometry.hpp"
+#include "character/CharacterContacts.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,196 +14,7 @@ namespace novacore::physics {
 
 namespace {
 
-constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
-constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
-
-void hashByte(std::uint64_t& hash, std::uint8_t value) {
-    hash ^= value;
-    hash *= kFnvPrime;
-}
-
-void hashU64(std::uint64_t& hash, std::uint64_t value) {
-    for (std::uint32_t shift = 0; shift < 64U; shift += 8U) {
-        hashByte(hash, static_cast<std::uint8_t>((value >> shift) & 0xFFU));
-    }
-}
-
-void hashString(std::uint64_t& hash, std::string_view value) {
-    hashU64(hash, value.size());
-    for (const char character : value) {
-        hashByte(hash, static_cast<std::uint8_t>(character));
-    }
-}
-
-void hashFloat(std::uint64_t& hash, float value) {
-    constexpr double kPrecision = 10000.0;
-    const auto quantized = std::isfinite(value)
-        ? static_cast<std::int64_t>(std::llround(static_cast<double>(value) * kPrecision))
-        : std::numeric_limits<std::int64_t>::min();
-    hashU64(hash, static_cast<std::uint64_t>(quantized));
-}
-
-void hashVec3(std::uint64_t& hash, math::Vec3 value) {
-    hashFloat(hash, value.x);
-    hashFloat(hash, value.y);
-    hashFloat(hash, value.z);
-}
-
-[[nodiscard]] float clamp01(float value) {
-    return std::clamp(value, 0.0F, 1.0F);
-}
-
-[[nodiscard]] float minX(const StaticCollider& collider) {
-    return collider.center.x - collider.halfExtents.x;
-}
-
-[[nodiscard]] float maxX(const StaticCollider& collider) {
-    return collider.center.x + collider.halfExtents.x;
-}
-
-[[nodiscard]] float minY(const StaticCollider& collider) {
-    return collider.center.y - collider.halfExtents.y;
-}
-
-[[nodiscard]] float maxY(const StaticCollider& collider) {
-    return collider.center.y + collider.halfExtents.y;
-}
-
-[[nodiscard]] float minZ(const StaticCollider& collider) {
-    return collider.center.z - collider.halfExtents.z;
-}
-
-[[nodiscard]] float maxZ(const StaticCollider& collider) {
-    return collider.center.z + collider.halfExtents.z;
-}
-
-[[nodiscard]] math::Vec3 normalizeOrZero(math::Vec3 value) {
-    const float lengthSquared = value.lengthSquared();
-    if (lengthSquared <= 0.000001F) {
-        return {};
-    }
-
-    const float inverseLength = 1.0F / std::sqrt(lengthSquared);
-    return value * inverseLength;
-}
-
-[[nodiscard]] math::Vec3 normalizeOrUp(math::Vec3 value) {
-    const auto normalized = normalizeOrZero(value);
-    return normalized.lengthSquared() <= 0.000001F ? math::Vec3{0.0F, 1.0F, 0.0F} : normalized;
-}
-
-[[nodiscard]] math::Vec3 tangentForWallNormal(math::Vec3 normal) {
-    const math::Vec3 tangent{-normal.z, 0.0F, normal.x};
-    return normalizeOrZero(tangent);
-}
-
-[[nodiscard]] float horizontalLength(math::Vec3 value) {
-    return std::sqrt((value.x * value.x) + (value.z * value.z));
-}
-
-[[nodiscard]] float dotHorizontal(math::Vec3 lhs, math::Vec3 rhs) {
-    return (lhs.x * rhs.x) + (lhs.z * rhs.z);
-}
-
-[[nodiscard]] float dot(math::Vec3 lhs, math::Vec3 rhs) {
-    return (lhs.x * rhs.x) + (lhs.y * rhs.y) + (lhs.z * rhs.z);
-}
-
-[[nodiscard]] math::Vec3 cross(math::Vec3 lhs, math::Vec3 rhs) {
-    return {
-        (lhs.y * rhs.z) - (lhs.z * rhs.y),
-        (lhs.z * rhs.x) - (lhs.x * rhs.z),
-        (lhs.x * rhs.y) - (lhs.y * rhs.x),
-    };
-}
-
-[[nodiscard]] bool equivalentPlane(math::Vec3 lhs, math::Vec3 rhs) {
-    return dot(lhs, rhs) >= 0.9995F;
-}
-
-[[nodiscard]] bool verticalRangesOverlap(float playerFeetY, float playerHeight, const StaticCollider& collider) {
-    constexpr float kVerticalEpsilon = 0.0001F;
-    const float playerMinY = playerFeetY;
-    const float playerMaxY = playerFeetY + playerHeight;
-    return playerMaxY > minY(collider) + kVerticalEpsilon && playerMinY < maxY(collider) - kVerticalEpsilon;
-}
-
-[[nodiscard]] bool horizontalPointInsideExpanded(math::Vec3 position, const StaticCollider& collider, float expansion) {
-    return position.x >= minX(collider) - expansion &&
-        position.x <= maxX(collider) + expansion &&
-        position.z >= minZ(collider) - expansion &&
-        position.z <= maxZ(collider) + expansion;
-}
-
-[[nodiscard]] bool horizontalCircleOverlapsAabb(
-    math::Vec3 position,
-    const StaticCollider& collider,
-    float radius) {
-    const float closestX = std::clamp(position.x, minX(collider), maxX(collider));
-    const float closestZ = std::clamp(position.z, minZ(collider), maxZ(collider));
-    const float dx = position.x - closestX;
-    const float dz = position.z - closestZ;
-    const float safeRadius = std::max(0.0F, radius);
-    return (dx * dx) + (dz * dz) <= (safeRadius * safeRadius) + 0.000001F;
-}
-
-[[nodiscard]] float rampT(const StaticCollider& collider, math::Vec3 position) {
-    switch (collider.rampDirection) {
-    case RampDirection::PositiveZ:
-        return clamp01((position.z - minZ(collider)) / std::max(0.001F, collider.halfExtents.z * 2.0F));
-    case RampDirection::NegativeZ:
-        return 1.0F - clamp01((position.z - minZ(collider)) / std::max(0.001F, collider.halfExtents.z * 2.0F));
-    case RampDirection::PositiveX:
-        return clamp01((position.x - minX(collider)) / std::max(0.001F, collider.halfExtents.x * 2.0F));
-    case RampDirection::NegativeX:
-        return 1.0F - clamp01((position.x - minX(collider)) / std::max(0.001F, collider.halfExtents.x * 2.0F));
-    case RampDirection::None:
-        break;
-    }
-    return 0.0F;
-}
-
-[[nodiscard]] float surfaceHeightAt(const StaticCollider& collider, math::Vec3 position) {
-    if (collider.kind != SurfaceKind::Ramp && collider.kind != SurfaceKind::Slide) {
-        return maxY(collider);
-    }
-    if (collider.rampDirection == RampDirection::None) {
-        return maxY(collider);
-    }
-
-    const float low = minY(collider);
-    const float high = maxY(collider);
-    return low + ((high - low) * rampT(collider, position));
-}
-
-[[nodiscard]] math::Vec3 rampNormal(const StaticCollider& collider) {
-    if (collider.rampDirection == RampDirection::None) {
-        return {0.0F, 1.0F, 0.0F};
-    }
-
-    const float rise = collider.halfExtents.y * 2.0F;
-    switch (collider.rampDirection) {
-    case RampDirection::PositiveZ: {
-        const float run = std::max(0.001F, collider.halfExtents.z * 2.0F);
-        return normalizeOrUp({0.0F, 1.0F, -(rise / run)});
-    }
-    case RampDirection::NegativeZ: {
-        const float run = std::max(0.001F, collider.halfExtents.z * 2.0F);
-        return normalizeOrUp({0.0F, 1.0F, rise / run});
-    }
-    case RampDirection::PositiveX: {
-        const float run = std::max(0.001F, collider.halfExtents.x * 2.0F);
-        return normalizeOrUp({-(rise / run), 1.0F, 0.0F});
-    }
-    case RampDirection::NegativeX: {
-        const float run = std::max(0.001F, collider.halfExtents.x * 2.0F);
-        return normalizeOrUp({rise / run, 1.0F, 0.0F});
-    }
-    case RampDirection::None:
-        break;
-    }
-    return {0.0F, 1.0F, 0.0F};
-}
+using namespace detail::character;
 
 [[nodiscard]] bool canSnapToSurface(
     const CharacterResolveResult& result,
@@ -258,56 +71,6 @@ void hashVec3(std::uint64_t& hash, math::Vec3 value) {
 
 [[nodiscard]] bool isMantleSurface(SurfaceKind kind) {
     return kind == SurfaceKind::Cover || kind == SurfaceKind::Ledge;
-}
-
-void appendContact(CharacterResolveResult& result, CharacterContact contact) {
-    if (contact.colliderId.empty()) {
-        return;
-    }
-
-    contact.normal = normalizeOrZero(contact.normal);
-    for (auto& existing : result.contacts) {
-        if (existing.colliderId == contact.colliderId && existing.role == contact.role) {
-            if (contact.distance <= existing.distance || contact.penetrationDepth >= existing.penetrationDepth) {
-                existing = std::move(contact);
-            }
-            return;
-        }
-    }
-
-    result.contacts.push_back(std::move(contact));
-}
-
-void finalizeContacts(CharacterResolveResult& result) {
-    std::stable_sort(
-        result.contacts.begin(),
-        result.contacts.end(),
-        [](const CharacterContact& lhs, const CharacterContact& rhs) {
-            if (lhs.role != rhs.role) {
-                return lhs.role < rhs.role;
-            }
-            if (lhs.colliderId != rhs.colliderId) {
-                return lhs.colliderId < rhs.colliderId;
-            }
-            if (std::abs(lhs.fraction - rhs.fraction) > 0.00001F) {
-                return lhs.fraction < rhs.fraction;
-            }
-            if (std::abs(lhs.normal.x - rhs.normal.x) > 0.00001F) {
-                return lhs.normal.x < rhs.normal.x;
-            }
-            if (std::abs(lhs.normal.y - rhs.normal.y) > 0.00001F) {
-                return lhs.normal.y < rhs.normal.y;
-            }
-            return lhs.normal.z < rhs.normal.z;
-        });
-
-    result.blockingContactCount = 0;
-    result.walkableContactCount = 0;
-    for (const auto& contact : result.contacts) {
-        result.blockingContactCount += contact.blocking ? 1U : 0U;
-        result.walkableContactCount += contact.walkable ? 1U : 0U;
-    }
-    result.contactHash = hashCharacterContacts(result.contacts);
 }
 
 void recordCorrection(CharacterResolveResult& result, math::Vec3 before, const StaticCollider& collider) {
@@ -1621,26 +1384,6 @@ const char* contactRoleName(CharacterContactRole role) {
         return "sweep";
     }
     return "unknown";
-}
-
-std::uint64_t hashCharacterContacts(std::span<const CharacterContact> contacts) {
-    std::uint64_t hash = kFnvOffset;
-    hashU64(hash, contacts.size());
-    for (const auto& contact : contacts) {
-        hashString(hash, contact.colliderId);
-        hashU64(hash, static_cast<std::uint64_t>(contact.surfaceKind));
-        hashU64(hash, static_cast<std::uint64_t>(contact.role));
-        hashVec3(hash, contact.point);
-        hashVec3(hash, contact.normal);
-        hashFloat(hash, contact.distance);
-        hashFloat(hash, contact.fraction);
-        hashFloat(hash, contact.penetrationDepth);
-        hashU64(hash, contact.blocking ? 1U : 0U);
-        hashU64(hash, contact.walkable ? 1U : 0U);
-        hashVec3(hash, contact.surfaceVelocity);
-        hashU64(hash, contact.iteration);
-    }
-    return hash;
 }
 
 } // namespace novacore::physics

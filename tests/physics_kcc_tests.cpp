@@ -75,6 +75,8 @@ void testDeterministicCornerManifold() {
     expect(forward.stoppedOnCrease, "two perpendicular walls stop displacement on their crease");
     expect(forward.resolve.position.x < 1.50F && forward.resolve.position.z < 1.50F,
         "capsule remains outside both corner walls");
+    std::cout << "KCC_TRACE corner " << forward.contactHash << ' ' << forward.resolve.contactHash
+              << ' ' << reverse.contactHash << ' ' << reverse.resolve.contactHash << '\n';
     expect(forward.contactHash != 0U, "sweep manifold has a deterministic hash");
     expect(forward.contactHash == reverse.contactHash,
         "contact hash is independent of collider insertion order");
@@ -260,6 +262,9 @@ void testLandingSnapAndReplayDeterminism() {
     desc.motor = config;
     const auto first = runCharacterMotorReplay(replayWorld, start, script, desc);
     const auto second = runCharacterMotorReplay(replayWorld, start, script, desc);
+    std::cout << "KCC_TRACE replay " << first.deterministicHash << ' '
+              << hashCharacterMotorState(first.finalState) << ' ' << first.maximumContactCount << ' '
+              << second.deterministicHash << ' ' << hashCharacterMotorState(second.finalState) << '\n';
     expect(first.stable && second.stable, "movement replays remain numerically stable");
     expect(first.deterministicHash != 0U, "movement replay produces deterministic hash");
     expect(first.deterministicHash == second.deterministicHash,
