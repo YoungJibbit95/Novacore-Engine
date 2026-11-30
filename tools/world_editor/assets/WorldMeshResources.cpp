@@ -1,5 +1,6 @@
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
+#include "viewport/MeshPicking.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
 #include <unordered_set>
@@ -18,7 +19,12 @@ bool WorldMeshResources::ensure(const AssetBrowser& browser,std::string_view id)
     if (auto error=browser.loadStaticPreview(id,mesh,bounds)) { error_=key+": "+*error; return false; }
     const auto handle=renderer_.registerMeshResource("authored:"+key,mesh);
     if (!handle.isValid()) { error_=key+": renderer rejected mesh"; return false; }
-    entries_.emplace(key,Entry{handle,bounds});
+    auto geometry=renderer_.staticMeshData(handle);
+    if (!geometry) {
+        renderer_.releaseMeshResource(handle);
+        error_=key+": static CPU mesh resource unavailable"; return false;
+    }
+    entries_.emplace(key,Entry{handle,bounds,std::move(geometry)});
     return true;
 }
 bool WorldMeshResources::arm(const AssetBrowser& browser,EditorSession& e,std::string_view id) {
@@ -48,6 +54,24 @@ void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
         if (!ensure(browser,id)) { e.status=error_; break; }
     }
 }
+std::optional<world::WorldBoxHit> WorldMeshResources::pickMesh(const world::WorldDocument& doc,
+    math::Vec3 origin,math::Vec3 direction,double maxDistance) const {
+    std::optional<world::WorldBoxHit> best;
+    for (const auto& object:doc.objects) {
+        const auto* instance=std::get_if<world::WorldMeshInstance>(&object.data);
+        if (!instance) continue;
+        const auto found=entries_.find(instance->assetId);
+        if (found==entries_.end()) continue;
+        const auto& entry=found->second;
+        const auto distance=meshRayDistance(object,*entry.geometry,entry.bounds,origin,direction,
+            best?best->distance:maxDistance);
+        if (distance&&(!best||*distance<best->distance||
+            (*distance==best->distance&&object.id<best->objectId)))
+            best=world::WorldBoxHit{object.id,*distance};
+    }
+    return best;
+}
+
 void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& frame) const {
     for (const auto& o:e.doc.objects) {
         const auto* mesh=std::get_if<world::WorldMeshInstance>(&o.data);

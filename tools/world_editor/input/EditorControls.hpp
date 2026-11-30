@@ -8,6 +8,7 @@ namespace novacore::editor {
 struct EditorSession;
 struct NativeInput;
 struct Layout;
+class WorldMeshResources;
 
 struct EditorUiCapture {
     bool legacyPanels=true;
@@ -23,7 +24,8 @@ public:
     void update(platform::Window& window,EditorSession& editor,render::RenderCamera3D& camera,
         const render::RenderCamera3D& shownCamera,const NativeInput& native,
         const platform::InputSnapshot& keys,const Layout& layout,
-        bool available,unsigned shownWidth,unsigned shownHeight,float dt,EditorUiCapture ui={});
+        bool available,unsigned shownWidth,unsigned shownHeight,float dt,EditorUiCapture ui={},
+        const WorldMeshResources* meshes=nullptr);
     void suspend(platform::Window& window,EditorSession& editor,const render::RenderCamera3D& camera);
     [[nodiscard]] bool navigating() const { return captured_; }
     [[nodiscard]] bool helpVisible() const { return help_; }

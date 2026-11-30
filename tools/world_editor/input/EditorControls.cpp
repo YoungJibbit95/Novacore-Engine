@@ -34,7 +34,8 @@ void EditorControls::suspend(platform::Window& window,EditorSession& e,const ren
 void EditorControls::update(platform::Window& window,EditorSession& e,render::RenderCamera3D& camera,
     const render::RenderCamera3D& shownCamera,const NativeInput& n,
     const platform::InputSnapshot& keys,const Layout& layout,
-    bool available,unsigned shownWidth,unsigned shownHeight,float dt,EditorUiCapture ui) {
+    bool available,unsigned shownWidth,unsigned shownHeight,float dt,EditorUiCapture ui,
+    const WorldMeshResources* meshes) {
     if (captured_&&!n.relative) { routing_.stop(); release(window,camera); }
     const bool valid=available&&!ui.keyboardBlocked&&n.focused&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight&&
                      shownWidth==n.pixelWidth&&shownHeight==n.pixelHeight;
@@ -81,7 +82,7 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
             return;
         }
         if (sceneClick && !hitAxis(e,shownCamera,layout,mx,my)) {
-            auto hit=pick(e.doc,shownCamera,shownWidth,shownHeight,mx,my);
+            auto hit=pick(e.doc,shownCamera,shownWidth,shownHeight,mx,my,meshes);
             e.select(hit?hit->objectId:std::string{});
         }
     }

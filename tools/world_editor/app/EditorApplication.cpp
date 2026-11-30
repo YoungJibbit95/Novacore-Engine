@@ -116,11 +116,13 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         }
 #endif
         bool mapInput=matchingRegion;
+        const WorldMeshResources* pickMeshes=nullptr;
 #if NOVACORE_EDITOR_IMGUI
         if (assetPreview.active()) mapInput=false;
+        else if (studio) pickMeshes=&mapMeshes;
 #endif
         controls.update(window,editor,camera,shownCamera,n,editorKeys,l,
-                        mapInput,shownW,shownH,dt,ui);
+                        mapInput,shownW,shownH,dt,ui,pickMeshes);
         services.dispatch(editor);
         const auto before=renderer.backendFrameStats().submittedFrames;
         auto frame=frameFor(editor,camera,l,!options.enabled);

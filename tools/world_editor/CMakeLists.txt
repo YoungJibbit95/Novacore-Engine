@@ -18,6 +18,7 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/input/EditorControls.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/viewport/EditorCamera.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/viewport/MeshPlacement.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/viewport/MeshPicking.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/ui/InputHints.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/EditorSession.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/WorldFile.cpp"
