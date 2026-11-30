@@ -95,6 +95,9 @@ add_library(novacore_engine
     engine/src/render/SkyEnvironment.cpp
     engine/src/render/Renderer.cpp
     engine/src/render/VulkanBackend.cpp
+    engine/src/render/VulkanDiagnostics.cpp
+    engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
+    engine/src/render/vulkan/device/VulkanDeviceContext.cpp
     engine/src/render/VulkanRuntime.cpp
     engine/src/sandbox/EngineSandbox.cpp
 )
@@ -270,6 +273,15 @@ enable_testing()
 include(cmake/Physics.cmake)
 
 if(NOVACORE_BUILD_TESTS)
+    add_executable(novacore_vulkan_enumeration_tests tests/vulkan_enumeration_tests.cpp)
+    novacore_copy_mingw_runtime(novacore_vulkan_enumeration_tests)
+    add_test(NAME novacore_vulkan_enumeration_tests COMMAND novacore_vulkan_enumeration_tests)
+
+    add_executable(novacore_vulkan_backend_lifetime_tests tests/vulkan_backend_lifetime_tests.cpp)
+    target_link_libraries(novacore_vulkan_backend_lifetime_tests PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_vulkan_backend_lifetime_tests)
+    add_test(NAME novacore_vulkan_backend_lifetime_tests COMMAND novacore_vulkan_backend_lifetime_tests)
+
     add_executable(novacore_render_normal_tests tests/render_normal_tests.cpp)
     target_link_libraries(novacore_render_normal_tests PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_render_normal_tests)
