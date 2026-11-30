@@ -39,9 +39,6 @@
 #endif
 #include <vulkan/vulkan.h>
 
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
-
 #include <cstring>
 #endif
 
@@ -3612,7 +3609,6 @@ void VulkanBackend::shutdown() {
             vkDestroyCommandPool(impl_->deviceContext.device(), impl_->commandPool, nullptr);
             impl_->commandPool = VK_NULL_HANDLE;
         }
-
     }
 
     // All device children above must be retired before destroying the context.
