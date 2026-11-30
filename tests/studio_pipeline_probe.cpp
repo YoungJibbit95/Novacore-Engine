@@ -50,6 +50,8 @@ int main() {
     draw.mesh = mesh;
     draw.color = {1, 1, 1, 1};
     frame.debugRects.push_back({12, 12, 32, 16, {1, 0, 1, 1}});
+    frame.debugLines.push_back({12, 36, 96, 36, {0, 1, 1, 1}});
+    frame.debugTexts.push_back({12, 44, 2, {1, 1, 1, 1}, "B5 UI 012:+%"});
     // First upload the bind geometry and establish the no-bloom pipeline state.
     renderer.beginFrame(frame);
     renderer.endFrame();
@@ -78,6 +80,7 @@ int main() {
             std::cout << index << ' ' << static_cast<int>(frame.debugView) << ' '
                       << stats.lastMaterialTextureDrawCount << ' ' << stats.lastWorldBoxCount << '\n';
             if (!stats.swapchainReady || !stats.lastWorldBoxCount || !stats.lastWorldMeshCount ||
+                stats.lastUiRectCount != 1 || stats.lastUiTextCount != 1 || stats.lastUiLineCount != 1 ||
                 (frame.materialTexturesEnabled && !stats.lastMaterialTextureDrawCount) ||
                 (frame.directionalShadows.enabled && !stats.directionalShadowsReady)) return 3;
         }
