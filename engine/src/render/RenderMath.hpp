@@ -8,6 +8,20 @@
 
 namespace novacore::render::detail {
 
+[[nodiscard]] inline float renderDegreesToRadians(float degrees) {
+    constexpr float kPi = 3.14159265358979323846F;
+    return degrees * (kPi / 180.0F);
+}
+
+[[nodiscard]] inline novacore::math::Vec3 normalizedRenderDirection(novacore::math::Vec3 value) {
+    const float lengthSquared = value.lengthSquared();
+    if (lengthSquared <= 0.000001F) {
+        return novacore::math::Vec3{0.0F, 0.0F, 1.0F};
+    }
+    const float invLength = 1.0F / std::sqrt(lengthSquared);
+    return novacore::math::Vec3{value.x * invLength, value.y * invLength, value.z * invLength};
+}
+
 struct Mat4 final {
     std::array<float, 16> value{};
 

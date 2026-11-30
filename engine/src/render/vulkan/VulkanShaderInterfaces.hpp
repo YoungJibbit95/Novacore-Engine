@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../GpuSkinningData.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -64,7 +66,7 @@ struct VulkanMeshVertex final {
     float texcoord[2]{};
     float texcoord1[2]{};
 };
-static_assert(sizeof(VulkanMeshVertex) == 10 * sizeof(float)); // Directional depth pass position-only input.
+static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof(float));
 
 static_assert(sizeof(SkyPushConstants) <= 128, "Sky push constants must stay under the Vulkan minimum limit");
 static_assert(sizeof(TranslucentQuadPushConstants) == 128);

@@ -11,6 +11,14 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/SkyEnvironment.cpp
     engine/src/render/Renderer.cpp
     engine/src/render/VulkanBackend.cpp
+    engine/src/render/vulkan/passes/DebugOverlayPass.cpp
+    engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
+    engine/src/render/vulkan/pipelines/SkinningPipeline.cpp
+    engine/src/render/vulkan/presentation/VulkanRenderTargets.cpp
+    engine/src/render/vulkan/presentation/VulkanSwapchain.cpp
+    engine/src/render/vulkan/resources/VulkanBufferOperations.cpp
+    engine/src/render/vulkan/resources/VulkanBufferUploader.cpp
+    engine/src/render/vulkan/resources/VulkanTransferCommands.cpp
     engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
     engine/src/render/vulkan/device/VulkanDeviceContext.cpp
     engine/src/render/vulkan/pipelines/SkyPipelines.cpp

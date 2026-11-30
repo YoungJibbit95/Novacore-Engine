@@ -4,8 +4,6 @@
 
 #include <vulkan/vulkan.h>
 
-#include "../../VulkanPresentTiming.hpp"
-
 #include <array>
 #include <cstdint>
 #include <string>
@@ -14,6 +12,8 @@
 namespace novacore::platform { class Window; }
 
 namespace novacore::render::detail {
+
+class VulkanPresentTiming;
 
 // Owns the instance, SDL-created surface and logical device. Physical device
 // and queues are borrowed Vulkan handles. The backend owns the window and all
@@ -27,23 +27,21 @@ public:
     VulkanDeviceContext(const VulkanDeviceContext&) = delete;
     VulkanDeviceContext& operator=(const VulkanDeviceContext&) = delete;
 
-    [[nodiscard]] bool initialize(platform::Window& window);
+    [[nodiscard]] bool initialize(platform::Window& window, VulkanPresentTiming* presentTiming = nullptr);
     void shutdown();
 
     [[nodiscard]] VkInstance instance() const { return instance_; }
     [[nodiscard]] VkSurfaceKHR surface() const { return surface_; }
     [[nodiscard]] VkPhysicalDevice physicalDevice() const { return physicalDevice_; }
     [[nodiscard]] VkDevice device() const { return device_; }
+    [[nodiscard]] bool deviceLost() const noexcept { return deviceLost_; }
+    void markDeviceLost() noexcept { deviceLost_ = true; }
+    [[nodiscard]] bool materialSamplerAnisotropyEnabled() const { return materialSamplerAnisotropyEnabled_; }
     [[nodiscard]] VkQueue graphicsQueue() const { return graphicsQueue_; }
     [[nodiscard]] VkQueue presentQueue() const { return presentQueue_; }
     [[nodiscard]] std::uint32_t graphicsFamily() const { return graphicsFamily_; }
     [[nodiscard]] std::uint32_t presentFamily() const { return presentFamily_; }
     [[nodiscard]] std::string_view deviceName() const { return selectedDeviceName_; }
-
-    [[nodiscard]] bool samplerAnisotropyEnabled() const { return samplerAnisotropyEnabled_; }
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    [[nodiscard]] VulkanPresentTiming& presentTiming() { return presentTiming_; }
-#endif
 
     [[nodiscard]] bool debugLabelsAvailable() const { return debugLabelsAvailable_; }
     [[nodiscard]] std::uint64_t debugObjectNameCount() const { return debugObjectNameCount_; }
@@ -53,24 +51,22 @@ public:
     void endDebugRegion(VkCommandBuffer commandBuffer) const;
 
 private:
-    [[nodiscard]] bool createInstance();
+    [[nodiscard]] bool createInstance(VulkanPresentTiming* presentTiming);
     [[nodiscard]] bool createSurface(platform::Window& window);
     [[nodiscard]] bool selectPhysicalDevice();
-    [[nodiscard]] bool createLogicalDevice();
+    [[nodiscard]] bool createLogicalDevice(VulkanPresentTiming* presentTiming);
     void loadDebugUtils();
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
+    bool materialSamplerAnisotropyEnabled_ = false;
     VkDevice device_ = VK_NULL_HANDLE;
+    bool deviceLost_ = false;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
     VkQueue presentQueue_ = VK_NULL_HANDLE;
     std::uint32_t graphicsFamily_ = 0;
     std::uint32_t presentFamily_ = 0;
-    bool samplerAnisotropyEnabled_ = false;
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    VulkanPresentTiming presentTiming_;
-#endif
     bool debugUtilsRequested_ = false;
     bool debugLabelsAvailable_ = false;
     PFN_vkSetDebugUtilsObjectNameEXT setDebugUtilsObjectName_ = nullptr;

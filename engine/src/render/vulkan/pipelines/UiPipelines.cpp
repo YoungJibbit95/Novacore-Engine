@@ -1,7 +1,5 @@
 #include "VulkanPipelineBuilders.hpp"
-
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-
 #include "../VulkanShaderInterfaces.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../../ShaderModule.hpp"
@@ -180,7 +178,6 @@ namespace {
     }
     build.finishPipelineCreate(success);
     return success;
-
 }
 
 } // namespace
@@ -193,7 +190,6 @@ namespace {
         uiRectPipelineLayout,
         uiRectPipeline,
         "ui rect");
-
 }
 
 [[nodiscard]] bool createUiLinePipeline(PipelineBuildTarget build, VkPipelineLayout& uiLinePipelineLayout, VkPipeline& uiLinePipeline) {
@@ -204,9 +200,7 @@ namespace {
         uiLinePipelineLayout,
         uiLinePipeline,
         "ui line");
-
 }
 
 } // namespace novacore::render::detail
-
-#endif // NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#endif

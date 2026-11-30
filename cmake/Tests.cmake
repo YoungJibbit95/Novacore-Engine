@@ -8,6 +8,17 @@ endif()
 
 # --- Rendering tests ---
 
+add_executable(novacore_vulkan_transfer_completion_tests tests/vulkan_transfer_completion_tests.cpp)
+novacore_copy_mingw_runtime(novacore_vulkan_transfer_completion_tests)
+add_test(NAME novacore_vulkan_transfer_completion_tests COMMAND novacore_vulkan_transfer_completion_tests)
+
+# Native diagnostics are explicitly built by the software/physical Vulkan lanes.
+foreach(probe IN ITEMS studio_pipeline_probe studio_swapchain_probe studio_upload_probe)
+    add_executable(novacore_${probe} EXCLUDE_FROM_ALL tests/${probe}.cpp)
+    target_link_libraries(novacore_${probe} PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_${probe})
+endforeach()
+
 add_executable(novacore_vulkan_backend_lifetime_tests tests/vulkan_backend_lifetime_tests.cpp)
 target_link_libraries(novacore_vulkan_backend_lifetime_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_vulkan_backend_lifetime_tests)
