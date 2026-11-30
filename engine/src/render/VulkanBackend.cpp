@@ -11,6 +11,8 @@
 #include "vulkan/resources/TransferCompletion.hpp"
 #include "vulkan/passes/DebugOverlayPass.hpp"
 #include "vulkan/passes/environment/EnvironmentPass.hpp"
+#include "vulkan/passes/mesh/MeshPass.hpp"
+#include "vulkan/passes/mesh/MeshDrawMath.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -112,7 +114,6 @@ using detail::identity;
 using detail::multiply;
 
 using detail::WorldBoxPushConstants;
-using detail::WorldMeshPushConstants;
 using detail::WorldLinePushConstants;
 using detail::VulkanMeshVertex;
 
@@ -126,99 +127,8 @@ using detail::VulkanMeshVertex;
     };
 }
 
-[[nodiscard]] std::array<float, 4> packedMaterialResponse(
-    const RenderWorldLighting& lighting,
-    const RenderMaterialFallback& material,
-    const assets::GltfMaterialData* gltfMaterial) {
-    const auto safeMaterial = sanitizeRenderMaterialFallback(material);
-    return {
-        std::clamp(lighting.rimIntensity * safeMaterial.rimScale, 0.0F, 1.0F),
-        std::clamp(lighting.specularIntensity * safeMaterial.specularScale, 0.0F, 1.0F),
-        gltfMaterial == nullptr ? 0.08F : std::clamp(gltfMaterial->metallicFactor, 0.0F, 1.0F),
-        gltfMaterial == nullptr ? 0.72F : std::clamp(gltfMaterial->roughnessFactor, 0.04F, 1.0F),
-    };
-}
-
-[[nodiscard]] Mat4 translation(novacore::math::Vec3 value) {
-    Mat4 result = identity();
-    result.at(0, 3) = value.x;
-    result.at(1, 3) = value.y;
-    result.at(2, 3) = value.z;
-    return result;
-}
-
-[[nodiscard]] Mat4 scale(novacore::math::Vec3 value) {
-    Mat4 result{};
-    result.at(0, 0) = value.x;
-    result.at(1, 1) = value.y;
-    result.at(2, 2) = value.z;
-    result.at(3, 3) = 1.0F;
-    return result;
-}
-
-[[nodiscard]] Mat4 rotationY(float yawDegrees) {
-    const float yaw = detail::renderDegreesToRadians(yawDegrees);
-    const float s = std::sin(yaw);
-    const float c = std::cos(yaw);
-
-    Mat4 result = identity();
-    result.at(0, 0) = c;
-    result.at(0, 2) = s;
-    result.at(2, 0) = -s;
-    result.at(2, 2) = c;
-    return result;
-}
-
-[[nodiscard]] Mat4 rotationX(float pitchDegrees) {
-    const float pitch = detail::renderDegreesToRadians(pitchDegrees);
-    const float s = std::sin(pitch);
-    const float c = std::cos(pitch);
-
-    Mat4 result = identity();
-    result.at(1, 1) = c;
-    result.at(1, 2) = -s;
-    result.at(2, 1) = s;
-    result.at(2, 2) = c;
-    return result;
-}
-
-[[nodiscard]] Mat4 rotationZ(float rollDegrees) {
-    const float roll = detail::renderDegreesToRadians(rollDegrees);
-    const float s = std::sin(roll);
-    const float c = std::cos(roll);
-
-    Mat4 result = identity();
-    result.at(0, 0) = c;
-    result.at(0, 1) = -s;
-    result.at(1, 0) = s;
-    result.at(1, 1) = c;
-    return result;
-}
-
-[[nodiscard]] Mat4 meshRotation(const RenderMesh3D& mesh) {
-    return multiply(
-        rotationY(mesh.yawDegrees),
-        multiply(rotationX(mesh.pitchDegrees), rotationZ(mesh.rollDegrees)));
-}
-
-[[nodiscard]] Mat4 modelMatrixForMesh(const RenderMesh3D& mesh) {
-    return multiply(translation(mesh.position), multiply(meshRotation(mesh), scale(mesh.scale)));
-}
-
 [[nodiscard]] Mat4 viewProjectionForCamera(const RenderCamera3D& camera, VkExtent2D extent) {
     return detail::cameraViewProjection(camera, extent.width, extent.height);
-}
-
-[[nodiscard]] detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
-                                                     VkExtent2D extent, bool shadow, float& pixelsAtOneMeter) {
-    if (!(mesh.geometryLodHeightMeters > 0.0F)) return detail::GeometryLod::Full;
-    if (pixelsAtOneMeter == 0.0F) {
-        const auto projection = detail::cameraProjection(camera, extent.width, extent.height);
-        pixelsAtOneMeter = static_cast<float>(extent.height) / (2.0F * projection.verticalRayScale);
-    }
-    const auto center = mesh.position + math::Vec3{0.0F, mesh.geometryLodHeightMeters * 0.5F, 0.0F};
-    return detail::geometryLodForCoverage(center - camera.position, mesh.geometryLodHeightMeters,
-                                          pixelsAtOneMeter, shadow);
 }
 
 [[nodiscard]] WorldBoxPushConstants pushConstantsForBox(
@@ -239,31 +149,6 @@ using detail::VulkanMeshVertex;
     };
 }
 
-[[nodiscard]] WorldMeshPushConstants pushConstantsForMesh(
-    const Mat4& worldViewProjection,
-    const RenderMesh3D& mesh,
-    const detail::MeshNormalTransform& normalTransform,
-    const RenderWorldLighting& lighting,
-    std::array<float, 4> color,
-    const assets::GltfMaterialData* gltfMaterial) {
-    const auto response = packedMaterialResponse(lighting, mesh.material, gltfMaterial);
-    return WorldMeshPushConstants{
-        worldViewProjection.value,
-        color,
-        normalTransform.rotation,
-        normalTransform.inverseScale,
-        detail::packLightDirection(lighting.sunDirection),
-        {
-            detail::packLightDirection(lighting.fillDirection),
-            detail::packUnitPair(
-                std::clamp(lighting.ambientIntensity, 0.02F, 0.95F),
-                std::clamp(lighting.fillIntensity, 0.0F, 1.0F)),
-            detail::packUnitPair(response[0], response[1]),
-            detail::packUnitPair(response[2], response[3]),
-        },
-    };
-}
-
 [[nodiscard]] WorldLinePushConstants pushConstantsForLine(const Mat4& viewProjection, const RenderLine3D& line) {
     return WorldLinePushConstants{
         viewProjection.value,
@@ -276,118 +161,15 @@ using detail::VulkanMeshVertex;
 using detail::GpuBuffer;
 
 using detail::GpuMeshState;
-
-struct SharedGpuBindStream final {
-    GpuBuffer buffer;
-    std::size_t requiredJoints = 0;
-    // Retain the owning immutable mesh so its primitive address cannot be recycled.
-    std::shared_ptr<const assets::GltfPrimitiveData> source;
-};
-
-struct GpuSkinningPrimitive final {
-    std::shared_ptr<const SharedGpuBindStream> bindStream;
-    std::array<GpuBuffer, kMaxFramesInFlight> outputVertices{};
-    std::array<VkDescriptorSet, kMaxFramesInFlight> descriptors{};
-    std::uint32_t vertexCount = 0;
-};
-
-struct GpuSkinningAsset final {
-    std::vector<GpuSkinningPrimitive> primitives;
-    std::array<GpuBuffer, kMaxFramesInFlight> paletteBuffers{};
-    std::array<bool, kMaxFramesInFlight> computedSlots{};
-    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-    std::vector<animation::Mat4> palette;
-    VkDeviceSize allocationBytes = 0;
-    std::size_t skinIndex = 0;
-    std::size_t requiredJointCount = 0;
-    std::uint32_t pendingSlots = 0;
-};
-
-struct MeshIndexDraw final {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    std::uint32_t count = 0;
-};
-
-struct SharedGpuIndexLods final {
-    std::array<GpuBuffer, 2> buffers{};
-    std::array<std::uint32_t, 2> counts{};
-    std::size_t baseIndexCount = 0;
-    std::size_t vertexCount = 0;
-};
-
-struct GpuMeshPrimitive final {
-    std::array<GpuBuffer, kMaxFramesInFlight> vertexBuffers{};
-    std::array<detail::MeshBounds, kMaxFramesInFlight> bounds{};
-    std::vector<detail::BoundedMeshIndexRange> spatialIndexRanges;
-    GpuBuffer indexBuffer{};
-    std::shared_ptr<const SharedGpuIndexLods> sharedIndexLods;
-    std::size_t vertexCount = 0;
-    std::uint32_t indexCount = 0;
-    int materialIndex = -1;
-    bool dynamicVertices = false;
-    std::vector<math::Vec2> texcoords;
-    std::vector<math::Vec2> texcoords1;
-
-    [[nodiscard]] MeshIndexDraw drawIndices(detail::GeometryLod requested) const {
-        auto tier = static_cast<std::size_t>(requested);
-        if (sharedIndexLods) {
-            while (tier > 0 && !sharedIndexLods->counts[tier - 1]) --tier;
-            if (tier > 0) return {sharedIndexLods->buffers[tier - 1].buffer, sharedIndexLods->counts[tier - 1]};
-        }
-        return {indexBuffer.buffer, indexCount};
-    }
-};
-
-struct GpuMeshAsset final {
-    MeshResourceHandle handle{};
-    std::string assetId;
-    std::vector<GpuMeshPrimitive> primitives;
-    std::array<detail::CameraBounds, kMaxFramesInFlight> cameraBounds{};
-    std::vector<assets::GltfMaterialData> materials;
-    std::shared_ptr<const assets::GltfMeshData> textureSource;
-    std::shared_ptr<VulkanMaterialTextures::Asset> materialTextures;
-    std::unique_ptr<GpuSkinningAsset> skinning;
-    bool gpuSkinningRejected = false;
-    bool attemptedMaterialUpload = false;
-    bool hasSpatialIndexRanges = false;
-    std::size_t vertexCount = 0;
-    std::size_t indexCount = 0;
-    MeshResourceUsage usage = MeshResourceUsage::Static;
-    GpuMeshState state = GpuMeshState::PendingUpload;
-    std::uint64_t lastTouchedFrame = 0;
-
-    [[nodiscard]] bool hasGpuPose(std::size_t slot) const {
-        return skinning && skinning->computedSlots[slot];
-    }
-
-    [[nodiscard]] bool hasGpuPrimitive(std::size_t primitive, std::size_t slot) const {
-        return hasGpuPose(slot) && skinning->primitives[primitive].vertexCount != 0;
-    }
-
-    [[nodiscard]] const GpuBuffer& drawVertices(std::size_t primitive, std::size_t slot) const {
-        if (hasGpuPrimitive(primitive, slot)) return skinning->primitives[primitive].outputVertices[slot];
-        const auto& source = primitives[primitive];
-        return source.vertexBuffers[source.dynamicVertices ? slot : 0U];
-    }
-
-    [[nodiscard]] detail::GpuMeshShape shape() const noexcept {
-        return {primitives.size(), vertexCount, indexCount, usage == MeshResourceUsage::DynamicVertices};
-    }
-
-    void refreshCameraBounds(std::size_t slot) {
-        detail::MeshBounds combined{};
-        for (const auto& primitive : primitives) {
-            const auto& box = primitive.bounds[slot];
-            if (!box.valid) {
-                cameraBounds[slot] = {};
-                return;
-            }
-            combined.include(box.minimum);
-            combined.include(box.maximum);
-        }
-        cameraBounds[slot] = detail::cameraBounds(combined);
-    }
-};
+using detail::SharedGpuBindStream;
+using detail::GpuSkinningPrimitive;
+using detail::GpuSkinningAsset;
+using detail::SharedGpuIndexLods;
+using detail::GpuMeshPrimitive;
+using detail::GpuMeshAsset;
+using detail::resourceKey;
+using detail::mesh_draw::modelMatrixForMesh;
+using detail::mesh_draw::geometryLodForMesh;
 
 struct PendingMeshUpload final {
     MeshResourceView resource;
@@ -401,11 +183,6 @@ struct DeferredGpuMeshDestroy final {
     GpuMeshAsset asset;
     std::uint64_t retireAfterFrame = 0;
 };
-
-[[nodiscard]] std::uint64_t resourceKey(MeshResourceHandle handle) {
-    return (static_cast<std::uint64_t>(handle.generation) << 32U) |
-        static_cast<std::uint64_t>(handle.index);
-}
 
 #endif
 
@@ -488,7 +265,7 @@ struct VulkanBackend::Impl final {
     std::size_t lastGpuSkinningDispatchCount = 0;
     std::size_t lastGpuSkinnedVertexCount = 0;
     std::uint64_t gpuSkinningFallbackCount = 0;
-    std::unordered_map<std::uint64_t, GpuMeshAsset> gpuMeshes;
+    detail::GpuMeshResourceMap gpuMeshes;
     std::unordered_map<const assets::GltfPrimitiveData::IndexLods*, std::weak_ptr<const SharedGpuIndexLods>> gpuIndexLods;
     std::unordered_map<const assets::GltfPrimitiveData*, std::weak_ptr<const SharedGpuBindStream>> gpuBindStreams;
     detail::GpuMeshResidency gpuMeshResidency;
@@ -1496,198 +1273,6 @@ struct VulkanBackend::Impl final {
         directionalShadowsReady = true;
     }
 
-    void drawMeshLayer(
-        VkCommandBuffer commandBuffer,
-        const RenderFrameInfo& frame,
-        RenderMeshLayer layer,
-        const Mat4& viewProjection) {
-        const bool shadowed = directionalShadowsPrepared && layer == RenderMeshLayer::World;
-        const bool world = layer == RenderMeshLayer::World;
-        const bool cull = world && frame.worldMeshFrustumCulling;
-        const auto worldFrustum = cull ? detail::cameraFrustum(viewProjection) : detail::CameraFrustum{};
-        detail::VulkanMeshBindings bindings;
-        float lodPixelsAtOneMeter = 0.0F;
-        for (const auto& mesh : frame.worldMeshes) {
-            if (mesh.layer != layer || !mesh.mesh.isValid()) {
-                continue;
-            }
-            const auto normalTransform = detail::meshNormalTransform(mesh);
-            if (!normalTransform) {
-                if (!loggedInvalidMeshTransform) {
-                    core::logWarning(
-                        "render", "Mesh draw skipped: non-finite rotation or singular/non-finite instance scale");
-                    loggedInvalidMeshTransform = true;
-                }
-                continue;
-            }
-
-            const auto uploaded = gpuMeshes.find(resourceKey(mesh.mesh));
-            if (uploaded == gpuMeshes.end() || uploaded->second.state != GpuMeshState::Resident) {
-                continue;
-            }
-            const auto model = modelMatrixForMesh(mesh);
-            const auto& asset = uploaded->second;
-            // Bind and older CPU bounds cannot enclose a newly computed palette.
-            const auto relation = cull && !asset.hasGpuPose(currentFrame)
-                ? worldFrustum.classify(detail::worldCameraBounds(asset.cameraBounds[currentFrame], model))
-                : detail::FrustumRelation::Inside;
-            if (world) {
-                ++worldMeshVisibility.residentInstances;
-                worldMeshVisibility.candidatePrimitives += asset.primitives.size();
-                if (relation == detail::FrustumRelation::Outside) {
-                    ++worldMeshVisibility.culledInstances;
-                    worldMeshVisibility.culledPrimitives += asset.primitives.size();
-                    continue;
-                }
-            }
-            const auto clip = multiply(viewProjection, model);
-            // Resolve partial, multi-primitive assets in local space. All
-            // primitives share these planes and the MVP used by the shader.
-            const bool testPrimitives = relation == detail::FrustumRelation::Intersecting &&
-                (asset.primitives.size() > 1 || (frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges));
-            const auto localFrustum = testPrimitives ? detail::cameraFrustum(clip) : detail::CameraFrustum{};
-            const auto culledBefore = worldMeshVisibility.culledPrimitives;
-            uploaded->second.lastTouchedFrame = frameSerial;
-            const auto& materials = uploaded->second.materialTextures;
-            const bool prepared = materialTexturesPrepared && materials;
-            const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, swapchainResources.extent(), false, lodPixelsAtOneMeter)
-                                   : detail::GeometryLod::Full;
-
-            for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
-                const auto& primitive = asset.primitives[index];
-                const auto& vertexBuffer = asset.drawVertices(index, currentFrame);
-                const auto indices = primitive.drawIndices(lod);
-                if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
-                    continue;
-                }
-                const auto primitiveRelation = testPrimitives
-                    ? localFrustum.classify(detail::cameraBounds(primitive.bounds[currentFrame]))
-                    : detail::FrustumRelation::Inside;
-                if (primitiveRelation == detail::FrustumRelation::Outside) {
-                    ++worldMeshVisibility.culledPrimitives;
-                    continue;
-                }
-                detail::VisibleMeshIndexRanges visible;
-                if (indices.count == primitive.indexCount && primitiveRelation == detail::FrustumRelation::Intersecting &&
-                    frame.worldMeshRangeCulling && !primitive.spatialIndexRanges.empty() && mesh.color[3] >= 1.0F) {
-                    visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, localFrustum);
-                    worldMeshVisibility.culledRangeIndices += primitive.indexCount - visible.submittedIndices;
-                    if (visible.drawCount == 0) {
-                        ++worldMeshVisibility.culledPrimitives;
-                        continue;
-                    }
-                } else {
-                    visible = detail::VisibleMeshIndexRanges::full(indices.count);
-                }
-
-                const bool hasMaps = prepared && materialTextureOwner.hasTextures(*materials, primitive.materialIndex);
-                // Keep factor-only arms, sights and unsupported viewmodel materials on their existing presentation.
-                const bool textured = prepared && (layer == RenderMeshLayer::World || hasMaps);
-                const bool environment = textured && skyEnvironmentPrepared;
-                const auto layout =
-                    environment ? (shadowed ? worldMeshEnvironmentShadowedPipelineLayout : worldMeshEnvironmentPipelineLayout) :
-                    textured ? (shadowed ? worldMeshTexturedShadowedPipelineLayout : worldMeshTexturedPipelineLayout)
-                             : (shadowed ? worldMeshShadowedPipelineLayout : worldMeshPipelineLayout);
-                const auto pipeline =
-                    environment ? (shadowed ? worldMeshEnvironmentShadowedPipeline : worldMeshEnvironmentPipeline) :
-                    textured ? (shadowed ? worldMeshTexturedShadowedPipeline : worldMeshTexturedPipeline)
-                             : (shadowed ? worldMeshShadowedPipeline : worldMeshPipeline);
-                bindings.apply(commandBuffer, currentFrame, layer, pipeline, layout, materialTextureOwner,
-                               directionalShadowMap, environment, shadowed, textured ? materials.get() : nullptr,
-                               primitive.materialIndex, mesh);
-                const assets::GltfMaterialData* gltfMaterial = nullptr;
-                auto primitiveColor = mesh.color;
-                if (primitive.materialIndex >= 0 &&
-                    static_cast<std::size_t>(primitive.materialIndex) < uploaded->second.materials.size()) {
-                    gltfMaterial = &uploaded->second.materials[static_cast<std::size_t>(primitive.materialIndex)];
-                    for (std::size_t component = 0; component < primitiveColor.size(); ++component) {
-                        primitiveColor[component] *= gltfMaterial->baseColorFactor[component];
-                    }
-                    if (!textured && frame.debugView == RenderDebugView::Lit) {
-                        primitiveColor[0] =
-                            std::clamp(primitiveColor[0] + gltfMaterial->emissiveFactor.x * 0.35F, 0.0F, 1.0F);
-                        primitiveColor[1] =
-                            std::clamp(primitiveColor[1] + gltfMaterial->emissiveFactor.y * 0.35F, 0.0F, 1.0F);
-                        primitiveColor[2] =
-                            std::clamp(primitiveColor[2] + gltfMaterial->emissiveFactor.z * 0.35F, 0.0F, 1.0F);
-                    }
-                }
-                const auto constants = pushConstantsForMesh(
-                    clip,
-                    mesh,
-                    *normalTransform,
-                    frame.lighting,
-                    primitiveColor,
-                    gltfMaterial);
-                vkCmdPushConstants(commandBuffer, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                   static_cast<std::uint32_t>(sizeof(WorldMeshPushConstants)), &constants);
-
-                const VkBuffer vertexBuffers[] = {vertexBuffer.buffer};
-                const VkDeviceSize offsets[] = {0};
-                vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
-                vkCmdBindIndexBuffer(commandBuffer, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-                for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
-                    const auto& range = visible.ranges[draw];
-                    vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, 0);
-                }
-                if (world) worldMeshVisibility.lodReducedIndices += primitive.indexCount - indices.count;
-                if (world) {
-                    worldMeshVisibility.indexedDraws += visible.drawCount;
-                    worldMeshVisibility.submittedIndices += visible.submittedIndices;
-                }
-                if (environment) {
-                    lastSkyEnvironmentDrawCount += visible.drawCount;
-                }
-                if (frame.materialTexturesEnabled) {
-                    if (hasMaps) {
-                        lastMaterialTextureDrawCount += visible.drawCount;
-                        if (layer == RenderMeshLayer::ViewModel && !loggedTexturedViewModel) {
-                            core::logInfo("render", "Vulkan textured viewmodel draw: " + uploaded->second.assetId);
-                            loggedTexturedViewModel = true;
-                        }
-                    }
-                    if (!textured || materialTextureOwner.usesFallback(*uploaded->second.materialTextures,
-                                                                       primitive.materialIndex)) {
-                        lastMaterialFallbackDrawCount += visible.drawCount;
-                    }
-                }
-            }
-            if (testPrimitives && worldMeshVisibility.culledPrimitives - culledBefore == asset.primitives.size()) {
-                ++worldMeshVisibility.culledInstances;
-            }
-        }
-        if (world) {
-            worldMeshVisibility.pipelineBinds = bindings.pipelineBinds;
-            worldMeshVisibility.descriptorBinds = bindings.descriptorBinds;
-        }
-    }
-
-    void recordViewModel(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
-        if (!worldMeshPipeline || !frame.camera3D.enabled) return;
-        const bool hasViewModel = std::ranges::any_of(frame.worldMeshes, [](const RenderMesh3D& mesh) {
-            return mesh.layer == RenderMeshLayer::ViewModel;
-        });
-        if (!hasViewModel && !std::ranges::any_of(frame.lightImpulses, [](const RenderLightImpulse3D& impulse) {
-                return impulse.layer == RenderMeshLayer::ViewModel;
-            })) return;
-        deviceContext.beginDebugRegion(commandBuffer, "View Model", {0.94F, 0.62F, 0.20F, 1.0F});
-        VkClearAttachment depthClear{};
-        depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        depthClear.clearValue.depthStencil = {1.0F, 0};
-        VkClearRect clearRect{};
-        clearRect.rect = VkRect2D{{0, 0}, swapchainResources.extent()};
-        clearRect.layerCount = 1;
-        vkCmdClearAttachments(commandBuffer, 1, &depthClear, 1, &clearRect);
-
-        const auto camera = detail::viewModelCamera(frame.camera3D);
-        if (hasViewModel) {
-            drawMeshLayer(commandBuffer, frame, RenderMeshLayer::ViewModel, viewProjectionForCamera(camera, swapchainResources.extent()));
-        }
-        detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
-            contactShadowPipeline, contactShadowPipelineLayout, camera, frame.lightImpulses, RenderMeshLayer::ViewModel);
-        deviceContext.endDebugRegion(commandBuffer);
-    }
-
     void recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, const RenderFrameInfo& frame) {
         lastSkyEnvironmentDrawCount = 0;
         skyEnvironmentReflectionsReady = false;
@@ -1757,6 +1342,20 @@ struct VulkanBackend::Impl final {
             deviceContext.endDebugRegion(commandBuffer);
         }
 
+        const detail::MeshPassPipelines meshPipelines{
+            {worldMeshPipeline, worldMeshPipelineLayout},
+            {worldMeshShadowedPipeline, worldMeshShadowedPipelineLayout},
+            {worldMeshTexturedPipeline, worldMeshTexturedPipelineLayout},
+            {worldMeshTexturedShadowedPipeline, worldMeshTexturedShadowedPipelineLayout},
+            {worldMeshEnvironmentPipeline, worldMeshEnvironmentPipelineLayout},
+            {worldMeshEnvironmentShadowedPipeline, worldMeshEnvironmentShadowedPipelineLayout}};
+        const detail::MeshPassInputs meshInputs{frame, swapchainResources.extent(), currentFrame, frameSerial,
+            directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
+        const detail::MeshPassResources meshResources{gpuMeshes, materialTextureOwner, directionalShadowMap};
+        const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
+            lastMaterialTextureDrawCount, lastMaterialFallbackDrawCount,
+            loggedInvalidMeshTransform, loggedTexturedViewModel};
+
         if (worldMeshPipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldMeshes.empty()) {
             if (!loggedWorldMeshSubmission) {
                 core::logInfo(
@@ -1767,7 +1366,8 @@ struct VulkanBackend::Impl final {
 
             deviceContext.beginDebugRegion(commandBuffer, "World Meshes", {0.94F, 0.62F, 0.20F, 1.0F});
             const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
-            drawMeshLayer(commandBuffer, frame, RenderMeshLayer::World, viewProjection);
+            detail::recordMeshLayer(commandBuffer, meshInputs, RenderMeshLayer::World, viewProjection,
+                meshPipelines, meshResources, meshDiagnostics);
 
             deviceContext.endDebugRegion(commandBuffer);
         }
@@ -1780,7 +1380,8 @@ struct VulkanBackend::Impl final {
             frame.contactShadows, loggedContactShadowSubmission);
         detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
             contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lightImpulses, RenderMeshLayer::World);
-        recordViewModel(commandBuffer, frame);
+        detail::recordViewModel(deviceContext, commandBuffer, meshInputs, meshPipelines, meshResources,
+            meshDiagnostics, {contactShadowPipeline, contactShadowPipelineLayout});
 
         if (worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
             if (!loggedWorldLineSubmission) {

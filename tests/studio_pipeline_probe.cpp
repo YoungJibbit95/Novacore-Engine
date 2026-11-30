@@ -55,6 +55,13 @@ int main() {
     auto& draw = frame.worldMeshes.emplace_back();
     draw.mesh = mesh;
     draw.color = {1, 1, 1, 1};
+    // The same resident geometry is drawn through both layers; viewmodel uses
+    // its own projection and depth reset, but never duplicates mesh ownership.
+    auto viewModel = draw;
+    viewModel.layer = render::RenderMeshLayer::ViewModel;
+    viewModel.position = {-0.5F, 0.0F, -1.0F};
+    viewModel.castsShadow = false;
+    frame.worldMeshes.push_back(viewModel);
     frame.debugRects.push_back({12, 12, 32, 16, {1, 0, 1, 1}});
     frame.debugLines.push_back({12, 36, 96, 36, {0, 1, 1, 1}});
     frame.debugTexts.push_back({12, 44, 2, {1, 1, 1, 1}, "B5 UI 012:+%"});
@@ -85,10 +92,10 @@ int main() {
             const auto stats = renderer.backendFrameStats();
             std::cout << index << ' ' << static_cast<int>(frame.debugView) << ' '
                       << stats.lastMaterialTextureDrawCount << ' ' << stats.lastWorldBoxCount << '\n';
-            if (!stats.swapchainReady || !stats.lastWorldBoxCount || !stats.lastWorldMeshCount ||
+            if (!stats.swapchainReady || !stats.lastWorldBoxCount || stats.lastWorldMeshCount != 2 || stats.worldMeshVisibility.indexedDraws == 0 ||
                 stats.lastSkyDrawCount != 1 || stats.lastContactShadowCount != 1 ||
                 stats.lastUiRectCount != 1 || stats.lastUiTextCount != 1 || stats.lastUiLineCount != 1 ||
-                (frame.materialTexturesEnabled && !stats.lastMaterialTextureDrawCount) ||
+                (frame.materialTexturesEnabled && stats.lastMaterialTextureDrawCount < 2) ||
                 (frame.directionalShadows.enabled && !stats.directionalShadowsReady)) return 3;
         }
     }
