@@ -1,5 +1,26 @@
 # Recovery progress
 
+## 2026-11-30 Studio-forward B1 device integration preview
+
+- Isolated branch from preserved studio `eab92c55c9b9f71ded5b4e9cb7748816d0278b44`;
+  runtime port `fc5f17ba3e818378b19e30db51c8703dc27f0b20`. Not an aggregate merge to main and not a replacement
+  for the active studio branch. Main B1 #47 at 68d81943 and enumeration #46
+  at 6499c217 are the shared architecture source.
+- Copied the shared capability enumeration and diagnostic modules, plus exact
+  C++ tests; context owns instance/device/surface/queue/debug lifetimes.
+  Retained the studio's actual anisotropy feature negotiation and present-timing
+  instance extensions, device feature chain and fallback retry through a
+  borrowed presentation feature object. Preserved existing capture, GPU timing,
+  culling/LOD, bloom/overlay, compute skinning and material/shader paths.
+  Backend 4,989 -> 4,598 lines. No studio shader, public API, game or assets edits.
+- Added isolated software Vulkan lifecycle and existing compute parity CI gate.
+  Native current-head CI, exact consumer validation, physical GPU/visual and
+  independent review pending. Optional present timing needs suitable SDK/driver.
+- Next: reconcile the main and studio renderer/API/shader/CMake overlaps against
+  the actual integration lead's current local tree; port B2 builders preserving
+  studio-specific passes and compute variants, validate before any shared merge.
+  Do not merge this preview to main or advance production pins.
+  
 ## 2026-11-20 Skeleton hierarchy validation hot path
 
 - [NovaCore #29](https://github.com/YoungJibbit95/Novacore-Engine/pull/29),
