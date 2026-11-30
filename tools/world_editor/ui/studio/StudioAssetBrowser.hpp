@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <optional>
 #include <string>
 
 namespace novacore::editor {
@@ -14,5 +15,6 @@ struct AssetBrowserState {
     int kind=0;
 };
 void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
-                      AssetBrowserState& state,StudioPanelState& probes,bool enabled);
+                      AssetBrowserState& state,StudioPanelState& probes,bool enabled,
+                      std::optional<std::string>& dragAsset);
 } // namespace novacore::editor

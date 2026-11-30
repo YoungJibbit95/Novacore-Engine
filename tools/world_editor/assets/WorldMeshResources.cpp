@@ -83,4 +83,21 @@ void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& 
     }
     if (!frame.worldMeshes.empty()) frame.materialTexturesEnabled=true;
 }
+bool WorldMeshResources::appendPlacementPreview(const EditorSession& e,math::Vec3 position,
+    render::RenderFrameInfo& frame) const {
+    if (!e.pendingMesh||e.doc.objects.size()>=world::kWorldObjectLimit) return false;
+    const auto& id=e.pendingMesh->assetId;
+    const auto found=entries_.find(id);
+    if (found==entries_.end()) return false;
+    // Transient draw only: no authored ID allocation, schema change,
+    // document mutation, extra import or extra mesh resource.
+    const world::WorldObject ghost{"placement-preview",id,position,world::WorldMeshInstance{id}};
+    auto draw=render::worldMeshDraw(ghost,found->second.handle);
+    if (!draw) return false;
+    draw->color={0.62F,1.0F,0.70F,1.0F};
+    frame.worldMeshes.push_back(std::move(*draw));
+    frame.materialTexturesEnabled=true;
+    return true;
+}
+
 } // namespace novacore::editor

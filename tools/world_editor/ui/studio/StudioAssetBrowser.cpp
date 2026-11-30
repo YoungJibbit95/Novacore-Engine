@@ -12,7 +12,7 @@
 namespace novacore::editor {
 
 void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
-    AssetBrowserState& state,StudioPanelState& probes,bool enabled) {
+    AssetBrowserState& state,StudioPanelState& probes,bool enabled,std::optional<std::string>& dragAsset) {
     if (ImGui::Begin("Asset Browser",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
         const auto kinds=std::array{assets::AssetKind::Mesh,assets::AssetKind::Material,assets::AssetKind::Texture,
@@ -62,6 +62,14 @@ void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
                 auto name=item.id; std::replace(name.begin(),name.end(),'#','?');
                 if (ImGui::Selectable(name.c_str(),item.id==state.selected)) state.selected=item.id;
                 if (probes.probe) probeStudioWidget(probes,"asset."+item.id);
+                // Latch a source row only after the native left-button drag
+                // threshold. Application-side gesture ownership outlives
+                // ImGui's active item when the pointer leaves this list.
+                if (enabled&&item.kind==assets::AssetKind::Mesh&&!item.cookedPath.empty()&&
+                    ImGui::IsItemActive()&&ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                    state.selected=item.id;
+                    dragAsset=item.id;
+                }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",item.id.c_str());
                 ImGui::PopID();
             }
@@ -76,7 +84,8 @@ void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
                 const std::string filename(file.begin(),file.end());
                 ImGui::TextWrapped("%s",filename.empty()?"No cooked file":filename.c_str());
             } else ImGui::TextWrapped("Select a catalog asset to inspect it.");
-            if (editor.pendingMesh) ImGui::TextWrapped("Click construction grid to place; Esc cancels. Nonblocking mesh.");
+            ImGui::TextWrapped("Drag a mesh row onto the construction grid, or use Place. Esc cancels. Meshes are nonblocking.");
+            if (editor.pendingMesh) ImGui::TextWrapped("Placement ready; select a valid grid point.");
             if (!resources.error().empty()) ImGui::TextWrapped("%s",resources.error().c_str());
             if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());
             if (preview.active()) {
