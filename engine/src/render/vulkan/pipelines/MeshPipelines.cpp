@@ -1,7 +1,5 @@
 #include "VulkanPipelineBuilders.hpp"
-
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-
 #include "../VulkanShaderInterfaces.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../../ShaderModule.hpp"
@@ -200,9 +198,7 @@ namespace novacore::render::detail {
     }
     build.finishPipelineCreate(success);
     return success;
-
 }
 
 } // namespace novacore::render::detail
-
-#endif // NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#endif

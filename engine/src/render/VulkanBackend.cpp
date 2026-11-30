@@ -1,10 +1,18 @@
 #include "VulkanBackend.hpp"
-#include "ShaderModule.hpp"
 #include "VulkanDiagnostics.hpp"
-#include "vulkan/VulkanObjectHandle.hpp"
 #include "vulkan/VulkanShaderInterfaces.hpp"
-#include "vulkan/device/VulkanDeviceCapabilities.hpp"
+#include "vulkan/VulkanObjectHandle.hpp"
 #include "vulkan/pipelines/VulkanPipelineBuilders.hpp"
+#include "vulkan/pipelines/SkinningPipeline.hpp"
+#include "vulkan/presentation/VulkanSwapchain.hpp"
+#include "vulkan/presentation/VulkanRenderTargets.hpp"
+#include "vulkan/resources/VulkanBufferOperations.hpp"
+#include "vulkan/resources/VulkanBufferUploader.hpp"
+#include "vulkan/resources/TransferCompletion.hpp"
+#include "vulkan/passes/DebugOverlayPass.hpp"
+#include "vulkan/passes/environment/EnvironmentPass.hpp"
+#include "vulkan/device/VulkanDeviceCapabilities.hpp"
+#include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
 #include "CameraCulling.hpp"
 #include "DirectionalShadowMath.hpp"
@@ -28,9 +36,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cctype>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -46,18 +55,17 @@
 #define NOMINMAX
 #endif
 #include <vulkan/vulkan.h>
-#include <SDL3/SDL_stdinc.h>
 #include "VulkanGpuTimers.hpp"
 #include "VulkanFrameCapture.hpp"
+#include "VulkanPresentTiming.hpp"
 #include "VulkanBloom.hpp"
 #include "VulkanMeshBindings.hpp"
 
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+
 #include <chrono>
 #include <cstring>
-#endif
-
-#ifndef NOVACORE_SHADER_BINARY_DIR
-#define NOVACORE_SHADER_BINARY_DIR ""
 #endif
 
 namespace novacore::render {
@@ -67,6 +75,7 @@ namespace {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
 constexpr std::uint32_t kMaxFramesInFlight = detail::kDynamicMeshFrameCount;
+
 
 class ScopedCpuTiming final {
 public:
@@ -96,90 +105,19 @@ template <typename Operation>
     return std::forward<Operation>(operation)();
 }
 
+using detail::vulkanObjectHandle;
+
 using detail::Mat4;
 using detail::identity;
 using detail::multiply;
-using detail::querySwapchainSupport;
-using detail::vulkanObjectHandle;
 
-using detail::SkyPushConstants;
-using detail::TranslucentQuadPushConstants;
-using detail::UiPushConstants;
-using detail::VulkanMeshVertex;
 using detail::WorldBoxPushConstants;
-using detail::WorldLinePushConstants;
 using detail::WorldMeshPushConstants;
-
-static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof(float));
-
-[[nodiscard]] std::array<std::uint8_t, 7> glyphRows(char raw) {
-    const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(raw)));
-    switch (c) {
-    case 'A': return {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11};
-    case 'B': return {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E};
-    case 'C': return {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E};
-    case 'D': return {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E};
-    case 'E': return {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F};
-    case 'F': return {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10};
-    case 'G': return {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F};
-    case 'H': return {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11};
-    case 'I': return {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E};
-    case 'J': return {0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C};
-    case 'K': return {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11};
-    case 'L': return {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F};
-    case 'M': return {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11};
-    case 'N': return {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11};
-    case 'O': return {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E};
-    case 'P': return {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10};
-    case 'Q': return {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D};
-    case 'R': return {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11};
-    case 'S': return {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E};
-    case 'T': return {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04};
-    case 'U': return {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E};
-    case 'V': return {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04};
-    case 'W': return {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A};
-    case 'X': return {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11};
-    case 'Y': return {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04};
-    case 'Z': return {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F};
-    case '0': return {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E};
-    case '1': return {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E};
-    case '2': return {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F};
-    case '3': return {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E};
-    case '4': return {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02};
-    case '5': return {0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E};
-    case '6': return {0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E};
-    case '7': return {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08};
-    case '8': return {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E};
-    case '9': return {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E};
-    case ':': return {0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00};
-    case '.': return {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C};
-    case '-': return {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00};
-    case '/': return {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10};
-    case '>': return {0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10};
-    case '<': return {0x01, 0x02, 0x04, 0x08, 0x04, 0x02, 0x01};
-    case '+': return {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00};
-    case '%': return {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03};
-    case '_': return {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
-    default: return {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    }
-}
-
-[[nodiscard]] float degreesToRadians(float degrees) {
-    constexpr float kPi = 3.14159265358979323846F;
-    return degrees * (kPi / 180.0F);
-}
-
-[[nodiscard]] novacore::math::Vec3 normalized(novacore::math::Vec3 value) {
-    const float lengthSquared = value.lengthSquared();
-    if (lengthSquared <= 0.000001F) {
-        return novacore::math::Vec3{0.0F, 0.0F, 1.0F};
-    }
-    const float invLength = 1.0F / std::sqrt(lengthSquared);
-    return novacore::math::Vec3{value.x * invLength, value.y * invLength, value.z * invLength};
-}
+using detail::WorldLinePushConstants;
+using detail::VulkanMeshVertex;
 
 [[nodiscard]] std::array<float, 4> packedLighting(const RenderWorldLighting& lighting) {
-    const auto direction = normalized(lighting.sunDirection);
+    const auto direction = detail::normalizedRenderDirection(lighting.sunDirection);
     return {
         direction.x,
         direction.y,
@@ -219,7 +157,7 @@ static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof
 }
 
 [[nodiscard]] Mat4 rotationY(float yawDegrees) {
-    const float yaw = degreesToRadians(yawDegrees);
+    const float yaw = detail::renderDegreesToRadians(yawDegrees);
     const float s = std::sin(yaw);
     const float c = std::cos(yaw);
 
@@ -232,7 +170,7 @@ static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof
 }
 
 [[nodiscard]] Mat4 rotationX(float pitchDegrees) {
-    const float pitch = degreesToRadians(pitchDegrees);
+    const float pitch = detail::renderDegreesToRadians(pitchDegrees);
     const float s = std::sin(pitch);
     const float c = std::cos(pitch);
 
@@ -245,7 +183,7 @@ static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof
 }
 
 [[nodiscard]] Mat4 rotationZ(float rollDegrees) {
-    const float roll = degreesToRadians(rollDegrees);
+    const float roll = detail::renderDegreesToRadians(rollDegrees);
     const float s = std::sin(roll);
     const float c = std::cos(roll);
 
@@ -301,58 +239,6 @@ static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof
     };
 }
 
-[[nodiscard]] SkyPushConstants pushConstantsForSky(
-    const RenderSky& sky,
-    const RenderCamera3D& camera,
-    const RenderWorldLighting& lighting,
-    VkExtent2D extent) {
-    const auto sun = normalized(lighting.sunDirection);
-    const auto rays = detail::skyRayBasis(camera, extent.width, extent.height);
-    return SkyPushConstants{
-        sky.zenithColor,
-        sky.horizonColor,
-        sky.groundColor,
-        {
-            std::clamp(sky.horizonHeight, 0.05F, 0.95F),
-            std::clamp(sky.gradientPower, 0.20F, 5.0F),
-            std::clamp(sky.exposure, 0.0F, 4.0F),
-            std::clamp(sky.sunIntensity, 0.0F, 8.0F),
-        },
-        {
-            sun.x,
-            sun.y,
-            sun.z,
-            degreesToRadians(std::clamp(sky.sunAngularRadiusDegrees, 0.05F, 12.0F)),
-        },
-        {rays.forward.x, rays.forward.y, rays.forward.z, std::clamp(sky.hazeStrength, 0.0F, 1.0F)},
-        {rays.right.x, rays.right.y, rays.right.z, std::clamp(sky.cloudStrength, 0.0F, 1.0F)},
-        {rays.down.x, rays.down.y, rays.down.z, 0.0F},
-    };
-}
-
-[[nodiscard]] TranslucentQuadPushConstants pushConstantsForContactShadow(
-    const Mat4& viewProjection,
-    const RenderContactShadow3D& shadow,
-    const RenderWorldLighting& lighting) {
-    const auto sun = normalized(lighting.sunDirection);
-    const float projectionDistance = std::max(shadow.casterHeight, 0.0F) / std::max(sun.y, 0.12F);
-    return TranslucentQuadPushConstants{
-        viewProjection.value,
-        {
-            shadow.casterPosition.x - sun.x * projectionDistance,
-            shadow.receiverHeight,
-            shadow.casterPosition.z - sun.z * projectionDistance,
-            std::clamp(shadow.softness * lighting.contactShadowSoftness, 0.05F, 1.0F),
-        },
-        {std::max(shadow.radius.x, 0.02F), 0.0F, 0.0F, 0.0F},
-        {0.0F, 0.0F, std::max(shadow.radius.y, 0.02F), 0.0F},
-        {
-            0.008F, 0.012F, 0.016F,
-            std::clamp(shadow.opacity * lighting.contactShadowOpacity, 0.0F, 1.0F),
-        },
-    };
-}
-
 [[nodiscard]] WorldMeshPushConstants pushConstantsForMesh(
     const Mat4& worldViewProjection,
     const RenderMesh3D& mesh,
@@ -387,13 +273,7 @@ static_assert(sizeof(VulkanMeshVertex) == detail::kSkinningVertexFloats * sizeof
     };
 }
 
-struct GpuBuffer final {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkDeviceSize size = 0;
-    VkDeviceSize allocationBytes = 0;
-    void* persistentMapping = nullptr;
-};
+using detail::GpuBuffer;
 
 using detail::GpuMeshState;
 
@@ -527,87 +407,25 @@ struct DeferredGpuMeshDestroy final {
         static_cast<std::uint64_t>(handle.index);
 }
 
-[[nodiscard]] VkSurfaceFormatKHR chooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& formats) {
-    for (const auto& format : formats) {
-        if (format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            return format;
-        }
-    }
-
-    for (const auto& format : formats) {
-        if (format.format == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            return format;
-        }
-    }
-
-    return formats.front();
-}
-
-[[nodiscard]] VkPresentModeKHR choosePresentMode(const std::vector<VkPresentModeKHR>& modes, bool immediate) {
-    const auto supports = [&](VkPresentModeKHR mode) {
-        return std::ranges::find(modes, mode) != modes.end();
-    };
-    if (immediate && supports(VK_PRESENT_MODE_IMMEDIATE_KHR)) return VK_PRESENT_MODE_IMMEDIATE_KHR;
-    return supports(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
-}
-
-[[nodiscard]] const char* presentModeName(VkPresentModeKHR mode) {
-    switch (mode) {
-    case VK_PRESENT_MODE_IMMEDIATE_KHR: return "immediate";
-    case VK_PRESENT_MODE_MAILBOX_KHR: return "mailbox";
-    default: return "fifo";
-    }
-}
-
-[[nodiscard]] VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities, int width, int height) {
-    if (capabilities.currentExtent.width != std::numeric_limits<std::uint32_t>::max()) {
-        VkExtent2D extent = capabilities.currentExtent;
-        extent.width = std::max(1U, extent.width);
-        extent.height = std::max(1U, extent.height);
-        return extent;
-    }
-
-    VkExtent2D extent{
-        static_cast<std::uint32_t>(std::max(1, width)),
-        static_cast<std::uint32_t>(std::max(1, height)),
-    };
-    extent.width = std::clamp(extent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
-    extent.height = std::clamp(extent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
-    return extent;
-}
-
 #endif
 
 } // namespace
 
 struct VulkanBackend::Impl final {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    detail::VulkanDeviceContext deviceContext;
+    detail::VulkanSwapchain swapchainResources;
+    detail::VulkanRenderTargets renderTargets;
     VulkanUiRenderer uiRenderer;
     std::unique_ptr<detail::VulkanFrameCapture<kMaxFramesInFlight, GpuBuffer>> frameCapture;
     std::size_t lastUiGeometryDrawCount = 0;
     bool uiGeometryReady = false;
-    detail::VulkanDeviceContext deviceContext;
     platform::Window* ownerWindow = nullptr;
-    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-    VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
-    VkExtent2D swapchainExtent{};
-    std::uint64_t checkedDrawableRevision = 0;
-    std::vector<VkImage> swapchainImages;
-    std::vector<VkImageView> swapchainImageViews;
-    std::vector<VkImageLayout> imageLayouts;
-    VkRenderPass renderPass = VK_NULL_HANDLE;
-    VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
-    VkImage depthImage = VK_NULL_HANDLE;
-    VkDeviceMemory depthMemory = VK_NULL_HANDLE;
-    VkImageView depthImageView = VK_NULL_HANDLE;
-    std::vector<VkFramebuffer> framebuffers;
     VkPipelineLayout skyPipelineLayout = VK_NULL_HANDLE;
     VkPipeline skyPipeline = VK_NULL_HANDLE;
     VulkanBloom bloom;
     VkPipelineLayout bloomPipelineLayout = VK_NULL_HANDLE;
     VkPipeline bloomPipeline = VK_NULL_HANDLE;
-    VkRenderPass overlayPass = VK_NULL_HANDLE;
-    bool canReadSceneColor = false;
     bool triedBloom = false;
     VkPipelineLayout contactShadowPipelineLayout = VK_NULL_HANDLE;
     VkPipeline contactShadowPipeline = VK_NULL_HANDLE;
@@ -655,21 +473,17 @@ struct VulkanBackend::Impl final {
     VkPipelineLayout uiLinePipelineLayout = VK_NULL_HANDLE;
     VkPipeline uiLinePipeline = VK_NULL_HANDLE;
     VkCommandPool commandPool = VK_NULL_HANDLE;
+    detail::VulkanBufferUploader bufferUploader;
     std::array<VkCommandBuffer, kMaxFramesInFlight> commandBuffers{};
     std::array<VkSemaphore, kMaxFramesInFlight> imageAvailable{};
-    detail::SwapchainPresentSemaphores<VkSemaphore> renderFinished;
     std::array<VkFence, kMaxFramesInFlight> inFlight{};
     detail::VulkanGpuTimers<kMaxFramesInFlight> gpuTimers;
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    detail::VulkanPresentTiming presentTiming;
+#endif
     RenderCpuTimings cpuTimings{};
     std::uint64_t measuredCpuFrameCount = 0;
-    VkDescriptorSetLayout skinningDescriptors = VK_NULL_HANDLE;
-    VkPipelineLayout skinningLayout = VK_NULL_HANDLE;
-    VkPipeline skinningPipeline = VK_NULL_HANDLE;
-    bool triedSkinning = false;
-    VkDeviceSize gpuSkinningBudgetBytes = 0;
     VkDeviceSize gpuSkinningResidentBytes = 0;
-    std::uint32_t skinningMaxBufferRange = 0;
-    std::uint32_t skinningMaxWorkgroups = 0;
     std::vector<MeshResourceHandle> pendingGpuSkinning;
     std::size_t lastGpuSkinningDispatchCount = 0;
     std::size_t lastGpuSkinnedVertexCount = 0;
@@ -690,6 +504,7 @@ struct VulkanBackend::Impl final {
     std::uint64_t swapchainRecreateCount = 0;
     std::uint64_t swapchainExtentMismatchCount = 0;
     detail::PipelineBuildCounters pipelineBuildCounters;
+    detail::SkinningPipeline skinning;
     std::uint64_t gpuUploadAttemptCount = 0;
     std::uint64_t gpuUploadSuccessCount = 0;
     std::uint64_t gpuUploadFailureCount = 0;
@@ -725,467 +540,44 @@ struct VulkanBackend::Impl final {
     bool isReady = false;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    [[nodiscard]] std::optional<VkExtent2D> desiredSwapchainExtentForWindow() {
-        if (ownerWindow == nullptr || deviceContext.physicalDevice() == VK_NULL_HANDLE || deviceContext.surface() == VK_NULL_HANDLE) {
-            return std::nullopt;
-        }
-
-        // SDL reports size/DPI/display changes. Acquire and present also report
-        // changes initiated by the window system independently of SDL events.
-        if (checkedDrawableRevision == ownerWindow->drawableRevision()) return swapchainExtent;
-        VkSurfaceCapabilitiesKHR capabilities{};
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(deviceContext.physicalDevice(), deviceContext.surface(), &capabilities) != VK_SUCCESS) {
-            return std::nullopt;
-        }
-        const auto extent = chooseExtent(capabilities, ownerWindow->width(), ownerWindow->height());
-        if (extent.width == swapchainExtent.width && extent.height == swapchainExtent.height) {
-            checkedDrawableRevision = ownerWindow->drawableRevision();
-        }
-        return extent;
+    [[nodiscard]] detail::VulkanPresentTiming* presentationTiming() {
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+        return &presentTiming;
+#else
+        return nullptr;
+#endif
     }
 
     [[nodiscard]] detail::PipelineBuildTarget pipelineBuildTarget() {
-        return {deviceContext, renderPass, swapchainExtent, pipelineBuildCounters};
-    }
-
-    [[nodiscard]] bool createSwapchain(platform::Window& window) {
-        const auto support = querySwapchainSupport(deviceContext.physicalDevice(), deviceContext.surface());
-        if (!support.usable()) {
-            core::logWarning("render", "Selected Vulkan device lost swapchain support during creation");
-            return false;
-        }
-
-        const auto surfaceFormat = chooseSurfaceFormat(support.formats);
-        const char* preference = SDL_getenv("NOVACORE_PRESENT_MODE");
-        const bool immediate = preference && std::strcmp(preference, "immediate") == 0;
-        const auto presentMode = choosePresentMode(support.presentModes, immediate);
-        const auto extent = chooseExtent(support.capabilities, window.width(), window.height());
-
-        std::uint32_t imageCount = support.capabilities.minImageCount + 1U;
-        if (support.capabilities.maxImageCount > 0 && imageCount > support.capabilities.maxImageCount) {
-            imageCount = support.capabilities.maxImageCount;
-        }
-
-        VkSwapchainCreateInfoKHR createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-        createInfo.surface = deviceContext.surface();
-        createInfo.minImageCount = imageCount;
-        createInfo.imageFormat = surfaceFormat.format;
-        createInfo.imageColorSpace = surfaceFormat.colorSpace;
-        createInfo.imageExtent = extent;
-        createInfo.imageArrayLayers = 1;
-        createInfo.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        canReadSceneColor = (support.capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
-        if (canReadSceneColor) createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-
-        const std::array<std::uint32_t, 2> queueFamilyIndices{deviceContext.graphicsFamily(), deviceContext.presentFamily()};
-        if (deviceContext.graphicsFamily() != deviceContext.presentFamily()) {
-            createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
-            createInfo.queueFamilyIndexCount = static_cast<std::uint32_t>(queueFamilyIndices.size());
-            createInfo.pQueueFamilyIndices = queueFamilyIndices.data();
-        } else {
-            createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        }
-
-        createInfo.preTransform = support.capabilities.currentTransform;
-        createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-        createInfo.presentMode = presentMode;
-        createInfo.clipped = VK_TRUE;
-        createInfo.oldSwapchain = VK_NULL_HANDLE;
-
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        createInfo.flags = deviceContext.presentTiming().swapchainFlags(deviceContext.instance(), deviceContext.physicalDevice(), deviceContext.surface(), presentMode);
-#endif
-        auto swapchainResult = vkCreateSwapchainKHR(deviceContext.device(), &createInfo, nullptr, &swapchain);
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        if (swapchainResult != VK_SUCCESS && createInfo.flags) {
-            core::logWarning("render", "Present timing swapchain creation failed; retrying without capture flags");
-            createInfo.flags = 0;
-            swapchainResult = vkCreateSwapchainKHR(deviceContext.device(), &createInfo, nullptr, &swapchain);
-        }
-#endif
-        if (!vkOk(swapchainResult, "vkCreateSwapchainKHR")) {
-            return false;
-        }
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-        deviceContext.presentTiming().beginSwapchain(deviceContext.device(), swapchain, createInfo.flags);
-#endif
-        deviceContext.setObjectName(vulkanObjectHandle(swapchain), VK_OBJECT_TYPE_SWAPCHAIN_KHR, "NovaCore Swapchain");
-
-        if (!querySwapchainImages()) {
-            return false;
-        }
-        const auto actualImageCount = swapchainImages.size();
-
-        swapchainFormat = surfaceFormat.format;
-        swapchainExtent = extent;
-        checkedDrawableRevision = window.drawableRevision();
-        requestedSwapchainWidth = extent.width;
-        requestedSwapchainHeight = extent.height;
-        imageLayouts.assign(actualImageCount, VK_IMAGE_LAYOUT_UNDEFINED);
-
-        core::logInfo(
-            "render",
-            "Vulkan swapchain created: " + std::to_string(extent.width) + "x" + std::to_string(extent.height) +
-                " images=" + std::to_string(actualImageCount) +
-                " present=" + presentModeName(presentMode) +
-                " requested=" + (immediate ? "immediate" : "auto"));
-        return true;
-    }
-
-    [[nodiscard]] bool querySwapchainImages() {
-        for (int attempt = 0; attempt < 3; ++attempt) {
-            std::uint32_t count = 0;
-            if (!vkOk(vkGetSwapchainImagesKHR(deviceContext.device(), swapchain, &count, nullptr), "vkGetSwapchainImagesKHR(count)") ||
-                count == 0) {
-                break;
-            }
-            swapchainImages.resize(count);
-            const auto result = vkGetSwapchainImagesKHR(deviceContext.device(), swapchain, &count, swapchainImages.data());
-            if (result == VK_INCOMPLETE) {
-                continue;
-            }
-            if (vkOk(result, "vkGetSwapchainImagesKHR(images)") && count != 0) {
-                swapchainImages.resize(count);
-                return true;
-            }
-            break;
-        }
-        core::logWarning("render", "Unable to enumerate a complete Vulkan swapchain image list");
-        return false;
-    }
-
-    [[nodiscard]] bool createPresentSemaphores() {
-        VkSemaphoreCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        const auto create = [&]() -> VkSemaphore {
-            VkSemaphore semaphore = VK_NULL_HANDLE;
-            return vkOk(vkCreateSemaphore(deviceContext.device(), &info, nullptr, &semaphore), "vkCreateSemaphore(present)")
-                ? semaphore : VK_NULL_HANDLE;
-        };
-        if (!renderFinished.create(swapchainImages.size(), create,
-                                  [&](VkSemaphore semaphore) { vkDestroySemaphore(deviceContext.device(), semaphore, nullptr); })) {
-            return false;
-        }
-        for (std::size_t image = 0; image < swapchainImages.size(); ++image) {
-            deviceContext.setObjectName(vulkanObjectHandle(renderFinished.forImage(image)), VK_OBJECT_TYPE_SEMAPHORE,
-                          "NovaCore Present Wait Semaphore " + std::to_string(image));
-        }
-        return true;
-    }
-
-    [[nodiscard]] bool createImageViews() {
-        swapchainImageViews.resize(swapchainImages.size());
-        for (std::size_t index = 0; index < swapchainImages.size(); ++index) {
-            VkImageViewCreateInfo createInfo{};
-            createInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            createInfo.image = swapchainImages[index];
-            createInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            createInfo.format = swapchainFormat;
-            createInfo.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
-            createInfo.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
-            createInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-            createInfo.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-            createInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            createInfo.subresourceRange.baseMipLevel = 0;
-            createInfo.subresourceRange.levelCount = 1;
-            createInfo.subresourceRange.baseArrayLayer = 0;
-            createInfo.subresourceRange.layerCount = 1;
-
-            if (!vkOk(vkCreateImageView(deviceContext.device(), &createInfo, nullptr, &swapchainImageViews[index]), "vkCreateImageView")) {
-                return false;
-            }
-            deviceContext.setObjectName(
-                vulkanObjectHandle(swapchainImageViews[index]),
-                VK_OBJECT_TYPE_IMAGE_VIEW,
-                "NovaCore Swapchain ImageView " + std::to_string(index));
-        }
-        return true;
-    }
-
-    [[nodiscard]] std::optional<std::uint32_t> findMemoryType(
-        std::uint32_t typeFilter,
-        VkMemoryPropertyFlags properties) const {
-        VkPhysicalDeviceMemoryProperties memoryProperties{};
-        vkGetPhysicalDeviceMemoryProperties(deviceContext.physicalDevice(), &memoryProperties);
-
-        for (std::uint32_t index = 0; index < memoryProperties.memoryTypeCount; ++index) {
-            if ((typeFilter & (1U << index)) != 0 &&
-                (memoryProperties.memoryTypes[index].propertyFlags & properties) == properties) {
-                return index;
-            }
-        }
-        return std::nullopt;
-    }
-
-    [[nodiscard]] bool createDepthResources() {
-        VkImageCreateInfo imageInfo{};
-        imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        imageInfo.imageType = VK_IMAGE_TYPE_2D;
-        imageInfo.extent.width = swapchainExtent.width;
-        imageInfo.extent.height = swapchainExtent.height;
-        imageInfo.extent.depth = 1;
-        imageInfo.mipLevels = 1;
-        imageInfo.arrayLayers = 1;
-        imageInfo.format = depthFormat;
-        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-        imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-        if (!vkOk(vkCreateImage(deviceContext.device(), &imageInfo, nullptr, &depthImage), "vkCreateImage(depth)")) {
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(depthImage), VK_OBJECT_TYPE_IMAGE, "NovaCore Depth Image");
-
-        VkMemoryRequirements memoryRequirements{};
-        vkGetImageMemoryRequirements(deviceContext.device(), depthImage, &memoryRequirements);
-        const auto memoryType = findMemoryType(memoryRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (!memoryType.has_value()) {
-            core::logWarning("render", "No suitable memory type for Vulkan depth image");
-            return false;
-        }
-
-        VkMemoryAllocateInfo allocateInfo{};
-        allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocateInfo.allocationSize = memoryRequirements.size;
-        allocateInfo.memoryTypeIndex = *memoryType;
-
-        if (!vkOk(vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &depthMemory), "vkAllocateMemory(depth)")) {
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(depthMemory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore Depth Memory");
-        if (!vkOk(vkBindImageMemory(deviceContext.device(), depthImage, depthMemory, 0), "vkBindImageMemory(depth)")) {
-            return false;
-        }
-
-        VkImageViewCreateInfo viewInfo{};
-        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = depthImage;
-        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        viewInfo.format = depthFormat;
-        viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        viewInfo.subresourceRange.baseMipLevel = 0;
-        viewInfo.subresourceRange.levelCount = 1;
-        viewInfo.subresourceRange.baseArrayLayer = 0;
-        viewInfo.subresourceRange.layerCount = 1;
-
-        if (!vkOk(vkCreateImageView(deviceContext.device(), &viewInfo, nullptr, &depthImageView), "vkCreateImageView(depth)")) {
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(depthImageView), VK_OBJECT_TYPE_IMAGE_VIEW, "NovaCore Depth ImageView");
-        return true;
-    }
-
-    [[nodiscard]] bool createRenderPass(bool overlay = false) {
-        VkAttachmentDescription colorAttachment{};
-        colorAttachment.format = swapchainFormat;
-        colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        colorAttachment.loadOp = overlay ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
-        colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        colorAttachment.initialLayout = overlay ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
-        colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-        VkAttachmentReference colorReference{};
-        colorReference.attachment = 0;
-        colorReference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-        VkAttachmentDescription depthAttachment{};
-        depthAttachment.format = depthFormat;
-        depthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        depthAttachment.loadOp = overlay ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depthAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        depthAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depthAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        depthAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-
-        VkAttachmentReference depthReference{};
-        depthReference.attachment = 1;
-        depthReference.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-
-        VkSubpassDescription subpass{};
-        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        subpass.colorAttachmentCount = 1;
-        subpass.pColorAttachments = &colorReference;
-        subpass.pDepthStencilAttachment = &depthReference;
-
-        VkSubpassDependency dependency{};
-        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-        dependency.dstSubpass = 0;
-        dependency.srcStageMask =
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        // The HUD continuation and the next submitted frame share this depth
-        // image. Even a DONT_CARE store is an attachment write before its reuse.
-        dependency.srcAccessMask =
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dependency.dstStageMask = dependency.srcStageMask;
-        dependency.dstAccessMask =
-            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
-
-        const std::array<VkAttachmentDescription, 2> attachments{colorAttachment, depthAttachment};
-
-        VkRenderPassCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-        createInfo.attachmentCount = static_cast<std::uint32_t>(attachments.size());
-        createInfo.pAttachments = attachments.data();
-        createInfo.subpassCount = 1;
-        createInfo.pSubpasses = &subpass;
-        createInfo.dependencyCount = 1;
-        createInfo.pDependencies = &dependency;
-
-        auto& handle = overlay ? overlayPass : renderPass;
-        if (!vkOk(vkCreateRenderPass(deviceContext.device(), &createInfo, nullptr, &handle), "vkCreateRenderPass")) {
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(handle), VK_OBJECT_TYPE_RENDER_PASS, overlay ? "NovaCore HUD continuation" : "NovaCore World RenderPass");
-        return true;
-    }
-
-    [[nodiscard]] bool createFramebuffers() {
-        framebuffers.resize(swapchainImageViews.size());
-        for (std::size_t index = 0; index < swapchainImageViews.size(); ++index) {
-            const std::array<VkImageView, 2> attachments{swapchainImageViews[index], depthImageView};
-
-            VkFramebufferCreateInfo createInfo{};
-            createInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-            createInfo.renderPass = renderPass;
-            createInfo.attachmentCount = static_cast<std::uint32_t>(attachments.size());
-            createInfo.pAttachments = attachments.data();
-            createInfo.width = swapchainExtent.width;
-            createInfo.height = swapchainExtent.height;
-            createInfo.layers = 1;
-
-            if (!vkOk(vkCreateFramebuffer(deviceContext.device(), &createInfo, nullptr, &framebuffers[index]), "vkCreateFramebuffer")) {
-                return false;
-            }
-            deviceContext.setObjectName(
-                vulkanObjectHandle(framebuffers[index]),
-                VK_OBJECT_TYPE_FRAMEBUFFER,
-                "NovaCore Framebuffer " + std::to_string(index));
-        }
-        return true;
-    }
-
-    void destroySkinningPipeline() {
-        if (skinningPipeline) vkDestroyPipeline(deviceContext.device(), skinningPipeline, nullptr);
-        if (skinningLayout) vkDestroyPipelineLayout(deviceContext.device(), skinningLayout, nullptr);
-        if (skinningDescriptors) vkDestroyDescriptorSetLayout(deviceContext.device(), skinningDescriptors, nullptr);
-        skinningPipeline = VK_NULL_HANDLE;
-        skinningLayout = VK_NULL_HANDLE;
-        skinningDescriptors = VK_NULL_HANDLE;
-    }
-
-    [[nodiscard]] bool ensureSkinningPipeline() {
-        if (triedSkinning) return skinningPipeline != VK_NULL_HANDLE;
-        triedSkinning = true;
-        std::uint32_t familyCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(deviceContext.physicalDevice(), &familyCount, nullptr);
-        std::vector<VkQueueFamilyProperties> families(familyCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(deviceContext.physicalDevice(), &familyCount, families.data());
-        if (deviceContext.graphicsFamily() >= familyCount || !(families[deviceContext.graphicsFamily()].queueFlags & VK_QUEUE_COMPUTE_BIT)) return false;
-
-        VkPhysicalDeviceProperties properties{};
-        vkGetPhysicalDeviceProperties(deviceContext.physicalDevice(), &properties);
-        const auto& limits = properties.limits;
-        if (limits.maxPerStageDescriptorStorageBuffers < 3 || limits.maxDescriptorSetStorageBuffers < 3 ||
-            limits.maxComputeWorkGroupInvocations < detail::kSkinningWorkgroupSize ||
-            limits.maxComputeWorkGroupSize[0] < detail::kSkinningWorkgroupSize) return false;
-        skinningMaxBufferRange = limits.maxStorageBufferRange;
-        skinningMaxWorkgroups = limits.maxComputeWorkGroupCount[0];
-        VkPhysicalDeviceMemoryProperties memory{};
-        vkGetPhysicalDeviceMemoryProperties(deviceContext.physicalDevice(), &memory);
-        VkDeviceSize deviceLocalHeap = 0;
-        for (std::uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
-            if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
-                deviceLocalHeap = std::max(deviceLocalHeap, memory.memoryHeaps[i].size);
-            }
-        }
-        constexpr VkDeviceSize maxBudget = 192ULL * 1024 * 1024;
-        gpuSkinningBudgetBytes = std::min(maxBudget, deviceLocalHeap / 32);
-        if (gpuSkinningBudgetBytes == 0) return false;
-
-        const auto shaderFile = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR) / "skin_mesh.comp.spv";
-        const auto shader = createShaderModule(deviceContext.device(), readBinaryFile(shaderFile));
-        if (!shader) return false;
-
-        std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
-        for (std::uint32_t i = 0; i < bindings.size(); ++i) {
-            bindings[i].binding = i;
-            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            bindings[i].descriptorCount = 1;
-            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        }
-        VkDescriptorSetLayoutCreateInfo descriptorInfo{};
-        descriptorInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        descriptorInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
-        descriptorInfo.pBindings = bindings.data();
-        const VkPushConstantRange pushConstants{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(std::uint32_t)};
-        VkPipelineLayoutCreateInfo layoutInfo{};
-        layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layoutInfo.setLayoutCount = 1;
-        layoutInfo.pSetLayouts = &skinningDescriptors;
-        layoutInfo.pushConstantRangeCount = 1;
-        layoutInfo.pPushConstantRanges = &pushConstants;
-
-        VkComputePipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        pipelineInfo.stage.module = shader;
-        pipelineInfo.stage.pName = "main";
-        const bool created = vkOk(vkCreateDescriptorSetLayout(deviceContext.device(), &descriptorInfo, nullptr, &skinningDescriptors),
-                                  "vkCreateDescriptorSetLayout(skinning)") &&
-            vkOk(vkCreatePipelineLayout(deviceContext.device(), &layoutInfo, nullptr, &skinningLayout), "vkCreatePipelineLayout(skinning)") &&
-            ([&] {
-                pipelineInfo.layout = skinningLayout;
-                return vkOk(vkCreateComputePipelines(deviceContext.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &skinningPipeline),
-                            "vkCreateComputePipelines(skinning)");
-            })();
-        vkDestroyShaderModule(deviceContext.device(), shader, nullptr);
-        if (!created) destroySkinningPipeline();
-        return created;
+        return {deviceContext, renderTargets.worldPass(), swapchainResources.extent(), pipelineBuildCounters};
     }
 
     [[nodiscard]] bool createFullscreenPipeline(bool forBloom = false) {
-        return detail::createFullscreenPipeline(pipelineBuildTarget(),
-            forBloom ? bloom.descriptorLayout() : VK_NULL_HANDLE,
-            forBloom ? bloomPipelineLayout : skyPipelineLayout,
-            forBloom ? bloomPipeline : skyPipeline);
+        auto& pipeline = forBloom ? bloomPipeline : skyPipeline;
+        auto& layout = forBloom ? bloomPipelineLayout : skyPipelineLayout;
+        return detail::createFullscreenPipeline(pipelineBuildTarget(), forBloom, bloom.descriptorLayout(), layout, pipeline);
     }
 
     [[nodiscard]] bool createWorldBoxPipeline(bool shadowed = false) {
+        auto& outputLayout = shadowed ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout;
+        auto& outputPipeline = shadowed ? worldBoxShadowedPipeline : worldBoxPipeline;
         const std::array layouts{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
                                  materialTextureOwner.frameLayout()};
-        return detail::createWorldBoxPipeline(pipelineBuildTarget(), shadowed, layouts,
-            shadowed ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout,
-            shadowed ? worldBoxShadowedPipeline : worldBoxPipeline);
+        return detail::createWorldBoxPipeline(pipelineBuildTarget(), shadowed, layouts, outputLayout, outputPipeline);
     }
 
     [[nodiscard]] bool createWorldMeshPipeline(bool shadowed = false, bool textured = false, bool environment = false) {
-        auto& outputLayout = environment
-            ? (shadowed ? worldMeshEnvironmentShadowedPipelineLayout : worldMeshEnvironmentPipelineLayout)
-            : (textured ? (shadowed ? worldMeshTexturedShadowedPipelineLayout : worldMeshTexturedPipelineLayout)
-                        : (shadowed ? worldMeshShadowedPipelineLayout : worldMeshPipelineLayout));
-        auto& outputPipeline = environment
-            ? (shadowed ? worldMeshEnvironmentShadowedPipeline : worldMeshEnvironmentPipeline)
-            : (textured ? (shadowed ? worldMeshTexturedShadowedPipeline : worldMeshTexturedPipeline)
-                        : (shadowed ? worldMeshShadowedPipeline : worldMeshPipeline));
+        auto& outputLayout =
+            environment ? (shadowed ? worldMeshEnvironmentShadowedPipelineLayout : worldMeshEnvironmentPipelineLayout) :
+            textured ? (shadowed ? worldMeshTexturedShadowedPipelineLayout : worldMeshTexturedPipelineLayout)
+                     : (shadowed ? worldMeshShadowedPipelineLayout : worldMeshPipelineLayout);
+        auto& outputPipeline = environment ? (shadowed ? worldMeshEnvironmentShadowedPipeline : worldMeshEnvironmentPipeline) :
+                               textured ? (shadowed ? worldMeshTexturedShadowedPipeline : worldMeshTexturedPipeline)
+                                        : (shadowed ? worldMeshShadowedPipeline : worldMeshPipeline);
         const std::array layouts{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
                                  textured ? materialTextureOwner.layout() : materialTextureOwner.frameLayout(),
                                  materialTextureOwner.environmentLayout()};
-        return detail::createWorldMeshPipeline(pipelineBuildTarget(), shadowed, textured, environment, layouts,
-                                               outputLayout, outputPipeline);
+        return detail::createWorldMeshPipeline(pipelineBuildTarget(), shadowed, textured, environment, layouts, outputLayout, outputPipeline);
     }
 
     [[nodiscard]] bool createCommandPoolAndBuffers() {
@@ -1217,91 +609,19 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    void destroyBuffer(GpuBuffer& buffer) {
-        if (buffer.persistentMapping != nullptr) {
-            vkUnmapMemory(deviceContext.device(), buffer.memory);
-            buffer.persistentMapping = nullptr;
-        }
-        if (buffer.buffer != VK_NULL_HANDLE) {
-            vkDestroyBuffer(deviceContext.device(), buffer.buffer, nullptr);
-            buffer.buffer = VK_NULL_HANDLE;
-        }
-        if (buffer.memory != VK_NULL_HANDLE) {
-            vkFreeMemory(deviceContext.device(), buffer.memory, nullptr);
-            buffer.memory = VK_NULL_HANDLE;
-        }
-        buffer.size = 0;
-        buffer.allocationBytes = 0;
-    }
-
-    [[nodiscard]] bool createBuffer(
-        VkDeviceSize size,
-        VkBufferUsageFlags usage,
-        VkMemoryPropertyFlags properties,
-        GpuBuffer& outBuffer,
-        VkDeviceSize allocationLimit = std::numeric_limits<VkDeviceSize>::max()) {
-        if (size == 0) {
-            core::logWarning("render", "Refusing to create zero-byte Vulkan buffer");
-            return false;
-        }
-
-        VkBufferCreateInfo bufferInfo{};
-        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferInfo.size = size;
-        bufferInfo.usage = usage;
-        bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-        if (!vkOk(vkCreateBuffer(deviceContext.device(), &bufferInfo, nullptr, &outBuffer.buffer), "vkCreateBuffer")) {
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(outBuffer.buffer), VK_OBJECT_TYPE_BUFFER, "NovaCore GPU Buffer");
-
-        VkMemoryRequirements memoryRequirements{};
-        vkGetBufferMemoryRequirements(deviceContext.device(), outBuffer.buffer, &memoryRequirements);
-        if (memoryRequirements.size > allocationLimit) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-        const auto memoryType = findMemoryType(memoryRequirements.memoryTypeBits, properties);
-        if (!memoryType.has_value()) {
-            core::logWarning("render", "No suitable memory type for Vulkan buffer");
-            destroyBuffer(outBuffer);
-            return false;
-        }
-
-        VkMemoryAllocateInfo allocateInfo{};
-        allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocateInfo.allocationSize = memoryRequirements.size;
-        allocateInfo.memoryTypeIndex = *memoryType;
-
-        if (!vkOk(vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &outBuffer.memory), "vkAllocateMemory(buffer)")) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-        deviceContext.setObjectName(vulkanObjectHandle(outBuffer.memory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore GPU Buffer Memory");
-        if (!vkOk(vkBindBufferMemory(deviceContext.device(), outBuffer.buffer, outBuffer.memory, 0), "vkBindBufferMemory")) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-
-        outBuffer.size = size;
-        outBuffer.allocationBytes = memoryRequirements.size;
-        return true;
-    }
-
     [[nodiscard]] bool startFrameCapture() {
         const char* path = SDL_getenv("NOVACORE_CAPTURE_BGRA");
         if (!path) return true;
         frameCapture = std::make_unique<detail::VulkanFrameCapture<kMaxFramesInFlight, GpuBuffer>>();
-        if (!frameCapture->open(path, SDL_getenv("NOVACORE_CAPTURE_FRAMES"), swapchainExtent,
-                                swapchainFormat, canReadSceneColor, SDL_getenv("NOVACORE_CAPTURE_HZ"),
+        if (!frameCapture->open(path, SDL_getenv("NOVACORE_CAPTURE_FRAMES"), swapchainResources.extent(),
+                                swapchainResources.format(), swapchainResources.readableSceneColor(), SDL_getenv("NOVACORE_CAPTURE_HZ"),
                                 SDL_getenv("NOVACORE_CAPTURE_DELAY_MS"),
                                 SDL_getenv("NOVACORE_CAPTURE_MIN_FRAMES"))) return false;
         constexpr VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
         for (auto& buffer : frameCapture->buffers) {
             const auto bytes = frameCapture->frameBytes;
-            if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, buffer) &&
-                !createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host, buffer)) return false;
+            if (!detail::createGpuBuffer(deviceContext, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, buffer) &&
+                !detail::createGpuBuffer(deviceContext, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, host, buffer)) return false;
             if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, bytes, 0, &buffer.persistentMapping),
                       "vkMapMemory(frame capture)")) return false;
         }
@@ -1309,21 +629,10 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] bool writeHostVisibleBuffer(const void* data, VkDeviceSize size, const GpuBuffer& buffer) {
-        void* mapped = nullptr;
-        if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, size, 0, &mapped), "vkMapMemory")) {
-            return false;
-        }
-
-        std::memcpy(mapped, data, static_cast<std::size_t>(size));
-        vkUnmapMemory(deviceContext.device(), buffer.memory);
-        return true;
-    }
-
     [[nodiscard]] bool initializeDynamicVertexBuffer(
         std::span<const VulkanMeshVertex> vertices, GpuBuffer& buffer) {
         const auto packed = std::as_bytes(vertices);
-        if (!createBuffer(packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        if (!detail::createGpuBuffer(deviceContext, packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) {
             return false;
         }
@@ -1335,110 +644,6 @@ struct VulkanBackend::Impl final {
         return detail::copyMappedDynamicVertices(buffer.persistentMapping, buffer.size, packed);
     }
 
-    [[nodiscard]] std::optional<VkCommandBuffer> beginSingleTimeCommands() {
-        VkCommandBufferAllocateInfo allocateInfo{};
-        allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocateInfo.commandPool = commandPool;
-        allocateInfo.commandBufferCount = 1;
-
-        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
-        if (!vkOk(vkAllocateCommandBuffers(deviceContext.device(), &allocateInfo, &commandBuffer), "vkAllocateCommandBuffers(singleTime)")) {
-            return std::nullopt;
-        }
-
-        VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (!vkOk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "vkBeginCommandBuffer(singleTime)")) {
-            vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-            return std::nullopt;
-        }
-        return commandBuffer;
-    }
-
-    [[nodiscard]] bool endSingleTimeCommands(VkCommandBuffer commandBuffer) {
-        if (!vkOk(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer(singleTime)")) {
-            vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-            return false;
-        }
-
-        VkSubmitInfo submitInfo{};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers = &commandBuffer;
-
-        const bool submitted = vkOk(vkQueueSubmit(deviceContext.graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE), "vkQueueSubmit(singleTime)");
-        if (submitted) {
-            (void)vkQueueWaitIdle(deviceContext.graphicsQueue());
-        }
-        vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-        return submitted;
-    }
-
-    [[nodiscard]] bool copyBuffer(VkBuffer source, VkBuffer destination, VkDeviceSize size, bool computeInput) {
-        const auto commandBuffer = beginSingleTimeCommands();
-        if (!commandBuffer.has_value()) {
-            return false;
-        }
-
-        VkBufferCopy copyRegion{};
-        copyRegion.size = size;
-        vkCmdCopyBuffer(*commandBuffer, source, destination, 1, &copyRegion);
-        if (computeInput) {
-            VkBufferMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.buffer = destination;
-            barrier.size = size;
-            vkCmdPipelineBarrier(*commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 0, 0, nullptr, 1, &barrier, 0, nullptr);
-        }
-        return endSingleTimeCommands(*commandBuffer);
-    }
-
-    [[nodiscard]] bool uploadDeviceLocalBuffer(
-        const void* data,
-        VkDeviceSize size,
-        VkBufferUsageFlags finalUsage,
-        GpuBuffer& outBuffer,
-        VkDeviceSize allocationLimit = std::numeric_limits<VkDeviceSize>::max()) {
-        GpuBuffer staging{};
-        if (!createBuffer(
-                size,
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                staging)) {
-            return false;
-        }
-
-        if (!writeHostVisibleBuffer(data, size, staging)) {
-            destroyBuffer(staging);
-            return false;
-        }
-
-        if (!createBuffer(
-                size,
-                finalUsage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                outBuffer, allocationLimit)) {
-            destroyBuffer(staging);
-            return false;
-        }
-
-        const bool copied = copyBuffer(staging.buffer, outBuffer.buffer, size,
-                                       (finalUsage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0);
-        destroyBuffer(staging);
-        if (!copied) {
-            destroyBuffer(outBuffer);
-            return false;
-        }
-        return true;
-    }
-
     [[nodiscard]] std::vector<VulkanMeshVertex> buildVertices(const assets::GltfPrimitiveData& primitive,
                                                               detail::MeshBounds& bounds) const {
         std::vector<VulkanMeshVertex> vertices;
@@ -1447,7 +652,7 @@ struct VulkanBackend::Impl final {
             const auto position = primitive.positions[index];
             bounds.include(position);
             const auto normal = index < primitive.normals.size()
-                ? normalized(primitive.normals[index])
+                ? detail::normalizedRenderDirection(primitive.normals[index])
                 : novacore::math::Vec3{0.0F, 1.0F, 0.0F};
             const auto texcoord = index < primitive.texcoords.size()
                 ? primitive.texcoords[index]
@@ -1476,7 +681,7 @@ struct VulkanBackend::Impl final {
             }
         }
         const auto release = [this, key](SharedGpuIndexLods* shared) {
-            for (auto& buffer : shared->buffers) destroyBuffer(buffer);
+            for (auto& buffer : shared->buffers) detail::destroyGpuBuffer(deviceContext, buffer);
             gpuIndexLods.erase(key);
             delete shared;
         };
@@ -1490,7 +695,7 @@ struct VulkanBackend::Impl final {
             if (indices.size() > std::numeric_limits<std::uint32_t>::max() ||
                 indices.size() % 3 || indices.size() >= precedingCount ||
                 std::ranges::any_of(indices, [&](auto index) { return index >= source.positions.size(); })) return {};
-            if (!uploadDeviceLocalBuffer(indices.data(), indices.size() * sizeof(indices.front()),
+            if (!bufferUploader.upload(deviceContext, commandPool, indices.data(), indices.size() * sizeof(indices.front()),
                     VK_BUFFER_USAGE_INDEX_BUFFER_BIT, shared->buffers[level])) return {};
             shared->counts[level] = static_cast<std::uint32_t>(indices.size());
             precedingCount = indices.size();
@@ -1534,12 +739,12 @@ struct VulkanBackend::Impl final {
             for (auto& buffer : outPrimitive.vertexBuffers) {
                 if (!initializeDynamicVertexBuffer(vertices, buffer)) {
                     for (auto& created : outPrimitive.vertexBuffers) {
-                        destroyBuffer(created);
+                        detail::destroyGpuBuffer(deviceContext, created);
                     }
                     return false;
                 }
             }
-        } else if (!uploadDeviceLocalBuffer(
+        } else if (!bufferUploader.upload(deviceContext, commandPool, 
                        vertices.data(),
                        vertexBytes,
                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
@@ -1547,13 +752,13 @@ struct VulkanBackend::Impl final {
             return false;
         }
         outPrimitive.sharedIndexLods = uploadSharedIndexLods(source);
-        if (!uploadDeviceLocalBuffer(
+        if (!bufferUploader.upload(deviceContext, commandPool, 
                 source.indices.data(),
                 indexBytes,
                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                 outPrimitive.indexBuffer)) {
             for (auto& buffer : outPrimitive.vertexBuffers) {
-                destroyBuffer(buffer);
+                detail::destroyGpuBuffer(deviceContext, buffer);
             }
             return false;
         }
@@ -1568,9 +773,9 @@ struct VulkanBackend::Impl final {
         if (skin.descriptorPool) vkDestroyDescriptorPool(deviceContext.device(), skin.descriptorPool, nullptr);
         for (auto& primitive : skin.primitives) {
             primitive.bindStream.reset();
-            for (auto& output : primitive.outputVertices) destroyBuffer(output);
+            for (auto& output : primitive.outputVertices) detail::destroyGpuBuffer(deviceContext, output);
         }
-        for (auto& palette : skin.paletteBuffers) destroyBuffer(palette);
+        for (auto& palette : skin.paletteBuffers) detail::destroyGpuBuffer(deviceContext, palette);
     }
 
     [[nodiscard]] bool allocateSkinningDescriptors(GpuSkinningAsset& skin, std::uint32_t setCount) {
@@ -1586,7 +791,7 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] bool writeSkinningDescriptors(const GpuSkinningAsset& skin, GpuSkinningPrimitive& primitive) {
         std::array<VkDescriptorSetLayout, kMaxFramesInFlight> layouts{};
-        layouts.fill(skinningDescriptors);
+        layouts.fill(skinning.descriptors());
         VkDescriptorSetAllocateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         info.descriptorPool = skin.descriptorPool;
@@ -1629,13 +834,13 @@ struct VulkanBackend::Impl final {
         const auto release = [this](SharedGpuBindStream* stream) {
             gpuBindStreams.erase(stream->source.get());
             gpuSkinningResidentBytes -= stream->buffer.allocationBytes;
-            destroyBuffer(stream->buffer);
+            detail::destroyGpuBuffer(deviceContext, stream->buffer);
             delete stream;
         };
         auto stream = std::shared_ptr<SharedGpuBindStream>(new SharedGpuBindStream{}, release);
         stream->source = std::shared_ptr<const assets::GltfPrimitiveData>(mesh, &source);
         stream->requiredJoints = *requiredJoints;
-        if (!uploadDeviceLocalBuffer(vertices.data(), vertices.size() * sizeof(vertices.front()),
+        if (!bufferUploader.upload(deviceContext, commandPool, vertices.data(), vertices.size() * sizeof(vertices.front()),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, stream->buffer, available)) return {};
         gpuSkinningResidentBytes += stream->buffer.allocationBytes;
         gpuBindStreams[&source] = stream;
@@ -1644,15 +849,15 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] bool uploadSkinningAsset(const GpuMeshAsset& asset, GpuSkinningAsset& skin) {
         const auto& sources = asset.textureSource->primitives;
-        const auto remaining = [&] { return gpuSkinningBudgetBytes - gpuSkinningResidentBytes - skin.allocationBytes; };
+        const auto remaining = [&] { return skinning.budgetBytes() - gpuSkinningResidentBytes - skin.allocationBytes; };
         const auto paletteBytes = static_cast<VkDeviceSize>(skin.palette.size() * sizeof(animation::Mat4));
         VkDeviceSize requiredBytes = paletteBytes * kMaxFramesInFlight;
         std::size_t skinnedPrimitiveCount = 0;
         for (const auto& source : sources) {
             if (source.skinIndex < 0 || static_cast<std::size_t>(source.skinIndex) != skin.skinIndex) continue;
             const auto count = source.positions.size();
-            if (!detail::hasGpuSkinningInputs(source) || count > skinningMaxBufferRange / sizeof(detail::GpuBindSkinVertex) ||
-                (count + detail::kSkinningWorkgroupSize - 1) / detail::kSkinningWorkgroupSize > skinningMaxWorkgroups) {
+            if (!detail::hasGpuSkinningInputs(source) || count > skinning.maxBufferRange() / sizeof(detail::GpuBindSkinVertex) ||
+                (count + detail::kSkinningWorkgroupSize - 1) / detail::kSkinningWorkgroupSize > skinning.maxWorkgroups()) {
                 return false;
             }
             requiredBytes += count * sizeof(VulkanMeshVertex) * kMaxFramesInFlight;
@@ -1660,7 +865,7 @@ struct VulkanBackend::Impl final {
             if (requiredBytes > remaining()) return false;
             ++skinnedPrimitiveCount;
         }
-        if (!skinnedPrimitiveCount || paletteBytes > skinningMaxBufferRange || requiredBytes > remaining() ||
+        if (!skinnedPrimitiveCount || paletteBytes > skinning.maxBufferRange() || requiredBytes > remaining() ||
             skinnedPrimitiveCount > std::numeric_limits<std::uint32_t>::max() / (3 * kMaxFramesInFlight)) return false;
 
         skin.primitives.resize(sources.size());
@@ -1668,7 +873,7 @@ struct VulkanBackend::Impl final {
             return false;
         }
         for (auto& palette : skin.paletteBuffers) {
-            if (!createBuffer(paletteBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            if (!detail::createGpuBuffer(deviceContext, paletteBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, palette, remaining())) {
                 return false;
             }
@@ -1685,7 +890,7 @@ struct VulkanBackend::Impl final {
             skin.requiredJointCount = std::max(skin.requiredJointCount, primitive.bindStream->requiredJoints);
             primitive.vertexCount = static_cast<std::uint32_t>(source.positions.size());
             for (auto& output : primitive.outputVertices) {
-                if (!createBuffer(source.positions.size() * sizeof(VulkanMeshVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                if (!detail::createGpuBuffer(deviceContext, source.positions.size() * sizeof(VulkanMeshVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, output, remaining())) {
                     return false;
                 }
@@ -1704,9 +909,9 @@ struct VulkanBackend::Impl final {
         }
         for (auto& primitive : asset.primitives) {
             for (auto& buffer : primitive.vertexBuffers) {
-                destroyBuffer(buffer);
+                detail::destroyGpuBuffer(deviceContext, buffer);
             }
-            destroyBuffer(primitive.indexBuffer);
+            detail::destroyGpuBuffer(deviceContext, primitive.indexBuffer);
             primitive.vertexCount = 0;
             primitive.indexCount = 0;
         }
@@ -1917,7 +1122,7 @@ struct VulkanBackend::Impl final {
         const auto found = gpuMeshes.find(resourceKey(handle));
         if (found == gpuMeshes.end() || found->second.state != GpuMeshState::Resident ||
             found->second.usage != MeshResourceUsage::DynamicVertices || found->second.gpuSkinningRejected ||
-            !ensureSkinningPipeline() || palette.size() > skinningMaxBufferRange / sizeof(animation::Mat4) ||
+            !skinning.ensure(deviceContext) || palette.size() > skinning.maxBufferRange() / sizeof(animation::Mat4) ||
             !detail::validGpuSkinningPalette(palette)) return reject();
         auto& asset = found->second;
         if (!asset.skinning) {
@@ -1963,13 +1168,13 @@ struct VulkanBackend::Impl final {
             std::memcpy(target.persistentMapping, skin.palette.data(), static_cast<std::size_t>(target.size));
             if (!lastGpuSkinningDispatchCount) {
                 deviceContext.beginDebugRegion(command, "Mesh Skinning", {0.32F, 0.65F, 0.40F, 1.0F});
-                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinningPipeline);
+                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.pipeline());
             }
             for (const auto& primitive : skin.primitives) {
                 if (!primitive.vertexCount) continue;
-                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinningLayout, 0, 1,
+                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, skinning.layout(), 0, 1,
                                         &primitive.descriptors[currentFrame], 0, nullptr);
-                vkCmdPushConstants(command, skinningLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                vkCmdPushConstants(command, skinning.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0,
                                    sizeof(primitive.vertexCount), &primitive.vertexCount);
                 constexpr auto group = detail::kSkinningWorkgroupSize;
                 vkCmdDispatch(command, (primitive.vertexCount + group - 1) / group, 1, 1);
@@ -2026,7 +1231,7 @@ struct VulkanBackend::Impl final {
                     const auto position = source.positions[vertexIndex];
                     bounds.include(position);
                     const auto normal = vertexIndex < source.normals.size()
-                        ? normalized(source.normals[vertexIndex])
+                        ? detail::normalizedRenderDirection(source.normals[vertexIndex])
                         : math::Vec3{0.0F, 1.0F, 0.0F};
                     const auto texcoord = vertexIndex < destination.texcoords.size()
                         ? destination.texcoords[vertexIndex]
@@ -2070,7 +1275,7 @@ struct VulkanBackend::Impl final {
         }
 
         std::size_t processed = 0;
-        while (!pendingMeshUploads.empty() && processed < maxUploadsPerFrame) {
+        while (!pendingMeshUploads.empty() && processed < maxUploadsPerFrame && !deviceContext.deviceLost()) {
             auto upload = pendingMeshUploads.front();
             pendingMeshUploads.erase(pendingMeshUploads.begin());
             (void)uploadMeshResource(upload);
@@ -2145,73 +1350,8 @@ struct VulkanBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] UiPushConstants uiConstants(std::array<float, 4> rectOrLine, std::array<float, 4> color) const {
-        return UiPushConstants{
-            {
-                static_cast<float>(std::max<std::uint32_t>(swapchainExtent.width, 1U)),
-                static_cast<float>(std::max<std::uint32_t>(swapchainExtent.height, 1U)),
-            },
-            {},
-            rectOrLine,
-            color,
-        };
-    }
-
-    void drawUiRect(VkCommandBuffer commandBuffer, const DebugRect& rect,
-                    std::array<std::uint32_t, 2> glyphMask = {}) const {
-        if (rect.width <= 0.0F || rect.height <= 0.0F) {
-            return;
-        }
-        auto constants = uiConstants({rect.x, rect.y, rect.width, rect.height}, rect.color);
-        constants.glyphRows = glyphMask;
-        vkCmdPushConstants(
-            commandBuffer,
-            uiRectPipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(UiPushConstants)),
-            &constants);
-        const auto instances = (glyphMask[0] | glyphMask[1]) != 0 ? 35U : 1U;
-        vkCmdDraw(commandBuffer, 6, instances, 0, 0);
-    }
-
-    void drawUiLine(VkCommandBuffer commandBuffer, const DebugLine& line) const {
-        const auto constants = uiConstants({line.x0, line.y0, line.x1, line.y1}, line.color);
-        vkCmdPushConstants(
-            commandBuffer,
-            uiLinePipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(UiPushConstants)),
-            &constants);
-        vkCmdDraw(commandBuffer, 2, 1, 0, 0);
-    }
-
-    void drawUiText(VkCommandBuffer commandBuffer, const DebugText& text) const {
-        const float pixel = std::max(1.0F, text.scale);
-        const float step = pixel * 6.0F;
-        float cursorX = text.x;
-
-        for (const char c : text.text) {
-            if (c == ' ') {
-                cursorX += step;
-                continue;
-            }
-
-            const auto rows = glyphRows(c);
-            std::array<std::uint32_t, 2> mask{};
-            for (std::size_t row = 0; row < rows.size(); ++row) {
-                mask[row / 4] |= static_cast<std::uint32_t>(rows[row]) << (5 * (row % 4));
-            }
-            if ((mask[0] | mask[1]) != 0) {
-                drawUiRect(commandBuffer, {cursorX, text.y, pixel, pixel, text.color}, mask);
-            }
-            cursorX += step;
-        }
-    }
-
     void prepareDirectionalShadows(const RenderFrameInfo& frame) {
-        directionalShadowsPrepared = directionalShadowMap.prepare(currentFrame, frame, swapchainExtent);
+        directionalShadowsPrepared = directionalShadowMap.prepare(currentFrame, frame, swapchainResources.extent());
         if (!directionalShadowsPrepared) {
             directionalShadowsReady = false;
             lastDirectionalShadowCasterDrawCount = 0;
@@ -2231,10 +1371,10 @@ struct VulkanBackend::Impl final {
         skyEnvironmentPrepared = false;
         skyEnvironmentReflectionsReady = false;
         lastSkyEnvironmentDrawCount = 0;
-        materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainFormat, commandPool, deviceContext.graphicsQueue(),
+        materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainResources.format(), commandPool, deviceContext.graphicsQueue(),
                                                                 skyPipeline != VK_NULL_HANDLE);
         if (frame.camera3D.enabled) {
-            materialTextureOwner.updateFrame(currentFrame, frame, swapchainExtent, swapchainFormat);
+            materialTextureOwner.updateFrame(currentFrame, frame, swapchainResources.extent(), swapchainResources.format());
         }
         materialTexturesReady = false;
         lastMaterialTextureDrawCount = 0;
@@ -2323,7 +1463,7 @@ struct VulkanBackend::Impl final {
             const auto& asset = uploaded->second;
             const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
             const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
-            const auto lod = geometryLodForMesh(mesh, frame.camera3D, swapchainExtent, true, lodPixelsAtOneMeter);
+            const auto lod = geometryLodForMesh(mesh, frame.camera3D, swapchainResources.extent(), true, lodPixelsAtOneMeter);
             for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
                 const auto& primitive = asset.primitives[index];
                 const auto& vertices = asset.drawVertices(index, currentFrame);
@@ -2410,7 +1550,7 @@ struct VulkanBackend::Impl final {
             uploaded->second.lastTouchedFrame = frameSerial;
             const auto& materials = uploaded->second.materialTextures;
             const bool prepared = materialTexturesPrepared && materials;
-            const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, swapchainExtent, false, lodPixelsAtOneMeter)
+            const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, swapchainResources.extent(), false, lodPixelsAtOneMeter)
                                    : detail::GeometryLod::Full;
 
             for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
@@ -2522,92 +1662,6 @@ struct VulkanBackend::Impl final {
         }
     }
 
-    void recordSky(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
-        if (!skyPipeline || !frame.sky.enabled) return;
-        if (!loggedSkySubmission) {
-            core::logInfo("render", "Vulkan sky draw submission active");
-            loggedSkySubmission = true;
-        }
-        deviceContext.beginDebugRegion(commandBuffer, "Sky", {0.08F, 0.32F, 0.92F, 1.0F});
-        const auto constants = pushConstantsForSky(frame.sky, frame.camera3D, frame.lighting, swapchainExtent);
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
-        vkCmdPushConstants(
-            commandBuffer,
-            skyPipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(SkyPushConstants)),
-            &constants);
-        vkCmdDraw(commandBuffer, 3, 1, 0, 0);
-        deviceContext.endDebugRegion(commandBuffer);
-    }
-
-    void drawTranslucentQuad(VkCommandBuffer commandBuffer, const TranslucentQuadPushConstants& constants) {
-        vkCmdPushConstants(
-            commandBuffer,
-            contactShadowPipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            static_cast<std::uint32_t>(sizeof(TranslucentQuadPushConstants)),
-            &constants);
-        vkCmdDraw(commandBuffer, 6, 1, 0, 0);
-    }
-
-    void recordContactShadows(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
-        if (lastContactShadowCount == 0) return;
-        if (!loggedContactShadowSubmission) {
-            core::logInfo(
-                "render",
-                "Vulkan contact shadow submission active: shadows=" + std::to_string(frame.contactShadows.size()));
-            loggedContactShadowSubmission = true;
-        }
-        deviceContext.beginDebugRegion(commandBuffer, "Contact Shadows", {0.28F, 0.24F, 0.36F, 1.0F});
-        const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
-        for (const auto& shadow : frame.contactShadows) {
-            drawTranslucentQuad(commandBuffer, pushConstantsForContactShadow(viewProjection, shadow, frame.lighting));
-        }
-        deviceContext.endDebugRegion(commandBuffer);
-    }
-
-    void recordLightImpulses(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame,
-                             const RenderCamera3D& camera, RenderMeshLayer layer) {
-        if (frame.debugView != RenderDebugView::Lit || !contactShadowPipeline || !camera.enabled ||
-            frame.lightImpulses.empty()) return;
-        const auto first = std::ranges::find(frame.lightImpulses, layer, &RenderLightImpulse3D::layer);
-        if (first == frame.lightImpulses.end()) return;
-        const auto basis = detail::cameraFrame(camera);
-        const auto projection = detail::cameraProjection(camera, swapchainExtent.width, swapchainExtent.height);
-        const auto viewProjection = viewProjectionForCamera(camera, swapchainExtent);
-        bool drewImpulse = false;
-        for (auto current = first; current != frame.lightImpulses.end(); ++current) {
-            const auto& impulse = *current;
-            if (impulse.layer != layer || !(impulse.emission[3] > 0.0F) ||
-                !(impulse.halfExtents.x > 0.0F && impulse.halfExtents.y > 0.0F)) continue;
-            const auto toCenter = impulse.center - camera.position;
-            const float depth = toCenter.x * basis.forward.x + toCenter.y * basis.forward.y +
-                                toCenter.z * basis.forward.z;
-            if (!(depth > projection.nearPlane && depth < projection.farPlane)) continue;
-            // Bound screen coverage even if a socket gets pushed almost to the near plane.
-            const float maxHalfExtent = depth * 0.065F * std::min(projection.horizontalRayScale, projection.verticalRayScale);
-            const auto right = basis.right * std::min(impulse.halfExtents.x, maxHalfExtent);
-            const auto up = basis.up * std::min(impulse.halfExtents.y, maxHalfExtent);
-            if (!drewImpulse) {
-                deviceContext.beginDebugRegion(commandBuffer, "Light Impulses", {0.94F, 0.58F, 0.20F, 1.0F});
-                vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, contactShadowPipeline);
-                drewImpulse = true;
-            }
-            drawTranslucentQuad(commandBuffer, {
-                viewProjection.value,
-                {impulse.center.x, impulse.center.y, impulse.center.z, -1.0F},
-                {right.x, right.y, right.z, 0.0F},
-                {up.x, up.y, up.z, 0.0F},
-                impulse.emission,
-            });
-        }
-        if (drewImpulse) deviceContext.endDebugRegion(commandBuffer);
-    }
-
     void recordViewModel(VkCommandBuffer commandBuffer, const RenderFrameInfo& frame) {
         if (!worldMeshPipeline || !frame.camera3D.enabled) return;
         const bool hasViewModel = std::ranges::any_of(frame.worldMeshes, [](const RenderMesh3D& mesh) {
@@ -2621,15 +1675,16 @@ struct VulkanBackend::Impl final {
         depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         depthClear.clearValue.depthStencil = {1.0F, 0};
         VkClearRect clearRect{};
-        clearRect.rect = VkRect2D{{0, 0}, swapchainExtent};
+        clearRect.rect = VkRect2D{{0, 0}, swapchainResources.extent()};
         clearRect.layerCount = 1;
         vkCmdClearAttachments(commandBuffer, 1, &depthClear, 1, &clearRect);
 
         const auto camera = detail::viewModelCamera(frame.camera3D);
         if (hasViewModel) {
-            drawMeshLayer(commandBuffer, frame, RenderMeshLayer::ViewModel, viewProjectionForCamera(camera, swapchainExtent));
+            drawMeshLayer(commandBuffer, frame, RenderMeshLayer::ViewModel, viewProjectionForCamera(camera, swapchainResources.extent()));
         }
-        recordLightImpulses(commandBuffer, frame, camera, RenderMeshLayer::ViewModel);
+        detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
+            contactShadowPipeline, contactShadowPipelineLayout, camera, frame.lightImpulses, RenderMeshLayer::ViewModel);
         deviceContext.endDebugRegion(commandBuffer);
     }
 
@@ -2640,8 +1695,7 @@ struct VulkanBackend::Impl final {
         lastMaterialFallbackDrawCount = 0;
         materialTexturesReady = false;
         lastSkyDrawCount = (skyPipeline != VK_NULL_HANDLE && frame.sky.enabled) ? 1U : 0U;
-        lastContactShadowCount = frame.debugView == RenderDebugView::Lit && contactShadowPipeline &&
-            frame.camera3D.enabled && frame.lighting.contactShadowsEnabled
+        lastContactShadowCount = contactShadowPipeline != VK_NULL_HANDLE && frame.lighting.contactShadowsEnabled
             ? frame.contactShadows.size()
             : 0U;
         lastWorldBoxCount = frame.worldBoxes.size();
@@ -2668,10 +1722,10 @@ struct VulkanBackend::Impl final {
 
         VkRenderPassBeginInfo renderPassInfo{};
         renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-        renderPassInfo.renderPass = renderPass;
-        renderPassInfo.framebuffer = framebuffers[imageIndex];
+        renderPassInfo.renderPass = renderTargets.worldPass();
+        renderPassInfo.framebuffer = renderTargets.framebuffer(imageIndex);
         renderPassInfo.renderArea.offset = {0, 0};
-        renderPassInfo.renderArea.extent = swapchainExtent;
+        renderPassInfo.renderArea.extent = swapchainResources.extent();
         renderPassInfo.clearValueCount = static_cast<std::uint32_t>(clearValues.size());
         renderPassInfo.pClearValues = clearValues.data();
 
@@ -2686,7 +1740,7 @@ struct VulkanBackend::Impl final {
                 loggedWorldDrawSubmission = true;
             }
             deviceContext.beginDebugRegion(commandBuffer, "World Boxes", {0.24F, 0.72F, 0.42F, 1.0F});
-            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
+            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
             const auto boxLayout = directionalShadowsPrepared ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout;
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               directionalShadowsPrepared ? worldBoxShadowedPipeline : worldBoxPipeline);
@@ -2712,16 +1766,20 @@ struct VulkanBackend::Impl final {
             }
 
             deviceContext.beginDebugRegion(commandBuffer, "World Meshes", {0.94F, 0.62F, 0.20F, 1.0F});
-            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
+            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
             drawMeshLayer(commandBuffer, frame, RenderMeshLayer::World, viewProjection);
 
             deviceContext.endDebugRegion(commandBuffer);
         }
 
         // Keep world depth for the background and projected shadows until the viewmodel resets it.
-        recordSky(commandBuffer, frame);
-        recordContactShadows(commandBuffer, frame);
-        recordLightImpulses(commandBuffer, frame, frame.camera3D, RenderMeshLayer::World);
+        detail::recordSky(deviceContext, commandBuffer, swapchainResources.extent(),
+            skyPipeline, skyPipelineLayout, frame.sky, frame.camera3D, frame.lighting, loggedSkySubmission);
+        detail::recordContactShadows(deviceContext, commandBuffer, swapchainResources.extent(),
+            contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lighting,
+            frame.contactShadows, loggedContactShadowSubmission);
+        detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
+            contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lightImpulses, RenderMeshLayer::World);
         recordViewModel(commandBuffer, frame);
 
         if (worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
@@ -2733,7 +1791,7 @@ struct VulkanBackend::Impl final {
             }
 
             deviceContext.beginDebugRegion(commandBuffer, "World Lines", {0.66F, 0.44F, 0.96F, 1.0F});
-            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainExtent);
+            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, worldLinePipeline);
             for (const auto& line : frame.worldLines) {
                 const auto constants = pushConstantsForLine(viewProjection, line);
@@ -2753,8 +1811,8 @@ struct VulkanBackend::Impl final {
         if (bloomPipeline && frame.debugView == RenderDebugView::Lit && frame.camera3D.enabled && std::isfinite(frame.bloomStrength) &&
             frame.bloomStrength > 0.0F && std::isfinite(frame.bloomThreshold)) {
             vkCmdEndRenderPass(commandBuffer);
-            bloom.downsample(commandBuffer, currentFrame, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-            renderPassInfo.renderPass = overlayPass;
+            bloom.downsample(commandBuffer, currentFrame, swapchainResources.image(imageIndex), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            renderPassInfo.renderPass = renderTargets.hudPass();
             renderPassInfo.clearValueCount = 0;
             renderPassInfo.pClearValues = nullptr;
             vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
@@ -2762,45 +1820,19 @@ struct VulkanBackend::Impl final {
                            std::clamp(frame.bloomStrength, 0.0F, 1.0F), std::clamp(frame.bloomThreshold, 0.0F, 0.99F));
         }
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
-        if (uiRectPipeline != VK_NULL_HANDLE && (!frame.debugRects.empty() || !frame.debugTexts.empty())) {
-            if (!loggedUiSubmission) {
-                core::logInfo(
-                    "render",
-                    "Vulkan UI draw submission active: rects=" + std::to_string(frame.debugRects.size()) +
-                        " texts=" + std::to_string(frame.debugTexts.size()) +
-                        " lines=" + std::to_string(frame.debugLines.size()));
-                loggedUiSubmission = true;
-            }
-
-            deviceContext.beginDebugRegion(commandBuffer, "UI Rects Text", {0.84F, 0.84F, 0.18F, 1.0F});
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, uiRectPipeline);
-            for (const auto& rect : frame.debugRects) {
-                drawUiRect(commandBuffer, rect);
-            }
-            for (const auto& text : frame.debugTexts) {
-                drawUiText(commandBuffer, text);
-            }
-            deviceContext.endDebugRegion(commandBuffer);
-        }
-
-        if (uiLinePipeline != VK_NULL_HANDLE && !frame.debugLines.empty()) {
-            deviceContext.beginDebugRegion(commandBuffer, "UI Lines", {0.90F, 0.46F, 0.28F, 1.0F});
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, uiLinePipeline);
-            for (const auto& line : frame.debugLines) {
-                drawUiLine(commandBuffer, line);
-            }
-            deviceContext.endDebugRegion(commandBuffer);
-        }
+        detail::recordDebugOverlay(deviceContext, commandBuffer, swapchainResources.extent(),
+            {uiRectPipeline, uiRectPipelineLayout, uiLinePipeline, uiLinePipelineLayout},
+            frame.debugRects, frame.debugTexts, frame.debugLines, loggedUiSubmission);
 
         deviceContext.endDebugRegion(commandBuffer);
         materialTexturesReady = lastMaterialTextureDrawCount > 0;
         skyEnvironmentReflectionsReady = lastSkyEnvironmentDrawCount > 0;
-        lastUiGeometryDrawCount = uiRenderer.record(commandBuffer, frame.ui, currentFrame, swapchainExtent);
+        lastUiGeometryDrawCount = uiRenderer.record(commandBuffer, frame.ui, currentFrame, swapchainResources.extent());
         vkCmdEndRenderPass(commandBuffer);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::End);
 
-        if (frameCapture) frameCapture->record(commandBuffer, swapchainImages[imageIndex]);
-        imageLayouts[imageIndex] = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        if (frameCapture) frameCapture->record(commandBuffer, swapchainResources.image(imageIndex));
+        swapchainResources.setImageLayout(imageIndex, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         vkEndCommandBuffer(commandBuffer);
     }
 
@@ -2810,11 +1842,10 @@ struct VulkanBackend::Impl final {
         }
         vkDestroyPipeline(deviceContext.device(), bloomPipeline, nullptr);
         vkDestroyPipelineLayout(deviceContext.device(), bloomPipelineLayout, nullptr);
-        vkDestroyRenderPass(deviceContext.device(), overlayPass, nullptr);
+        renderTargets.destroyOverlayPass(deviceContext);
         bloom.destroy(deviceContext.device());
         bloomPipeline = VK_NULL_HANDLE;
         bloomPipelineLayout = VK_NULL_HANDLE;
-        overlayPass = VK_NULL_HANDLE;
         triedBloom = false;
 
         directionalShadowsPrepared = false;
@@ -2921,66 +1952,26 @@ struct VulkanBackend::Impl final {
             skyPipelineLayout = VK_NULL_HANDLE;
         }
 
-        for (auto framebuffer : framebuffers) {
-            if (framebuffer != VK_NULL_HANDLE) {
-                vkDestroyFramebuffer(deviceContext.device(), framebuffer, nullptr);
-            }
-        }
-        framebuffers.clear();
-
-        if (renderPass != VK_NULL_HANDLE) {
-            vkDestroyRenderPass(deviceContext.device(), renderPass, nullptr);
-            renderPass = VK_NULL_HANDLE;
-        }
-
-        if (depthImageView != VK_NULL_HANDLE) {
-            vkDestroyImageView(deviceContext.device(), depthImageView, nullptr);
-            depthImageView = VK_NULL_HANDLE;
-        }
-
-        if (depthImage != VK_NULL_HANDLE) {
-            vkDestroyImage(deviceContext.device(), depthImage, nullptr);
-            depthImage = VK_NULL_HANDLE;
-        }
-
-        if (depthMemory != VK_NULL_HANDLE) {
-            vkFreeMemory(deviceContext.device(), depthMemory, nullptr);
-            depthMemory = VK_NULL_HANDLE;
-        }
-
-        for (auto imageView : swapchainImageViews) {
-            if (imageView != VK_NULL_HANDLE) {
-                vkDestroyImageView(deviceContext.device(), imageView, nullptr);
-            }
-        }
-        swapchainImageViews.clear();
-        renderFinished.clear([&](VkSemaphore semaphore) { vkDestroySemaphore(deviceContext.device(), semaphore, nullptr); });
-        swapchainImages.clear();
-        imageLayouts.clear();
-
-        if (swapchain != VK_NULL_HANDLE) {
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-            deviceContext.presentTiming().endSwapchain(deviceContext.device(), swapchain);
-#endif
-            vkDestroySwapchainKHR(deviceContext.device(), swapchain, nullptr);
-            swapchain = VK_NULL_HANDLE;
-        }
+        renderTargets.destroy(deviceContext);
+        swapchainResources.destroy(deviceContext, presentationTiming());
     }
 
     [[nodiscard]] bool createSwapchainResources(platform::Window& window) {
-        if (!createSwapchain(window) ||
-            !createPresentSemaphores() ||
-            !createImageViews() ||
-            !createRenderPass() ||
-            !createDepthResources() ||
-            !createFramebuffers()) {
+        if (!swapchainResources.createHandle(deviceContext, window, presentationTiming())) {
+            destroySwapchainResources();
+            return false;
+        }
+        requestedSwapchainWidth = swapchainResources.extent().width;
+        requestedSwapchainHeight = swapchainResources.extent().height;
+        if (!swapchainResources.createImageResources(deviceContext) ||
+            !renderTargets.create(deviceContext, swapchainResources.format(), swapchainResources.extent(), swapchainResources.views())) {
             destroySwapchainResources();
             return false;
         }
 
         if (!materialTextureOwnerInitialized) {
             if (!materialTextureOwner.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight,
-                                             deviceContext.samplerAnisotropyEnabled())) {
+                                             deviceContext.materialSamplerAnisotropyEnabled())) {
                 core::logWarning("render", "Vulkan world frame descriptors could not be created");
                 destroySwapchainResources();
                 return false;
@@ -2995,7 +1986,7 @@ struct VulkanBackend::Impl final {
         (void)createWorldMeshPipeline();
         (void)detail::createUiRectPipeline(pipelineBuildTarget(), uiRectPipelineLayout, uiRectPipeline);
         (void)detail::createUiLinePipeline(pipelineBuildTarget(), uiLinePipelineLayout, uiLinePipeline);
-        uiGeometryReady = uiRenderer.create(deviceContext.physicalDevice(), deviceContext.device(), renderPass, swapchainFormat);
+        uiGeometryReady = uiRenderer.create(deviceContext.physicalDevice(), deviceContext.device(), renderTargets.worldPass(), swapchainResources.format());
         return true;
     }
 
@@ -3036,12 +2027,12 @@ struct VulkanBackend::Impl final {
             return false;
         }
 
-        if (frameCapture) frameCapture->checkSurface(swapchainExtent, swapchainFormat, canReadSceneColor);
+        if (frameCapture) frameCapture->checkSurface(swapchainResources.extent(), swapchainResources.format(), swapchainResources.readableSceneColor());
         ++swapchainRecreateCount;
         core::logInfo(
             "render",
-            "Vulkan swapchain recreated: " + std::to_string(swapchainExtent.width) + "x" +
-                std::to_string(swapchainExtent.height) + " count=" + std::to_string(swapchainRecreateCount));
+            "Vulkan swapchain recreated: " + std::to_string(swapchainResources.extent().width) + "x" +
+                std::to_string(swapchainResources.extent().height) + " count=" + std::to_string(swapchainRecreateCount));
         return true;
     }
 #endif
@@ -3073,7 +2064,11 @@ bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearC
         return false;
     }
 
-    if (!impl_->deviceContext.initialize(window) ||
+    detail::VulkanPresentTiming* presentTiming = nullptr;
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    presentTiming = &impl_->presentTiming;
+#endif
+    if (!impl_->deviceContext.initialize(window, presentTiming) ||
         !impl_->createSwapchainResources(window) ||
         !impl_->createCommandPoolAndBuffers() ||
         !impl_->createSyncObjects() ||
@@ -3096,7 +2091,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     impl_->clearColor = frame.clearColor;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE || impl_->swapchain == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE || impl_->swapchainResources.handle() == VK_NULL_HANDLE) {
         return;
     }
     auto& timings = impl_->cpuTimings;
@@ -3108,12 +2103,12 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     const ScopedCpuTiming backendTime(timings, &RenderCpuTimings::backendMs);
 
     const auto desired = timeCpuCall(timings, &RenderCpuTimings::surfaceCheckMs, [&] {
-        return impl_->desiredSwapchainExtentForWindow();
+        return impl_->swapchainResources.desiredExtent(impl_->deviceContext, impl_->ownerWindow);
     });
-    if (desired && (desired->width != impl_->swapchainExtent.width || desired->height != impl_->swapchainExtent.height)) {
+    if (desired && (desired->width != impl_->swapchainResources.extent().width || desired->height != impl_->swapchainResources.extent().height)) {
         const auto stress = evaluateRenderSwapchainExtentStress(
-                impl_->swapchainExtent.width,
-                impl_->swapchainExtent.height,
+                impl_->swapchainResources.extent().width,
+                impl_->swapchainResources.extent().height,
                 desired->width,
                 desired->height);
         impl_->requestedSwapchainWidth = stress.requestedWidth;
@@ -3123,8 +2118,8 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         core::logWarning(
             "render",
             "Vulkan swapchain extent mismatch: current=" +
-                std::to_string(impl_->swapchainExtent.width) + "x" +
-                std::to_string(impl_->swapchainExtent.height) + " requested=" +
+                std::to_string(impl_->swapchainResources.extent().width) + "x" +
+                std::to_string(impl_->swapchainResources.extent().height) + " requested=" +
                 std::to_string(impl_->requestedSwapchainWidth) + "x" +
                 std::to_string(impl_->requestedSwapchainHeight));
         (void)impl_->recreateSwapchain();
@@ -3147,13 +2142,19 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->gpuTimers.retire(impl_->deviceContext.device(), impl_->currentFrame);
         impl_->processDeferredMeshDestroys();
         impl_->processMeshUploadQueue(32);
+        if (impl_->deviceContext.deviceLost()) {
+            impl_->isReady = false;
+            impl_->frameActive = false;
+            ++impl_->skippedFrameCount;
+            return;
+        }
         impl_->processDynamicMeshUpdates();
         impl_->prepareDirectionalShadows(frame);
         impl_->prepareMaterialTextures(frame);
         if (frame.camera3D.enabled && frame.debugView == RenderDebugView::Lit && frame.bloomStrength > 0.0F && !impl_->triedBloom) {
             impl_->triedBloom = true;
-            if (!(impl_->canReadSceneColor && impl_->bloom.create(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->swapchainFormat,
-                      impl_->swapchainExtent, kMaxFramesInFlight) && impl_->createRenderPass(true) && impl_->createFullscreenPipeline(true))) {
+            if (!(impl_->swapchainResources.readableSceneColor() && impl_->bloom.create(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->swapchainResources.format(),
+                      impl_->swapchainResources.extent(), kMaxFramesInFlight) && impl_->renderTargets.createOverlayPass(impl_->deviceContext, impl_->swapchainResources.format()) && impl_->createFullscreenPipeline(true))) {
                 impl_->bloom.destroy(impl_->deviceContext.device());
                 core::logWarning("render", "SDR bloom unavailable on this swapchain; continuing with the world pass");
             }
@@ -3163,7 +2164,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
 
     const VkResult acquireResult = timeCpuCall(timings, &RenderCpuTimings::acquireMs, [&] {
         return vkAcquireNextImageKHR(
-            impl_->deviceContext.device(), impl_->swapchain, UINT64_MAX, impl_->imageAvailable[impl_->currentFrame],
+            impl_->deviceContext.device(), impl_->swapchainResources.handle(), UINT64_MAX, impl_->imageAvailable[impl_->currentFrame],
             VK_NULL_HANDLE, &impl_->acquiredImageIndex);
     });
 
@@ -3197,7 +2198,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
 
 void VulkanBackend::endFrame() {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || !impl_->frameActive) {
+    if (!ready() || !impl_->frameActive) {
         return;
     }
     auto& timings = impl_->cpuTimings;
@@ -3205,7 +2206,7 @@ void VulkanBackend::endFrame() {
 
     const VkSemaphore waitSemaphores[] = {impl_->imageAvailable[impl_->currentFrame]};
     const VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-    const VkSemaphore signalSemaphores[] = {impl_->renderFinished.forImage(impl_->acquiredImageIndex)};
+    const VkSemaphore signalSemaphores[] = {impl_->swapchainResources.presentSemaphore(impl_->acquiredImageIndex)};
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -3240,21 +2241,22 @@ void VulkanBackend::endFrame() {
     presentInfo.waitSemaphoreCount = 1;
     presentInfo.pWaitSemaphores = signalSemaphores;
     presentInfo.swapchainCount = 1;
-    presentInfo.pSwapchains = &impl_->swapchain;
+    const auto presentSwapchain = impl_->swapchainResources.handle();
+    presentInfo.pSwapchains = &presentSwapchain;
     presentInfo.pImageIndices = &impl_->acquiredImageIndex;
 
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     std::optional<detail::VulkanPresentTiming::Request> timingRequest;
-    if (impl_->deviceContext.presentTiming().requested()) {
+    if (impl_->presentTiming.requested()) {
         timingRequest.emplace();
-        impl_->deviceContext.presentTiming().prepare(impl_->deviceContext.device(), impl_->swapchain, submittedFrame, presentInfo, *timingRequest);
+        impl_->presentTiming.prepare(impl_->deviceContext.device(), impl_->swapchainResources.handle(), submittedFrame, presentInfo, *timingRequest);
     }
 #endif
     const VkResult presentResult = timeCpuCall(timings, &RenderCpuTimings::presentMs, [&] {
         return vkQueuePresentKHR(impl_->deviceContext.presentQueue(), &presentInfo);
     });
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    if (timingRequest) impl_->deviceContext.presentTiming().finish(*timingRequest, presentResult);
+    if (timingRequest) impl_->presentTiming.finish(*timingRequest, presentResult);
 #endif
     if (timings.measured) timings.presentAccepted = presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;
     bool recreateSwapchain = impl_->rebuildAfterPresent;
@@ -3282,7 +2284,7 @@ void VulkanBackend::endFrame() {
 
 void VulkanBackend::registerMeshResource(const MeshResourceView& resource) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
     impl_->registerMeshResource(resource);
@@ -3295,7 +2297,7 @@ bool VulkanBackend::updateMeshResourceVertices(
     MeshResourceHandle handle,
     const assets::GltfMeshData& meshData) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return false;
     }
     return impl_->queueDynamicMeshUpdate(handle, meshData);
@@ -3308,7 +2310,7 @@ bool VulkanBackend::updateMeshResourceVertices(
 
 bool VulkanBackend::supportsGpuSkinning() const {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->ensureSkinningPipeline();
+    return ready() && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->skinning.ensure(impl_->deviceContext);
 #else
     return false;
 #endif
@@ -3317,7 +2319,7 @@ bool VulkanBackend::supportsGpuSkinning() const {
 bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
                                               std::span<const animation::Mat4> palette) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
+    return ready() && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
 #else
     (void)handle;
     (void)skinIndex;
@@ -3328,7 +2330,7 @@ bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::si
 
 void VulkanBackend::releaseMeshResource(MeshResourceHandle handle) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
     impl_->releaseMeshResource(handle);
@@ -3354,7 +2356,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastGpuSkinningDispatchCount = impl_->lastGpuSkinningDispatchCount;
     stats.lastGpuSkinnedVertexCount = impl_->lastGpuSkinnedVertexCount;
     stats.gpuSkinningResidentBytes = impl_->gpuSkinningResidentBytes;
-    stats.gpuSkinningBudgetBytes = impl_->gpuSkinningBudgetBytes;
+    stats.gpuSkinningBudgetBytes = impl_->skinning.budgetBytes();
     stats.gpuSkinningFallbackCount = impl_->gpuSkinningFallbackCount;
     stats.lastUiGeometryDrawCount = impl_->lastUiGeometryDrawCount;
     stats.submittedFrames = impl_->submittedFrameCount;
@@ -3367,8 +2369,8 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.pipelineCreateSuccessCount = impl_->pipelineBuildCounters.successes;
     stats.pipelineCreateFailureCount = impl_->pipelineBuildCounters.failures;
     stats.pipelineCreateSkippedCount = impl_->pipelineBuildCounters.skipped;
-    stats.swapchainWidth = impl_->swapchainExtent.width;
-    stats.swapchainHeight = impl_->swapchainExtent.height;
+    stats.swapchainWidth = impl_->swapchainResources.extent().width;
+    stats.swapchainHeight = impl_->swapchainResources.extent().height;
     stats.requestedSwapchainWidth = impl_->requestedSwapchainWidth;
     stats.requestedSwapchainHeight = impl_->requestedSwapchainHeight;
     stats.lastSkyDrawCount = impl_->lastSkyDrawCount;
@@ -3380,7 +2382,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastUiRectCount = impl_->lastUiRectCount;
     stats.lastUiLineCount = impl_->lastUiLineCount;
     stats.lastUiTextCount = impl_->lastUiTextCount;
-    stats.swapchainReady = impl_->isReady && impl_->swapchain != VK_NULL_HANDLE;
+    stats.swapchainReady = ready() && impl_->swapchainResources.handle() != VK_NULL_HANDLE;
     stats.debugLabelsAvailable = impl_->deviceContext.debugLabelsAvailable();
     stats.materialTexturesReady = impl_->materialTexturesReady;
     stats.residentMaterialImageCount = impl_->materialTextureOwner.residentImageCount();
@@ -3408,13 +2410,21 @@ void VulkanBackend::shutdown() {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     if (impl_->deviceContext.device() != VK_NULL_HANDLE) {
         impl_->materialTextureOwner.finishPendingUpload();
-        const auto completion = vkDeviceWaitIdle(impl_->deviceContext.device());
-        if (completion != VK_SUCCESS && completion != VK_ERROR_DEVICE_LOST) {
-            std::fprintf(stderr, "Vulkan device idle during shutdown returned %d\n", static_cast<int>(completion));
+        const auto completion = detail::awaitTransferCompletion([&]() noexcept {
+            const auto result = vkDeviceWaitIdle(impl_->deviceContext.device());
+            if (result == VK_SUCCESS) return detail::TransferWait::Complete;
+            if (result == VK_ERROR_DEVICE_LOST) return detail::TransferWait::DeviceLost;
+            std::fprintf(stderr, "Vulkan device idle during shutdown returned %d\n", static_cast<int>(result));
+            return detail::TransferWait::Unknown;
+        });
+        if (completion == detail::TransferWait::Unknown) {
+            std::fputs("Fatal: Vulkan device completion unconfirmed at shutdown; retaining GPU children and terminating.\n", stderr);
+            std::terminate();
         }
+        if (completion == detail::TransferWait::DeviceLost) impl_->deviceContext.markDeviceLost();
         if (impl_->frameCapture) {
-            impl_->frameCapture->finish(completion == VK_SUCCESS);
-            for (auto& buffer : impl_->frameCapture->buffers) impl_->destroyBuffer(buffer);
+            impl_->frameCapture->finish(completion == detail::TransferWait::Complete && !impl_->deviceContext.deviceLost());
+            for (auto& buffer : impl_->frameCapture->buffers) detail::destroyGpuBuffer(impl_->deviceContext, buffer);
             impl_->frameCapture.reset();
         }
         impl_->gpuTimers.shutdown(impl_->deviceContext.device());
@@ -3422,10 +2432,11 @@ void VulkanBackend::shutdown() {
 
     impl_->destroySwapchainResources();
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    impl_->deviceContext.presentTiming().write(impl_->submittedFrameCount);
+    impl_->presentTiming.write(impl_->submittedFrameCount);
 #endif
     impl_->destroyGpuMeshes();
-    impl_->destroySkinningPipeline();
+    impl_->bufferUploader.destroy(impl_->deviceContext);
+    impl_->skinning.destroy(impl_->deviceContext);
     impl_->materialTextureOwner.shutdown();
     impl_->materialTextureOwnerInitialized = false;
 
@@ -3447,6 +2458,8 @@ void VulkanBackend::shutdown() {
         }
 
     }
+
+    // Retire all GPU children above before destroying device and surface.
     impl_->deviceContext.shutdown();
     impl_->ownerWindow = nullptr;
     impl_->commandBuffers = {};
@@ -3456,21 +2469,20 @@ void VulkanBackend::shutdown() {
     impl_->submittedFrameCount = 0;
     impl_->cpuTimings = {};
     impl_->measuredCpuFrameCount = 0;
-    impl_->triedSkinning = false;
-    impl_->gpuSkinningBudgetBytes = 0;
+    impl_->skinning.resetAttempt();
     impl_->gpuSkinningFallbackCount = 0;
     impl_->lastGpuSkinningDispatchCount = 0;
     impl_->lastGpuSkinnedVertexCount = 0;
     impl_->skippedFrameCount = 0;
     impl_->swapchainRecreateCount = 0;
     impl_->swapchainExtentMismatchCount = 0;
+    impl_->pipelineBuildCounters = {};
     impl_->gpuUploadAttemptCount = 0;
     impl_->gpuUploadSuccessCount = 0;
     impl_->gpuUploadFailureCount = 0;
     impl_->gpuUploadQueueProcessedCount = 0;
     impl_->gpuUploadRetireCount = 0;
     impl_->gpuUploadDestroyedCount = 0;
-    impl_->pipelineBuildCounters = {};
     impl_->requestedSwapchainWidth = 0;
     impl_->requestedSwapchainHeight = 0;
     impl_->lastSkyDrawCount = 0;
@@ -3495,7 +2507,11 @@ void VulkanBackend::shutdown() {
 }
 
 bool VulkanBackend::ready() const {
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    return impl_ && impl_->isReady && !impl_->deviceContext.deviceLost();
+#else
     return impl_ && impl_->isReady;
+#endif
 }
 
 std::string_view VulkanBackend::deviceName() const {

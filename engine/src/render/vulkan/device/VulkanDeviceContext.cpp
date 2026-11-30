@@ -4,6 +4,7 @@
 
 #include "VulkanDeviceCapabilities.hpp"
 #include "../../VulkanDiagnostics.hpp"
+#include "../../VulkanPresentTiming.hpp"
 #include "novacore/core/Log.hpp"
 #include "novacore/platform/Window.hpp"
 
@@ -19,11 +20,15 @@ VulkanDeviceContext::~VulkanDeviceContext() {
     shutdown();
 }
 
-bool VulkanDeviceContext::initialize(platform::Window& window) {
-    return createInstance() && createSurface(window) && selectPhysicalDevice() && createLogicalDevice();
+bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTiming* presentTiming) {
+    return createInstance(presentTiming) && createSurface(window) && selectPhysicalDevice() &&
+        createLogicalDevice(presentTiming);
 }
 
-[[nodiscard]] bool VulkanDeviceContext::createInstance() {
+[[nodiscard]] bool VulkanDeviceContext::createInstance(VulkanPresentTiming* presentTiming) {
+#if !defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    (void)presentTiming;
+#endif
     std::uint32_t extensionCount = 0;
     const char* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
     if (sdlExtensions == nullptr || extensionCount == 0) {
@@ -48,7 +53,7 @@ bool VulkanDeviceContext::initialize(platform::Window& window) {
         debugUtilsRequested_ = true;
     }
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    presentTiming_.addInstanceExtensions(extensions, hasInstanceExtension);
+    if (presentTiming) presentTiming->addInstanceExtensions(extensions, hasInstanceExtension);
 #endif
     createInfo.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
@@ -84,7 +89,10 @@ bool VulkanDeviceContext::initialize(platform::Window& window) {
     return true;
 }
 
-[[nodiscard]] bool VulkanDeviceContext::createLogicalDevice() {
+[[nodiscard]] bool VulkanDeviceContext::createLogicalDevice(VulkanPresentTiming* presentTiming) {
+#if !defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    (void)presentTiming;
+#endif
     const float queuePriority = 1.0F;
     std::array<std::uint32_t, 2> uniqueFamilies{graphicsFamily_, presentFamily_};
     std::uint32_t queueCreateInfoCount = 1;
@@ -115,17 +123,17 @@ bool VulkanDeviceContext::initialize(platform::Window& window) {
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    if (presentTiming_.prepareDevice(physicalDevice_)) {
-        std::ranges::copy(VulkanPresentTiming::deviceExtensions, deviceExtensions.begin() + 1);
+    if (presentTiming && presentTiming->prepareDevice(physicalDevice_)) {
+        std::ranges::copy(detail::VulkanPresentTiming::deviceExtensions, deviceExtensions.begin() + 1);
         createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
-        createInfo.pNext = presentTiming_.enabledFeatures();
+        createInfo.pNext = presentTiming->enabledFeatures();
     }
 #endif
     auto deviceResult = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     if (deviceResult != VK_SUCCESS && createInfo.pNext) {
         core::logWarning("render", "Present timing device creation failed; retrying without capture extensions");
-        presentTiming_.disableDevice();
+        presentTiming->disableDevice();
         createInfo.enabledExtensionCount = 1;
         createInfo.pNext = nullptr;
         deviceResult = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
@@ -134,7 +142,7 @@ bool VulkanDeviceContext::initialize(platform::Window& window) {
     if (!vkOk(deviceResult, "vkCreateDevice")) {
         return false;
     }
-    samplerAnisotropyEnabled_ = features.samplerAnisotropy != VK_FALSE;
+    materialSamplerAnisotropyEnabled_ = features.samplerAnisotropy != VK_FALSE;
 
     vkGetDeviceQueue(device_, graphicsFamily_, 0, &graphicsQueue_);
     vkGetDeviceQueue(device_, presentFamily_, 0, &presentQueue_);
@@ -220,7 +228,8 @@ void VulkanDeviceContext::shutdown() {
         instance_ = VK_NULL_HANDLE;
     }
     physicalDevice_ = VK_NULL_HANDLE;
-    samplerAnisotropyEnabled_ = false;
+    materialSamplerAnisotropyEnabled_ = false;
+    deviceLost_ = false;
     graphicsQueue_ = VK_NULL_HANDLE;
     presentQueue_ = VK_NULL_HANDLE;
     graphicsFamily_ = 0;

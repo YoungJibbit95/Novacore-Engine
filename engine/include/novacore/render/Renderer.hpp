@@ -204,6 +204,9 @@ struct RendererCreateInfo final {
     bool requireVulkan = false;
 };
 
+// Public material-frame support for coloured illumination and bounded local emitters.
+#define NOVACORE_RENDER_HAS_LOCAL_LIGHTS 1
+
 struct RenderPointLight final {
     math::Vec3 position{};
     float radius = 0;
