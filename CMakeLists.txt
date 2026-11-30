@@ -105,6 +105,8 @@ add_library(novacore_engine
     engine/src/render/vulkan/pipelines/MeshPipelines.cpp
     engine/src/render/vulkan/pipelines/UiPipelines.cpp
     engine/src/render/vulkan/pipelines/SkinningPipeline.cpp
+    engine/src/render/vulkan/presentation/VulkanSwapchain.cpp
+    engine/src/render/vulkan/presentation/VulkanRenderTargets.cpp
     engine/src/render/VulkanRuntime.cpp
     engine/src/sandbox/EngineSandbox.cpp
 )
