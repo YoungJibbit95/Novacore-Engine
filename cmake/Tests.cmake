@@ -89,6 +89,11 @@ add_test(NAME novacore_netcode_tests COMMAND novacore_netcode_tests)
 
 # --- Physics tests ---
 
+add_executable(novacore_authored_collision_tests tests/authored_collision_tests.cpp)
+target_link_libraries(novacore_authored_collision_tests PRIVATE novacore_engine)
+novacore_copy_mingw_runtime(novacore_authored_collision_tests)
+add_test(NAME novacore_authored_collision_tests COMMAND novacore_authored_collision_tests)
+
 add_executable(novacore_physics_kcc_tests tests/physics_kcc_tests.cpp)
 target_link_libraries(novacore_physics_kcc_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_physics_kcc_tests)
