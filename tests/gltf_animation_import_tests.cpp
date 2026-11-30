@@ -1,6 +1,9 @@
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/assets/GltfAnimationBridge.hpp"
 
+#include <array>
+#include <bit>
+#include <utility>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -349,6 +352,55 @@ void testNonJointBetweenSkinJoints(const std::filesystem::path& directory) {
     expect((animation::matrixTranslation(socket) - math::Vec3{10,7,8}).lengthSquared() < 0.000001F, "non-joint rotation and translation affect both descendant joint and socket");
 }
 
+// Typed, deterministic comparison of representative imported geometry,
+// materials, encoded images, joints and animation keyframes. No padding or
+// pointer bytes, no filesystem paths in the trace.
+void traceImport(const novacore::assets::GltfMeshData& mesh, const novacore::assets::GltfAnimationData& animation) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    const auto add = [&](std::uint64_t v) {
+        for (unsigned i=0;i<8;++i) { hash ^= (v>>(i*8))&255U; hash *= 1099511628211ULL; }
+    };
+    const auto scalar = [&](float v){add(std::bit_cast<std::uint32_t>(v));};
+    const auto vec = [&](novacore::math::Vec3 v){scalar(v.x);scalar(v.y);scalar(v.z);};
+    const auto quat = [&](novacore::math::Quat v){scalar(v.x);scalar(v.y);scalar(v.z);scalar(v.w);};
+    const auto str = [&](std::string_view v){add(v.size());for(unsigned char c:v)add(c);};
+    const auto transform = [&](const novacore::assets::GltfNodeTransform& x){
+        vec(x.translation);quat(x.rotation);vec(x.scale);add(x.usesMatrix);for(float v:x.matrix.values)scalar(v);
+    };
+    add(mesh.primitives.size());add(mesh.materials.size());add(mesh.images.size());
+    for(const auto& p:mesh.primitives) {
+        add(p.positions.size());for(auto v:p.positions)vec(v);
+        add(p.normals.size());for(auto v:p.normals)vec(v);
+        add(p.indices.size());for(auto v:p.indices)add(v);
+        add(p.joints.size());for(const auto& v:p.joints)for(auto j:v)add(j);
+        add(p.weights.size());for(const auto& v:p.weights)for(float w:v)scalar(w);
+        add(p.materialIndex);add(p.skinIndex);add(p.nodeIndex);
+    }
+    for(const auto& m:mesh.materials) {
+        str(m.name);for(float v:m.baseColorFactor)scalar(v);vec(m.emissiveFactor);
+        scalar(m.metallicFactor);scalar(m.roughnessFactor);add(m.baseColorTextureIndex);add(m.doubleSided);
+    }
+    for(const auto& image:mesh.images) {
+        str(image.mimeType);add(image.encodedBytes?image.encodedBytes->size():0);
+        if(image.encodedBytes)for(auto byte:*image.encodedBytes)add(byte);
+    }
+    for(const auto& n:animation.nodes) {str(n.name);add(n.parentNodeIndex);transform(n.localTransform);}
+    for(const auto& skin:animation.skins) {
+        str(skin.name);add(skin.joints.size());
+        for(const auto& j:skin.joints){add(j.nodeIndex);add(j.parentJointIndex);transform(j.localTransform);
+            for(float v:j.inverseBindMatrix.values)scalar(v);}
+    }
+    for(const auto& clip:animation.animations) {
+        str(clip.name);scalar(clip.durationSeconds);add(clip.channels.size());
+        for(const auto& ch:clip.channels) {
+            add(ch.targetNodeIndex);add(static_cast<unsigned>(ch.targetPath));add(static_cast<unsigned>(ch.interpolation));
+            add(ch.vectorKeyframes.size());for(const auto& k:ch.vectorKeyframes){scalar(k.timeSeconds);vec(k.value);vec(k.inTangent);vec(k.outTangent);}
+            add(ch.rotationKeyframes.size());for(const auto& k:ch.rotationKeyframes){scalar(k.timeSeconds);quat(k.value);quat(k.inTangent);quat(k.outTangent);}
+        }
+    }
+    std::cout<<"GLTF_TRACE "<<hash<<'\n';
+}
+
 void testGlbSkeletonAnimationAndSkinningAttributes(const std::filesystem::path& directory) {
     const auto path = directory / "animated.glb";
     writeGlb(path, makeAnimationJson(), makeAnimationBinary());
@@ -393,6 +445,7 @@ void testGlbSkeletonAnimationAndSkinningAttributes(const std::filesystem::path& 
     novacore::assets::GltfMeshData meshData;
     const auto meshResult = novacore::assets::loadGltfMeshData(path, meshData);
     expect(meshResult.ok(), "skinned GLB mesh import succeeds");
+    if(meshResult.ok() && animationResult.ok()) traceImport(meshData, animationData);
     expect(meshData.nodes.size() == 3, "mesh data exposes complete node hierarchy");
     expect(meshData.materials.size() == 1, "mesh data imports material definitions");
     if (!meshData.materials.empty()) {
@@ -440,8 +493,9 @@ void testTextGltfExternalBuffer(const std::filesystem::path& directory) {
         "text glTF imports animation channels");
 
     novacore::assets::GltfMeshData meshData;
-    expect(novacore::assets::loadGltfMeshData(gltfPath, meshData).ok(),
-        "text glTF mesh attributes import from external buffer");
+    const auto meshResult=novacore::assets::loadGltfMeshData(gltfPath, meshData);
+    expect(meshResult.ok(),"text glTF mesh attributes import from external buffer");
+    if(meshResult.ok() && result.ok()) traceImport(meshData,animationData);
 }
 
 void testWeightedSkinningRows() {
@@ -477,6 +531,40 @@ void testWeightedSkinningRows() {
            "positive out-of-range influences retain the joint diagnostic");
     expect((output.primitives[0].positions[0] - expectedPosition).lengthSquared() < 0.000001F,
            "invalid joints do not dilute valid contributions");
+}
+
+void testSourceDiagnostics(const std::filesystem::path& directory) {
+    using namespace novacore::assets;
+    const auto path=directory/"source-invalid.glb";
+    const auto write=[&](const std::string& bytes){
+        std::ofstream file(path,std::ios::binary);
+        file.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+    };
+    GltfSceneInfo scene;scene.meshCount=99;
+    write("bad");
+    const auto small=loadGltfSceneInfo(path,scene);
+    expect(!small.ok() && containsError(small.errors,"GLB file is too small") && scene.meshCount==99,
+        "truncated GLB rejects without publishing scene");
+    std::string malformed;
+    appendU32(malformed,0x46546C67U);appendU32(malformed,2);appendU32(malformed,20);
+    appendU32(malformed,1000);appendU32(malformed,0x4E4F534AU);
+    write(malformed);
+    const auto chunk=loadGltfSceneInfo(path,scene);
+    expect(!chunk.ok() && containsError(chunk.errors,"GLB chunk exceeds declared file length") && scene.meshCount==99,
+        "oversized GLB chunk rejects without publishing scene");
+    for(const auto& [uri,message]:std::array<std::pair<std::string_view,std::string_view>,3>{{
+        {"data:application/octet-stream;base64,%%%%","base64 data contains an invalid character"},
+        {"data:application/octet-stream,%GG","URI contains an invalid percent escape"},
+        {"https://example.invalid/mesh.bin","remote buffer URIs are unsupported"}
+    }}) {
+        const auto invalid=directory/"source-invalid.gltf";
+        {std::ofstream file(invalid);file<<makeAnimationJson(uri);}
+        GltfMeshData mesh;mesh.sceneInfo.meshCount=99;
+        const auto result=loadGltfMeshData(invalid,mesh);
+        expect(!result.ok() && containsError(result.errors,message) && mesh.sceneInfo.meshCount==99,
+            "invalid buffer URI retains exact diagnostic and transactional publication");
+    }
+    std::cout<<"GLTF_TRACE source-errors-preserved\n";
 }
 
 void testDiagnostics(const std::filesystem::path& directory) {
@@ -521,6 +609,7 @@ int main() {
     testTextGltfExternalBuffer(directory);
     testWeightedSkinningRows();
     testDiagnostics(directory);
+    testSourceDiagnostics(directory);
     testAuthoredSocketHierarchy(directory);
     testAnimatedSocketAndIntermediate(directory);
     testSocketHierarchyDiagnostics(directory);
