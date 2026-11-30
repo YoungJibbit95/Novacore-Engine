@@ -3,6 +3,8 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../engine/src/render/vulkan/device/VulkanDeviceContext.hpp"
 #include "../engine/src/render/vulkan/resources/VulkanBufferUploader.hpp"
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -17,6 +19,8 @@ struct Measurement {
     BufferUploadCounters upload{};
     TransferCommandCounters commands{};
     double milliseconds = 0;
+    double medianMs = 0;
+    double p95Ms = 0;
 };
 
 bool readback(VulkanDeviceContext& context, VkCommandPool pool, const GpuBuffer& deviceBuffer,
@@ -44,19 +48,24 @@ Measurement measure(VulkanDeviceContext& context, VkCommandPool pool, VkDeviceSi
     constexpr std::uint32_t samples = 24;
     constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     double elapsed = 0;
+    std::array<double, samples> durations{};
     bool ok = true;
     for (std::uint32_t i = 0; ok && i < samples; ++i) {
         for (std::size_t j = 0; j < data.size(); ++j) data[j] = (i * 1315423911U) ^ static_cast<std::uint32_t>(j);
         GpuBuffer destination{};
         const auto start = std::chrono::steady_clock::now();
         ok = uploader.upload(context, pool, data.data(), data.size() * sizeof(data.front()), usage, destination);
-        elapsed += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        durations[i] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        elapsed += durations[i];
         if (ok && (i == 0 || i + 1 == samples)) ok = readback(context, pool, destination, data);
         destroyGpuBuffer(context, destination);
     }
     result.upload = uploader.counters();
     result.commands = uploader.commandCounters();
     result.milliseconds = elapsed;
+    std::ranges::sort(durations);
+    result.medianMs = (durations[11] + durations[12]) * 0.5;
+    result.p95Ms = durations[22]; // nearest-rank p95 for 24 samples
     if (ok) {
         GpuBuffer rejected{};
         ok = !uploader.upload(context, pool, data.data(), data.size() * sizeof(data.front()),
@@ -103,10 +112,10 @@ int main() {
     std::cout << "Upload comparison (24 x 65536 bytes, same driver, synchronous fence path): "
               << "uncached staging allocations=" << uncached.upload.stagingAllocations
               << " allocatedBytes=" << uncached.upload.stagingAllocatedBytes
-              << " elapsedMs=" << uncached.milliseconds
+              << " elapsedMs=" << uncached.milliseconds << " p50Ms=" << uncached.medianMs << " p95Ms=" << uncached.p95Ms
               << "; cached staging allocations=" << cached.upload.stagingAllocations
               << " allocatedBytes=" << cached.upload.stagingAllocatedBytes
-              << " elapsedMs=" << cached.milliseconds << '\n';
+              << " elapsedMs=" << cached.milliseconds << " p50Ms=" << cached.medianMs << " p95Ms=" << cached.p95Ms << '\n';
     std::cout << "Bounded buffer upload contracts passed\n";
     return 0;
 }

@@ -75,23 +75,20 @@ bool VulkanTransferCommands::copy(VulkanDeviceContext& context, VkCommandPool po
     if (submission == TransferSubmission::Accepted) ++counters_.submissions;
     else logTransferFailure("vkQueueSubmit(transfer)", submitted);
 
-    int waitAttempt = 0;
-    const auto outcome = resolveTransferSubmission(submission, [&]() noexcept {
-        // Never wait indefinitely on the fence of an ambiguous submission.
-        // After two unexpected fence results, idle is the conservative fallback.
-        VkResult result;
-        if (submission == TransferSubmission::Accepted && waitAttempt++ < 2) {
+    const auto outcome = resolveFenceTransferSubmission(submission,
+        [&]() noexcept {
             ++counters_.fenceWaits;
-            result = vkWaitForFences(context.device(), 1, &fence_, VK_TRUE,
-                                     std::numeric_limits<std::uint64_t>::max());
+            const auto result = vkWaitForFences(context.device(), 1, &fence_, VK_TRUE,
+                                                std::numeric_limits<std::uint64_t>::max());
             if (result != VK_SUCCESS) logTransferFailure("vkWaitForFences(transfer)", result);
-        } else {
+            return classifyWait(result);
+        },
+        [&]() noexcept {
             ++counters_.queueIdleFallbacks;
-            result = vkQueueWaitIdle(context.graphicsQueue());
+            const auto result = vkQueueWaitIdle(context.graphicsQueue());
             if (result != VK_SUCCESS) logTransferFailure("vkQueueWaitIdle(transfer recovery)", result);
-        }
-        return classifyWait(result);
-    });
+            return classifyWait(result);
+        });
     if (!transferMayRetire(outcome)) {
         std::fputs("Fatal: buffer transfer completion unconfirmed; retaining resources and terminating.\n", stderr);
         std::terminate();

@@ -28,6 +28,18 @@ template<class Wait>
     return submission == TransferSubmission::Accepted ? TransferOutcome::Complete : TransferOutcome::Rejected;
 }
 
+// An ambiguous submit may never signal its fence. Only a known accepted
+// submit may wait on that fence; use idle as the bounded recovery fallback.
+template<class FenceWait, class IdleWait>
+[[nodiscard]] TransferOutcome resolveFenceTransferSubmission(
+    TransferSubmission submission, FenceWait&& waitFence, IdleWait&& waitIdle) noexcept {
+    int attempt = 0;
+    return resolveTransferSubmission(submission, [&]() noexcept {
+        return submission == TransferSubmission::Accepted && attempt++ < 2
+            ? waitFence() : waitIdle();
+    });
+}
+
 [[nodiscard]] constexpr bool transferMayRetire(TransferOutcome outcome) noexcept {
     return outcome != TransferOutcome::Unconfirmed;
 }

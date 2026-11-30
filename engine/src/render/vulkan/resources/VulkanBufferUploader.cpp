@@ -59,11 +59,13 @@ bool VulkanBufferUploader::prepareCachedStaging(VulkanDeviceContext& context, Vk
     if (!createGpuBuffer(context, capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostCoherent,
                          staging_, cacheLimit_)) return false;
     recordStagingAllocation(staging_, 0);
+    void* mapped = nullptr;
     if (!bufferOperationOk(context, vkMapMemory(context.device(), staging_.memory, 0, staging_.size,
-                                                0, &staging_.persistentMapping), "vkMapMemory(cached staging)")) {
+                                                0, &mapped), "vkMapMemory(cached staging)")) {
         destroyGpuBuffer(context, staging_);
         return false;
     }
+    staging_.persistentMapping = mapped;
     return true;
 }
 
