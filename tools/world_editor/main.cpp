@@ -17,7 +17,7 @@ int main(int argc,char** argv) {
         std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE]\n"
             <<"SDL3/Vulkan required. RMB look/fly, LMB select/drag axis tip, click numeric value to edit.\n"
             <<"--save-as explicitly authorizes replacing that file on Save. --self-test is CPU-only.\n"
-            <<"Play Map needs --game and the Nemisis checkout as the current working directory.\n"
+            <<"Play Map needs --game and the project root as the current working directory.\n"
             <<"--vulkan-smoke requires real Vulkan submission and exits after three rendered frames.\n";
         return 0;
     }

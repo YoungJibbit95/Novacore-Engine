@@ -1,6 +1,6 @@
 #pragma once
 
-#include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/Renderer.hpp"
 
 #include <algorithm>
 #include <array>

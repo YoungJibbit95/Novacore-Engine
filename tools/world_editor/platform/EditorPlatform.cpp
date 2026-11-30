@@ -1,5 +1,6 @@
 #include "platform/EditorPlatform.hpp"
 #include "document/EditorSession.hpp"
+#include "project/PlaytestLaunch.hpp"
 #include "novacore/platform/Window.hpp"
 #if NOVACORE_HAS_SDL3
 #include <SDL3/SDL.h>
@@ -136,20 +137,13 @@ void processRequest(EditorSession& editor,SDL_Window* window,SDL_Process*& game)
         startDialog(request,window); return;
     }
     if (game) { editor.status="PLAYTEST ALREADY RUNNING"; return; }
-    if (editor.game.empty()) { editor.status="SET --GAME TO THE NEMISIS CANDIDATE EXECUTABLE"; return; }
-    if (editor.source.empty() || editor.dirty) { editor.status="SAVE THE MAP BEFORE PLAYTEST"; return; }
-    std::error_code ec;
-    auto executable=std::filesystem::absolute(editor.game,ec);
-    if (ec || !std::filesystem::is_regular_file(executable,ec)) { editor.status="GAME EXECUTABLE NOT FOUND"; return; }
-    auto map=std::filesystem::absolute(editor.source,ec);
-    if (ec || !std::filesystem::is_regular_file(map,ec)) { editor.status="SAVED MAP NOT FOUND"; return; }
-    if (!std::filesystem::is_regular_file("configs/assets/nemisis_assets.json",ec)) {
-        editor.status="LAUNCH EDITOR FROM NEMISIS CHECKOUT FOR PLAY MAP"; return;
-    }
-    const auto exe= utf8Path(executable), filename=utf8Path(map);
+    std::string error;
+    const auto launch=preparePlaytest(editor.game,editor.source,editor.dirty,error);
+    if (!launch) { editor.status=std::move(error); return; }
+    const auto exe=utf8Path(launch->executable), filename=utf8Path(launch->map);
     const char* args[]={exe.c_str(),"--map",filename.c_str(),nullptr};
     game=SDL_CreateProcess(args,false);
-    editor.status=game?"NEMISIS PLAYTEST STARTED":std::string("PLAYTEST LAUNCH FAILED: ")+SDL_GetError();
+    editor.status=game?"PLAYTEST STARTED":std::string("PLAYTEST LAUNCH FAILED: ")+SDL_GetError();
 }
 #endif
 } // namespace
@@ -183,7 +177,7 @@ bool NativeServices::poll(EditorSession& editor) {
         int exitCode=0;
         if (SDL_WaitProcess(game_,false,&exitCode)) {
             SDL_DestroyProcess(game_); game_=nullptr;
-            editor.status="NEMISIS EXIT CODE "+std::to_string(exitCode);
+            editor.status="PLAYTEST EXIT CODE "+std::to_string(exitCode);
             std::cout<<"NOVACORE_PLAYTEST_EXIT code="<<exitCode<<'\n'<<std::flush;
         }
     }
