@@ -64,7 +64,29 @@ int assetBrowserTest() {
     render::RenderCamera3D camera; camera.position={0,4,-4}; camera.pitchDegrees=-45;
     const auto point=meshPlacementOnGrid(camera,1280,800,640,400,editor.pendingMesh->originHeight);
     if (!point||point->x!=0||point->z!=0||point->y!=0) return 9;
+    // A drag preview shares the registered asset and never commits an edit.
+    const auto beforeCount=editor.doc.objects.size();
+    render::RenderFrameInfo ghost;
+    if (!resources.appendPlacementPreview(editor,*point,ghost)||ghost.worldMeshes.size()!=1||
+        resources.count()!=1||editor.doc.objects.size()!=beforeCount||editor.dirty||
+        editor.cursor!=0||editor.doc.schemaVersion!=world::kWorldSchemaVersion) return 22;
+    MeshPlacementGesture gesture;
+    using Drop=MeshPlacementGesture::Result;
+    if (gesture.advance(false,true,false)!=Drop::Idle) return 23;
+    gesture.begin(true);
+    if (gesture.advance(true,false,false)!=Drop::Hold||!gesture.previewAllowed()||
+        gesture.advance(true,true,false)!=Drop::Hold||gesture.advance(false,true,false)!=Drop::Place||
+        gesture.active()||gesture.advance(false,true,false)!=Drop::Idle) return 24;
+    gesture.begin(true);
+    if (gesture.advance(false,false,false)!=Drop::Cancel) return 25;
+    gesture.begin(true);
+    if (gesture.advance(true,true,true)!=Drop::Hold||gesture.previewAllowed()||
+        gesture.advance(false,true,false)!=Drop::Cancel) return 26;
+    gesture.begin(false);
+    if (gesture.previewAllowed()||gesture.advance(true,true,false)!=Drop::Hold||
+        gesture.advance(false,true,false)!=Drop::Cancel) return 27;
     if (!editor.addMesh("test_mesh",*point)||editor.doc.schemaVersion!=world::kWorldMeshSchemaVersion) return 10;
+    if (editor.cursor!=1||editor.doc.objects.size()!=beforeCount+1||editor.pendingMesh) return 28;
     editor.setValue(4,45); editor.setValue(6,2);
     editor.duplicateObject();
     resources.refresh(browser,editor);

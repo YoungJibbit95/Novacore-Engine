@@ -4,6 +4,7 @@
 #include "ui/studio/StudioPanels.hpp"
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace novacore::platform { class Window; }
@@ -21,6 +22,8 @@ struct StudioFrame {
     bool pointerBlocked=true;
     bool keyboardBlocked=true;
     bool help=false;
+    bool dropBlocked=true;
+    std::optional<std::string> dragAsset;
     std::vector<StudioWidgetProbe> probes;
 };
 
@@ -33,7 +36,8 @@ public:
     bool initialize(platform::Window& window,const std::filesystem::path& layoutFile,bool probe,std::string& error);
     bool build(EditorSession& editor,const EditorKeymap& keys,const NativeInput& native,
                bool navigating,bool help,StudioFrame& frame,std::string& error,
-               const AssetBrowser* browser=nullptr,AssetPreview* preview=nullptr,WorldMeshResources* resources=nullptr);
+               const AssetBrowser* browser=nullptr,AssetPreview* preview=nullptr,WorldMeshResources* resources=nullptr,
+               bool placingDrag=false);
     void discardInput();
 private:
     struct Impl;

@@ -1,0 +1,46 @@
+name: Character geometry matched replay
+
+on:
+  pull_request:
+    paths:
+      - 'engine/src/physics/**'
+      - 'tests/physics_kcc_tests.cpp'
+      - '.github/workflows/character-geometry-replay.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.head_ref == 'architecture/physics-character-geometry-cp05'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: f9f584b9c8fb3718262f0c580f091146f2a94ff9
+          path: baseline
+      - name: Build the same KCC fixture against baseline and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp candidate/tests/physics_kcc_tests.cpp baseline/tests/physics_kcc_tests.cpp
+          for tree in baseline candidate; do
+            (
+              cd "$tree"
+              cmake --preset ci-headless-linux -DNOVACORE_BUILD_TESTS=ON
+              cmake --build --preset ci-headless-linux --target novacore_physics_kcc_tests --parallel 2
+              build/ci-headless-linux/novacore_physics_kcc_tests | tee ../"$tree"-replay.log
+            )
+            grep '^KCC_TRACE ' "$tree"-replay.log > "$tree"-trace.txt
+            test "$(wc -l < "$tree"-trace.txt)" -eq 2
+          done
+          diff -u baseline-trace.txt candidate-trace.txt
+          cat candidate-trace.txt
+          echo 'Matched baseline and candidate KCC contact/replay/state hashes' >> "$GITHUB_STEP_SUMMARY"

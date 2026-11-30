@@ -81,7 +81,7 @@ void StudioUi::discardInput() {
 }
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
-    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources) {
+    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag) {
     auto& p=*impl_;
     ImGui::SetCurrentContext(p.context);
     auto& io=ImGui::GetIO();
@@ -98,14 +98,21 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     ImGui::NewFrame();
     p.panels.help=help;
     p.panels.probes.clear();
-    const bool mapEditing=accept&&!(preview&&preview->active());
+    const bool mapEditing=accept&&!placingDrag&&!(preview&&preview->active());
     drawStudioMenu(e,keys,p.panels,mapEditing,preview);
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr);
     p.panels.resetLayout=false;
     drawStudioPanels(e,keys,p.panels,mapEditing,navigating);
-    if (browser&&preview&&resources) drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,accept&&!p.panels.help);
+    if (browser&&preview&&resources)
+        drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
+            accept&&!p.panels.help&&!placingDrag,frame.dragAsset);
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
+    // Unlike WantCaptureMouse, this allows the source row to retain its
+    // active ID while the pointer is over the transparent central dock node.
+    // Floating/overlapping windows and popups remain invalid drop targets.
+    frame.dropBlocked=frame.help||popup||ImGui::IsWindowHovered(
+        ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     frame.probes=std::move(p.panels.probes);
     frame.pointerBlocked=frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
     frame.keyboardBlocked=!frame.help&&!navigating&&!e.drag&&

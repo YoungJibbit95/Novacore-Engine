@@ -39,3 +39,22 @@ on click; BVH/large-scene performance, multiple selection and transform gizmos
 are follow-up work. CPU fixture covers real GLB triangles, bounds-only misses,
 combined TRS, occluding boxes, equal-distance instances and resource lifetime.
 Native consumer validation and independent review remain required.
+
+## Grid drag-and-drop candidate
+
+The asset browser starts a native left-button gesture after a cooked mesh
+row crosses the ImGui drag threshold. The application owns it until release,
+including cancelled/invalid holds; ordinary editor commands and camera
+capture cannot consume the gesture. The central dock region and the last
+submitted framebuffer/camera gate the existing grid ray and 0.25 m snapping.
+A transient tinted draw shares the existing map mesh resource and uses the
+same pivot height as Place; it does not allocate a persistent ID or change
+history. Green/red crosshair indicates a valid/invalid grid target. Release
+at a valid point uses the existing single undoable addMesh transaction.
+Escape, focus loss, invalid release and unavailable drawable cancel without
+committing. The original click-to-Place path remains.
+
+This slice adds CPU contract coverage for transient previews and gesture
+release/cancellation. Native interaction, exact consumer, current-head CI
+and independent physical/manual acceptance remain required. No surface
+snapping, drag rotation, collision or multi-selection is claimed.
