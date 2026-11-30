@@ -12,8 +12,8 @@ the full camera framebuffer (not an independent docked viewport).
 From the engine checkout, with Visual Studio 2022 C++ tools, Vulkan SDK including
 glslc, and SDL3 available (or FetchContent access):
 
-    git fetch origin editor/phase-a-file-playtest
-    git worktree add --detach ../Novacore-Editor-Candidate origin/editor/phase-a-file-playtest
+    git fetch origin editor/phase-a-modular-editor
+    git worktree add --detach ../Novacore-Editor-Candidate origin/editor/phase-a-modular-editor
     cd ../Novacore-Editor-Candidate
     cmake --preset windows-msvc-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON
     cmake --build --preset windows-msvc-debug --target novacore_world_editor
@@ -101,3 +101,30 @@ initialization message (which can remain buffered when redirected to a file).
 A Play Map child that exits is reaped by the editor and reports an explicitly
 flushed `NOVACORE_PLAYTEST_EXIT code=N` line. These signals do not certify
 physical-GPU or human visual acceptance.
+
+
+## Source organization
+
+The editor is an optional tool, not a runtime subsystem. Its private modules
+live exclusively under tools/world_editor; the runtime-neutral WorldDocument
+and WorldJson remain in NovaCore's public world subsystem.
+
+| Module | Ownership |
+| --- | --- |
+| main.cpp | command-line dispatch |
+| app/ | frame loop, input/focus orchestration, renderer lifetime and readiness |
+| document/ | session state, edit history, selection, transform transactions, file persistence |
+| ui/ | panel layout, hit testing, numeric input, inspector/hierarchy/toolbar drawing |
+| viewport/ | scene extraction, camera picking, grid and gizmo handles |
+| platform/ | SDL input sampling, file dialogs, close confirmation, child process lifetime |
+| tests/ | CPU contract checks using the same production modules |
+
+CMakeLists.txt registers the existing optional target from the engine root so
+the previous executable paths and command-line/test contracts do not change.
+The editor uses public engine headers, including render/CameraProjection.hpp
+for the exact renderer camera basis and projection (no copied math or private
+header access). The editor remains independent of game source code. Project
+content, asset catalog semantics and gameplay loading belong to the game.
+The inherited launch protocol is reviewed separately from this mechanical
+extraction. Future browser/asset placement and docked UI implementations must
+extend the owning modules instead of accumulating in the application loop.

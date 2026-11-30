@@ -1,5 +1,12 @@
 # Recovery progress
 
+## 2026-11-30 World Editor modular extraction candidate
+
+- Baseline NovaCore `644355222ba622b6bd6d4383053d1dfb3d4d11a3`: all four main headless checks passed. The editor's 945-line translation unit is separated into an optional tool source list, app loop, session/history, file persistence, UI, viewport, platform services and existing CPU contracts.
+- Shared camera basis/projection functions move to the public render header without changing their bodies; existing detail aliases keep renderer and internal tests compatible. World schema, physics, renderer backend, existing executable/CLI/test contracts remain unchanged.
+- No local full build or independent reviewer is available in the connector session. Head-specific engine and exact Nemisis consumer validation are required before merge. Nemisis main `46be595ea37f61154eccb38cecf7786b6e87be66` currently has only the document/persistence pin; its authored loader/launcher are on `editor/local-main-integration` at `60980b6e4cbb377b5a0e734ec83963de40444f2f`. Do not duplicate or silently merge that branch.
+
+
 ## 2026-11-30 Principal architecture — renderer B1 capability discovery candidate
 
 - Baseline: engine main `644355222ba622b6bd6d4383053d1dfb3d4d11a3` (merged PR #43).
