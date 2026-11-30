@@ -111,6 +111,20 @@ Test targets are organized by subsystem under `tests/`.
 | Net | `engine/src/net`, `engine/include/novacore/net` | Client, Server, BitStream, Protocol, LocalDatagram, Loopback, SequenceBuffer, SnapshotReplication, Reconciliation, InterpolationBuffer, Types | Client.cpp, Server.cpp, BitStream.cpp, Protocol.cpp, LocalDatagram.cpp, Loopback.cpp, SnapshotReplication.cpp |
 | Sandbox | `engine/src/sandbox`, `engine/include/novacore/sandbox` | EngineSandbox | EngineSandbox.cpp |
 
+## Renderer capability boundary
+
+The first Phase B slice introduces a private capability-discovery module at
+`engine/src/render/vulkan/device/VulkanDeviceCapabilities.{hpp,cpp}`. It owns
+instance-extension queries, queue-family discovery, device eligibility and
+ranking, and surface capability/format/present-mode queries. Its selection
+result contains borrowed handles and values only, not backend state. The
+backend still owns instance, surface, device, queues and their destruction.
+Do not move those lifetimes or the studio's pending feature negotiation into
+this module without a separately validated ownership design.
+
+See `docs/recovery/PROGRESS.md` for exact implementation revisions, integration
+status, verification evidence and the next executable package.
+
 ## Public and Private API Boundaries
 
 Public headers (`engine/include/novacore/`):
@@ -158,12 +172,6 @@ world document types remain engine-owned and do not
 depend on editor state, UI, dialogs or game code. Game repositories own authored
 content, asset catalog semantics and runtime loading. Preserve the executable
 target/path and the native readiness and subprocess protocols during extraction.
-
-Editor input policy lives in tools/world_editor/input: declarative bindings,
-context routing and document command dispatch. SDL sampling remains in the
-platform module, camera math in viewport, and shortcut presentation in UI.
-Reuse the public engine input snapshot; never put editor-specific bindings
-in the runtime input system or game action map. The app loop only orchestrates.
 
 ## Adding New Engine Features
 
@@ -231,3 +239,11 @@ Record before and after:
 - Runtime performance for affected subsystems
 
 Do not use file count as the primary success metric. Do not sacrifice runtime performance, readability, or coherent ownership merely to reduce lines per file.
+
+## Studio UI and input ownership
+
+The editor-local input module owns configurable chords, context routing and shared
+commands. The optional docked UI lives in tools/world_editor/ui/studio; it uses
+public UiDrawData and a pinned editor-only Dear ImGui dependency. SDL event
+observation is isolated in the tool platform module. Runtime and game binaries
+do not link ImGui. Follow the Studio production plan in studio/STUDIO_PRODUCTION_PLAN.md.

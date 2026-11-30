@@ -1,3 +1,8 @@
+---
+name: novacore-modular-architecture
+description: Apply NovaCore's mandatory modular C++23 architecture workflow when extracting engine subsystem responsibilities, reorganizing files or CMake targets, or implementing substantial engine features. Preserve public APIs, ownership, lifetimes, determinism, and exact-revision engine and Nemisis validation gates.
+---
+
 # NovaCore Modular Architecture Skill
 
 ## Purpose

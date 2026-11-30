@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">NovaCore ENGINE</title>
+  <desc id="desc">Explicit architecture. Deterministic simulation.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#090e16"/><stop offset="1" stop-color="#111528"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#6366f1" stop-opacity=".25"/><stop offset="1" stop-color="#6366f1" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#a78bfa" stroke-opacity=".07"/></pattern>
+  </defs>
+  <rect x="1" y="1" width="1198" height="298" rx="17" fill="url(#background)" stroke="#6366f1" stroke-opacity=".65" stroke-width="2"/>
+  <rect x="2" y="2" width="1196" height="296" rx="16" fill="url(#grid)"/>
+  <ellipse cx="165" cy="120" rx="240" ry="180" fill="url(#glow)"/>
+  <path d="M25 54V25h29M1146 25h29v29M25 246v29h29M1146 275h29v-29" fill="none" stroke="#a78bfa" stroke-width="2" opacity=".85"/>
+  <g transform="translate(0 36)"><path d="M107 75 166 41 225 75 225 143 166 177 107 143Z" fill="none" stroke="#a78bfa" stroke-width="3"/><path d="M118 136V82l48 55 48-55v54M118 82l48-27 48 27M166 137v27" fill="none" stroke="#e0d9ff" stroke-width="7" stroke-linecap="square" stroke-linejoin="bevel"/><circle cx="166" cy="55" r="4" fill="#a78bfa"/><circle cx="166" cy="164" r="4" fill="#a78bfa"/></g>
+  <path d="M286 57V221" stroke="#a78bfa" opacity=".3"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="324" y="65" fill="#a78bfa" font-size="13" font-weight="700">N O V A C O R E   /   E N G I N E   T E C H N O L O G Y</text>
+    <text x="320" y="145" fill="#f0f5ff" font-size="72" font-weight="800" letter-spacing="-2">NovaCore<tspan fill="#a78bfa" font-size="34" letter-spacing="4"> ENGINE</tspan></text>
+    <text x="325" y="190" fill="#c6d0df" font-size="23">Explicit architecture. Deterministic simulation.</text>
+    <path d="M325 217H1128" stroke="#a78bfa" stroke-opacity=".3"/>
+    <path d="M325 217h89" stroke="#a78bfa" stroke-width="3"/>
+    <text x="325" y="249" fill="#a78bfa" font-size="14" letter-spacing="2" font-weight="700">C++23    /    VULKAN    /    MODULAR RUNTIME</text>
+  </g>
+</svg>

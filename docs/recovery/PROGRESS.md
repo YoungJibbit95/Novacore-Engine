@@ -1,17 +1,58 @@
 # Recovery progress
 
-## 2026-11-30 World Editor input candidate
+## 2026-11-30 Principal architecture — renderer B1 capability discovery candidate
 
-- On modular editor #44 at `79a63a40a382a24db8027de93ba4b3bd3bc8384a`, add editor-local keymap/overrides, context routing, shared document commands, Space/RMB hold navigation, Shift speed boost, selection focus and shortcut guide. Existing schema, renderer and game bindings unchanged. Native sampling, camera policy and UI hints have separate owners. Dedicated CPU input CTest and current-head engine/consumer CI required. No hardware or independent review claim.
-
-
-## 2026-11-30 World Editor modular extraction candidate
-
-- Baseline NovaCore `644355222ba622b6bd6d4383053d1dfb3d4d11a3`: all four main headless checks passed. The editor's 945-line translation unit is separated into an optional tool source list, app loop, session/history, file persistence, UI, viewport, platform services and existing CPU contracts.
-- Shared camera basis/projection functions move to the public render header without changing their bodies; existing detail aliases keep renderer and internal tests compatible. World schema, physics, renderer backend, existing executable/CLI/test contracts remain unchanged.
-- Follow-up boundary cleanup makes the camera contract dependency-light, moves generic playtest path validation into `project/` and removes the hardcoded Nemisis catalog requirement from the editor. Existing project wrapper owns catalog validation. CPU contracts cover the new path helper; fresh CI required at this head.
-- No local full build or independent reviewer is available in the connector session. Head-specific engine and exact Nemisis consumer validation are required before merge. Nemisis main `46be595ea37f61154eccb38cecf7786b6e87be66` currently has only the document/persistence pin; its authored loader/launcher are on `editor/local-main-integration` at `60980b6e4cbb377b5a0e734ec83963de40444f2f`. Do not duplicate or silently merge that branch.
-
+- Baseline: engine main `644355222ba622b6bd6d4383053d1dfb3d4d11a3` (merged PR #43).
+  PR head `8431702702d0a655b714cece119923d403a7f448` passed headless and Jolt
+  MSVC/Clang (runs 46387792924 and 46387792934) and native SDL3/software Vulkan
+  editor (46387792986, including shader build, submitted frames and validation
+  layer gate). Exact integrated main also passed headless and Jolt MSVC/Clang
+  (46387809503, 46387809582). No physical GPU, matched screenshots, installed
+  package or exact-pin consumer acceptance established in this session.
+- Candidate implementation `e2ce17318d2bbf85001811790b9af234429c395b`, branch
+  `architecture/renderer-b1-device-capabilities`. Private
+  `render/vulkan/device/VulkanDeviceCapabilities.{hpp,cpp}` owns instance-extension
+  discovery, graphics/present queue selection, swapchain support queries,
+  eligibility, scoring and physical-device selection. The backend accepts a
+  non-owning value result and retains instance/surface/device/queue lifetimes,
+  existing diagnostic counters and initialization/shutdown ordering.
+  Backend 4,007 -> 3,859 physical lines; module 174 + 44 lines; explicit render
+  CMake registration. No public header, shader, pipeline state, test or wire
+  contract changed. No performance improvement claimed.
+- Static extraction audit: eight original definition blocks matched verbatim
+  on main and studio `eab92c55c9b9f71ded5b4e9cb7748816d0278b44`. Seven definitions
+  moved verbatim; physical-device selection preserves eligibility, call order,
+  scores, tie policy and log messages while returning a private value. Instance,
+  surface, logical-device, swapchain creation and recreation bodies unchanged.
+  Existing Vulkan enumeration/error handling limitations are retained rather
+  than mixing fixes into extraction. Candidate native/CPU CI, local builds,
+  exact Nemisis consumer validation and independent review are not yet established.
+- Studio branch `studio/local-sync-20261129` diverges from engine main and
+  changes renderer initialization, pipelines and top-level CMake; no studio
+  branch or local workspace modified. Nemisis main
+  `46be595ea37f61154eccb38cecf7786b6e87be66` pins both engine revisions to
+  `c64506061390e0bf55343a3101ba7e601b2df533`; editor/local-main-integration pins
+  `962c3e97bf1f619054a2c1193af4535eb02a57e5`, editor/phase-a-roundtrip-validation
+  pins `d73a657efc814cf85035638e846918be5e9b422d`, studio/local-sync-20261129 pins
+  `413f73997f6f498a6793fb999a104bd39f49c515`. Do not overwrite these
+  independent pins or integrate against stale studio work.
+- Architecture skill now has the required YAML name/description metadata;
+  actual discovery in a Codex session remains unverified. Account-wide
+  Codex allowance, local Git checkout/worktree, native local dependencies and
+  independent agent review were unavailable from this session. A bounded remote
+  topic branch is preserved; do not merge until all repository gates pass.
+- Exact next executable task: check candidate PR head CI and recheck remote/local
+  studio overlap; in an isolated worktree run clean dependency-light, native
+  SDL3/Vulkan with validation layers and Jolt configurations, installed package
+  consumption, and both current relevant Nemisis and editor consumers against
+  the exact candidate. Review the diff independently and obtain applicable
+  physical-GPU/visual and lifecycle evidence before integration. Update both
+  consumer pins only after verified engine integration.
+- Backlog: B1 remaining instance/logical-device/debug initialization after studio
+  reconciliation; B2 pipeline construction; B3 presentation/swapchain lifetimes;
+  B4 GPU resources/uploads/deferred release; B5 command recording; B6 backend
+  coordination. Follow with physics, asset importer, networking, ECS, animation,
+  world, core and platform bounded packages. No render graph or parallel engine.
 
 ## 2026-11-22 IPv4 match transport
 
@@ -880,3 +921,11 @@ PR after its native RmlUi build. No gameplay, PBR, lighting or weapon changes.
   passed root review; no remaining actionable source/lifetime finding. Hosted
   checks run on the final PR head. The exact combined consumer and actual
   device/visual/timing/fault-injection gates remain open. No automatic merge.
+
+## 2026-11-30 Studio docking candidate reconciliation
+
+- #44 is present on main. #48 was merged to its dependency branch, but its keybind
+  files are not yet present in main. #55 preserves those exact input changes and
+  adds the opt-in Studio shell, using main as the tree baseline and retaining the
+  previous candidate history. No private renderer or gameplay changes. Exact
+  head engine and game CI, independent review and physical GPU gates required.
