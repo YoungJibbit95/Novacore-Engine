@@ -30,6 +30,14 @@ struct AxisDrag {
     float mouseX{},mouseY{},dx{},dy{},metres{};
 };
 
+// Session-only placement controls. No authored schema or project settings change.
+struct PlacementSettings {
+    bool surface=false;
+    float gridStep=snap;
+    float yawDegrees=0;
+    float angleStep=15;
+    [[nodiscard]] math::Vec3 rotation() const { return {0,yawDegrees,0}; }
+};
 struct PendingMesh {
     std::string assetId;
     float originHeight{};
@@ -54,6 +62,7 @@ struct EditorSession {
     bool replaceNumeric=false;
     std::optional<AxisDrag> drag;
     std::optional<PendingMesh> pendingMesh;
+    PlacementSettings placement;
     std::uint64_t documentGeneration=0;
 
     WorldObject* object();
@@ -71,7 +80,7 @@ struct EditorSession {
     void toggleCollision();
     std::string newId();
     void addBox();
-    bool addMesh(std::string assetId,math::Vec3 position);
+    bool addMesh(std::string assetId,math::Vec3 position,math::Vec3 rotationDegrees={});
     void duplicateObject();
     void deleteObject();
     void beginDrag(unsigned axis,float mx,float my,float dx,float dy,float metres);

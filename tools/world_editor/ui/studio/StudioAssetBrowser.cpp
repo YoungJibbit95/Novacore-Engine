@@ -84,8 +84,10 @@ void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
                 const std::string filename(file.begin(),file.end());
                 ImGui::TextWrapped("%s",filename.empty()?"No cooked file":filename.c_str());
             } else ImGui::TextWrapped("Select a catalog asset to inspect it.");
-            ImGui::TextWrapped("Drag a mesh row onto the construction grid, or use Place. Esc cancels. Meshes are nonblocking.");
-            if (editor.pendingMesh) ImGui::TextWrapped("Placement ready; select a valid grid point.");
+            ImGui::TextWrapped("Drag a mesh row into the viewport, or use Place. Esc cancels. Meshes are nonblocking.");
+            ImGui::TextDisabled("%s | Yaw %.0f deg",editor.placement.surface?"Surface":"Grid",editor.placement.yawDegrees);
+            ImGui::TextWrapped("Use the Placement menu to change mode, grid size or rotation.");
+            if (editor.pendingMesh) ImGui::TextWrapped("Placement ready; select a valid target.");
             if (!resources.error().empty()) ImGui::TextWrapped("%s",resources.error().c_str());
             if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());
             if (preview.active()) {

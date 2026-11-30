@@ -58,3 +58,20 @@ This slice adds CPU contract coverage for transient previews and gesture
 release/cancellation. Native interaction, exact consumer, current-head CI
 and independent physical/manual acceptance remain required. No surface
 snapping, drag rotation, collision or multi-selection is claimed.
+
+## Surface placement and pre-placement yaw candidate
+
+Placement menu selects the original construction plane (configurable X/Z
+increment) or exact nearest visible horizontal support from world boxes and
+actual imported triangles. Mesh hit normals use the inverse transpose of the
+existing TRS and face the ray origin. Reject nearest walls, slopes, inside-box
+hits and missed surfaces instead of placing behind them. Surface mode is
+intentionally unsnapped in X/Z; no slope alignment, edge/support footprint
+validation, or collision claim. Upright yaw can be stepped/reset before
+arming or clicking Place. Click hover preview, drag preview, and commit use
+the same target query and authored yaw; previews share mesh resources and
+never enter history. Session settings are not part of the world schema.
+CPU GLB fixture covers a raised transformed triangle, box top, occlusion,
+configurable grid and preview/commit/undo/redo yaw. Fresh hosted CI and native
+consumer/physical acceptance remain necessary. Surface scan is per preview
+frame, no BVH or large-scene performance claim.
