@@ -1,4 +1,4 @@
-<p align="center"><img src="https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/branding/hero.svg?raw=true" alt="NovaCore Engine" width="1000"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
 <h1 align="center">NovaCore Engine Handbook</h1>
 <p align="center"><strong>Understand the engine. Build worlds. Extend the technology.</strong></p>
@@ -13,6 +13,10 @@
 | 🧭 [Engine architecture](./Architecture.md) — ownership and dependency direction | 🚀 [Getting started](./Getting-Started.md) — configure and build |
 | 🧱 [World Editor / Map Editor](./World-Editor.md) — author a first world | 🧪 [Testing & diagnostics](./Validation.md) — reproduce and verify |
 
+<br>
+
+<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/focus.svg" alt="Rendering, simulation, worlds and multiplayer" width="1040"></p>
+
 ## Systems reference
 
 | Area | What you will find |
@@ -26,6 +30,8 @@
 
 > [!IMPORTANT]
 > This handbook describes the main-branch foundations inspected on 2026-11-30. The engine and World Editor are under development. A **contract** is an engineering requirement, not necessarily proof that every implementation already satisfies it. **Candidate** means a path requires its own integration or acceptance. Historical design documents are not a current feature checklist.
+
+<br>
 
 ## Where to find the truth
 

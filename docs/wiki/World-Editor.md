@@ -1,5 +1,11 @@
 # World Editor · Map Editor
 
+<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
+
+<p align="center"><img src="https://raw.githubusercontent.com/YoungJibbit95/Novacore-Engine/main/docs/branding/diagrams/world-editor.svg" alt="World authoring lifecycle: Edit → Document → Save → Playtest" width="1040"></p>
+
+<sub>The game adapter validates marker semantics and actual playability.</sub>
+
 > Author a small world using the native editor candidate without putting game policy into the engine.
 
 [Handbook home](./Home.md) · [Getting started](./Getting-Started.md) · [Architecture](./Architecture.md) · [Validation](./Validation.md)

@@ -1,8 +1,10 @@
-<h1 align="center">
+<p align="center">
   <img src="docs/branding/hero.svg" alt="NovaCore Engine — Explicit architecture. Deterministic simulation." width="1200">
-</h1>
+</p>
 
-<p align="center"><strong>A modular C++23 game engine for real-time multiplayer worlds.</strong></p>
+<h1 align="center">NovaCore Engine</h1>
+
+<h3 align="center">A modular C++23 game engine for real-time multiplayer worlds.</h3>
 <p align="center">
   Vulkan-first rendering · Fixed-step simulation · Server-authoritative architecture
 </p>
@@ -20,16 +22,50 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=8b5cf6"></a>
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/forks"><img alt="Forks" src="https://img.shields.io/github/forks/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=8b5cf6"></a>
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/pulls"><img alt="Open pull requests" src="https://img.shields.io/github/issues-pr/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=6366f1"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml"><img alt="Headless CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml"><img alt="Optional rigid-body CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml/badge.svg"></a>
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml"><img alt="Native editor CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml/badge.svg"></a>
+  <br><sub>Live workflow results · headless status is not GPU acceptance</sub>
+</p>
+
+<br>
+
+<p align="center">
   <a href="#engine-at-a-glance">Engine</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#getting-started">Build</a> ·
   <a href="#validation">Validation</a> ·
   <a href="docs/wiki/Home.md">Handbook</a> ·
+  <a href="https://github.com/YoungJibbit95/Novacore-Engine/wiki">Wiki tab</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="https://github.com/YoungJibbit95/Nemisis">Project Nemisis ↗</a>
 </p>
 
----
+
+<br>
+
+<p align="center"><img src="docs/branding/focus.svg" alt="Technology focus: rendering, simulation, worlds and multiplayer" width="1040"></p>
+
+## Explore the project
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><h3>🚀 <a href="docs/wiki/Getting-Started.md">Get started</a></h3><p>Configure NovaCore and choose a backend.</p></td>
+    <td width="50%" valign="top"><h3>🧱 <a href="docs/wiki/World-Editor.md">World Editor</a></h3><p>Author a first map and learn the world format.</p></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><h3>📘 <a href="docs/wiki/Home.md">Engine handbook</a></h3><p>Subsystems, public APIs and implementation references.</p></td>
+    <td width="50%" valign="top"><h3>🧭 <a href="docs/recovery/ROADMAP.md">Active roadmap</a></h3><p>Milestones, acceptance and engineering priorities.</p></td>
+  </tr>
+</table>
+
+<br>
 
 ## Engine at a glance
 
@@ -53,7 +89,12 @@
 
 The long-term vision is a high-performance, extensible engine for visually compelling multiplayer games: richer lighting, shadows and materials; robust physics and animation; efficient asset residency; reliable networking; and intuitive world-authoring tools. Current work follows concrete product needs, verified contracts and incremental modularization rather than speculative rewrites.
 
+
+<br>
+
 ## Architecture
+
+<p align="center"><img src="docs/branding/diagrams/architecture.svg" alt="Consumers use public APIs, private subsystems and contract tests" width="1040"></p>
 
 NovaCore owns reusable engine mechanisms; the consuming game owns content and gameplay policy. The dependency goes in one direction only.
 
@@ -86,6 +127,9 @@ The native [World Editor](tools/world_editor/README.md) is a development candida
 
 > [!IMPORTANT]
 > The editor is not a stable release. Check its linked build guide and acceptance checklist before using it for production maps.
+
+
+<br>
 
 ## Getting started
 
@@ -126,6 +170,9 @@ For any other preset in the table, use its name for both `cmake --preset` and `c
 
 </details>
 
+
+<br>
+
 ## Validation
 
 The recovery baseline uses `ci-headless-linux` (Ubuntu/Clang), `ci-headless-windows` (Windows/MSVC) or `ci-headless` (local Ninja). Configure, build and test with the same preset:
@@ -141,6 +188,9 @@ The dependency-light suites cover runtime and ECS contracts, timing, configurati
 > [!WARNING]
 > Headless presets disable SDL3/Vulkan and do not validate GPU rendering. Actual graphics, device lifecycle, editor interaction and visual acceptance require separate graphical validation.
 
+
+<br>
+
 ## Documentation
 
 **[📘 NovaCore Engine Handbook](docs/wiki/Home.md)** — a guided reference for engine architecture, World Editor, Vulkan rendering, physics, ECS, animation, assets, netcode and dedicated servers.
@@ -154,6 +204,9 @@ The dependency-light suites cover runtime and ECS contracts, timing, configurati
 | [Networking](docs/08_NETCODE.md) | [Dedicated server](docs/09_SERVER_ARCHITECTURE.md) |
 | [Asset pipeline and streaming](docs/12_ASSET_PIPELINE_STREAMING.md) | [Toolchain and IDE setup](docs/14_IDE_AND_TOOLCHAIN_RUNBOOK.md) |
 | [World Editor guide](tools/world_editor/README.md) | [Project working rules](AGENTS.md) |
+
+
+<br>
 
 ## Project ecosystem
 
