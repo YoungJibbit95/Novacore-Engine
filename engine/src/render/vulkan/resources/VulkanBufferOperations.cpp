@@ -42,6 +42,10 @@ void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
         return false;
     }
 
+    // A smaller allocation budget cannot satisfy even the logical buffer size.
+    // Keep the actual aligned memory-requirement check below as well.
+    if (size > allocationLimit) return false;
+
     VkBufferCreateInfo bufferInfo{};
     bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     bufferInfo.size = size;

@@ -71,7 +71,12 @@ bool VulkanBufferUploader::prepareCachedStaging(VulkanDeviceContext& context, Vk
 
 bool VulkanBufferUploader::upload(VulkanDeviceContext& context, VkCommandPool pool, const void* data,
     VkDeviceSize size, VkBufferUsageFlags usage, GpuBuffer& destination, VkDeviceSize allocationLimit) {
-    if (!data || !size || size > std::numeric_limits<std::size_t>::max() || context.deviceLost() ||
+    // Buffer memory requirements cannot be smaller than the requested bytes.
+    // Reject impossible residency budgets before touching the staging cache,
+    // copying CPU data or allocating/submitting transfer commands. The actual
+    // (possibly larger) Vulkan memory requirements remain checked on creation.
+    if (!data || !size || size > allocationLimit ||
+        size > std::numeric_limits<std::size_t>::max() || context.deviceLost() ||
         destination.buffer != VK_NULL_HANDLE || destination.memory != VK_NULL_HANDLE ||
         destination.persistentMapping != nullptr) return false;
 
