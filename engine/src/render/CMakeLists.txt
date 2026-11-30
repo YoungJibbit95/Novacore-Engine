@@ -2,6 +2,7 @@
 target_sources(novacore_engine PRIVATE
     engine/src/render/Mesh.cpp
     engine/src/render/UiDrawData.cpp
+    engine/src/render/VulkanDiagnostics.cpp
     engine/src/render/VulkanUiRenderer.cpp
     engine/src/render/VulkanDirectionalShadowMap.cpp
     engine/src/render/VulkanMaterialTextures.cpp
