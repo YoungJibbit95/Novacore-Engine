@@ -75,3 +75,23 @@ CPU GLB fixture covers a raised transformed triangle, box top, occlusion,
 configurable grid and preview/commit/undo/redo yaw. Fresh hosted CI and native
 consumer/physical acceptance remain necessary. Surface scan is per preview
 frame, no BVH or large-scene performance claim.
+
+## Native transform gizmo candidate
+
+Extract editor-only transform gesture state/math into document/TransformEdit
+and viewport projection, hit testing, rotation plane queries and overlay into
+viewport/gizmos/TransformGizmo. Q/W/E/R select/translate/rotate/scale use the
+existing context-sensitive keymap; camera hold, text focus and placement own
+input first. Existing numeric inspector and schema remain. Translation has
+axis/plane handles and local/world axes; displacement uses projected screen
+basis (not exact perspective ray/plane translation). Rotation rings use a
+signed ray-plane angle and proper local/world composition with Y-X-Z Euler
+extraction; near-edge-on or clipped rings are omitted. Scale uses local axes
+(no shear) or uniform centre handle; boxes retain exact axis-aligned extents.
+Configurable increments include off. Drawn through existing screen overlay,
+with hover/active highlight; deliberately X-ray (no depth-tested handle
+occlusion). Drag snapshots original object and commits all changed components
+in one history edit; Escape restores original. Invalid scale is rejected.
+No multi-selection or collision schema change. ImGui is pinned v1.91.9b-docking;
+external ImGuizmo compatibility could not be verified in the DNS-blocked
+workspace, so no additional dependency. Native and consumer acceptance pending.

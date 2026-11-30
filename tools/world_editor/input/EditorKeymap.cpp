@@ -16,13 +16,13 @@ constexpr EditorChord rmb() { return {{K::MouseButton,3},0}; }
 constexpr std::array<std::string_view,idx(A::Count)> names{
     "camera","camera_alternate","forward","backward","left","right","up","down","boost",
     "add_box","duplicate","delete","undo","redo","redo_alternate","save","save_as","open",
-    "reload","focus","help"
+    "reload","focus","help","select_tool","translate_tool","rotate_tool","scale_tool"
 };
 constexpr std::array<EditorChord,idx(A::Count)> defaults{
     key(32),rmb(),key('W'),key('S'),key('A'),key('D'),key('E'),key('Q'),key(keyShift),
     key('B'),key('D',modCtrl),key(keyDelete),key('Z',modCtrl),key('Y',modCtrl),
     key('Z',modCtrl|modShift),key('S',modCtrl),key('S',modCtrl|modShift),key('O',modCtrl),
-    key('R',modCtrl),key('F'),key(keyF1)
+    key('R',modCtrl),key('F'),key(keyF1),key('Q'),key('W'),key('E'),key('R')
 };
 unsigned modifiers(const platform::InputSnapshot& keys) {
     unsigned result=0;
