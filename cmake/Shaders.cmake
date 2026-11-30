@@ -9,7 +9,7 @@ endif()
 
 function(novacore_configure_shaders)
     if(NOT Vulkan_FOUND OR NOT Vulkan_GLSLC_EXECUTABLE)
-        message(STATUS "NovaCore Vulkan shader compilation skipped: Vulkan SDK or glslc not available.")
+        message(WARNING "Vulkan SDK was found, but glslc was not found. Vulkan backend will run without compiled debug shaders.")
         return()
     endif()
 
@@ -38,6 +38,7 @@ function(novacore_configure_shaders)
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_shadowed.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_shadowed.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_environment.frag"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_shadowed_environment.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_geometry.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_geometry.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/ui_rect.vert"
@@ -55,6 +56,7 @@ function(novacore_configure_shaders)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_vert.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_vert.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_frag.glsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/surface_inspection.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_data.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_sampling.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_frame.glsl"

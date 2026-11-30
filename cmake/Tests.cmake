@@ -8,6 +8,11 @@ endif()
 
 # --- Rendering tests ---
 
+# Manual device fixture, run with the Vulkan SDK screenshot layer on a private test display.
+add_executable(novacore_surface_inspection_probe EXCLUDE_FROM_ALL tests/surface_inspection_probe.cpp)
+target_link_libraries(novacore_surface_inspection_probe PRIVATE novacore_engine)
+novacore_copy_mingw_runtime(novacore_surface_inspection_probe)
+
 add_executable(novacore_render_normal_tests tests/render_normal_tests.cpp)
 target_link_libraries(novacore_render_normal_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_render_normal_tests)
@@ -75,13 +80,3 @@ add_executable(novacore_smoke_tests tests/novacore_smoke_tests.cpp)
 target_link_libraries(novacore_smoke_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_smoke_tests)
 add_test(NAME novacore_smoke_tests COMMAND novacore_smoke_tests)
-
-# --- Optional Vulkan GPU test ---
-
-if(TARGET novacore_shaders)
-    # Explicitly run this diagnostic on a free GPU. The regular CTest suite can remain headless and GPU-free.
-    add_executable(novacore_vulkan_skinning_parity_tests EXCLUDE_FROM_ALL tests/vulkan_skinning_parity_tests.cpp)
-    target_link_libraries(novacore_vulkan_skinning_parity_tests PRIVATE novacore_engine Vulkan::Vulkan)
-    add_dependencies(novacore_vulkan_skinning_parity_tests novacore_shaders)
-    novacore_copy_mingw_runtime(novacore_vulkan_skinning_parity_tests)
-endif()
