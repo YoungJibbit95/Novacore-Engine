@@ -12,5 +12,10 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/VulkanBackend.cpp
     engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
     engine/src/render/vulkan/device/VulkanDeviceContext.cpp
+    engine/src/render/vulkan/pipelines/SkyPipelines.cpp
+    engine/src/render/vulkan/pipelines/ShadowPipelines.cpp
+    engine/src/render/vulkan/pipelines/WorldGeometryPipelines.cpp
+    engine/src/render/vulkan/pipelines/MeshPipelines.cpp
+    engine/src/render/vulkan/pipelines/UiPipelines.cpp
     engine/src/render/VulkanRuntime.cpp
 )

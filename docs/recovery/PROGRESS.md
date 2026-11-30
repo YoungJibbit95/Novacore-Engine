@@ -1,5 +1,11 @@
 # Recovery progress
 
+## 2026-11-30 Principal architecture — combined validation checkpoint
+
+- B2 #49 exact head `49d5d16889a4d18fc0a793a168955292c7201a86`: all hosted workflows passed; headless installed SDK consumer Windows MSVC and Ubuntu Clang (46394133820), native software Vulkan frame/lifetime/material/mesh/shadow/debug pipeline fixtures (46394133752), optional Jolt (46394133729).
+- Earlier combined editor+B1 `49c96de81013c413e0a0ca1b95fa2dab41ae8f9b`: Nemisis #68 exact consumer `e35568a76db77d5de8e7698d2bdc3587d012de02` passed native authored-world round-trip (46392726542), Jolt (46392726613), and headless/UI (46392726636).
+- Studio-forward B1 preview #51 head `d0468426f4a78ee6ce134ea3c24eea935f8cb185` retains studio optional present timing and anisotropy; native/consumer acceptance outstanding. Do not merge before coordinated review. B2 studio-specific paths, physical GPU, matched visual/timing captures and independent review remain open. Combined editor+B2 source tree uses exact parent blobs except merged documentation; consumer validation pending.
+
 ## 2026-11-30 World Editor modular extraction candidate
 
 - Baseline NovaCore `644355222ba622b6bd6d4383053d1dfb3d4d11a3`: all four main headless checks passed. The editor's 945-line translation unit is separated into an optional tool source list, app loop, session/history, file persistence, UI, viewport, platform services and existing CPU contracts.
@@ -7,6 +13,67 @@
 - Follow-up boundary cleanup makes the camera contract dependency-light, moves generic playtest path validation into `project/` and removes the hardcoded Nemisis catalog requirement from the editor. Existing project wrapper owns catalog validation. CPU contracts cover the new path helper; fresh CI required at this head.
 - No local full build or independent reviewer is available in the connector session. Head-specific engine and exact Nemisis consumer validation are required before merge. Nemisis main `46be595ea37f61154eccb38cecf7786b6e87be66` currently has only the document/persistence pin; its authored loader/launcher are on `editor/local-main-integration` at `60980b6e4cbb377b5a0e734ec83963de40444f2f`. Do not duplicate or silently merge that branch.
 
+
+## 2026-11-30 Principal architecture — checkpoint 02: B1 owner and B2 builders
+
+- Main baseline `644355222ba622b6bd6d4383053d1dfb3d4d11a3`. #45 exact head
+  `2b66d732a8e11873866faa693cfc6790e52f5882`: all engine workflows passed
+  (46389837682, 46389837711, 46389837826); Nemisis validation-only #67 head
+  `122eadf841b93f7d71923d41a241446884f67b0d` pins both to this head and passed
+  headless/UI and Jolt workflows (46390849282, 46390849365).
+- #46 enumeration bug fix `ec44fdc314697b200eb29eaee6e09af4041a3593`,
+  head `6499c2171e077ae6a91b873291e23d8b29bbba2a`:
+  checked complete Vulkan count/fill snapshots with bounded retries, actual
+  counts and failure rejection; unchanged successful selection ranking.
+  Exact test/header blobs 9fcd42fba0b6cab61d7da259dc28c403a3bd2bef and
+  3cafd6d656ed98a10c6e6d4510f40882c533c5ed passed local Clang17 C++23
+  -Werror/ASan/UBSan standalone. Engine CI all passed (46391406478,
+  46391406328, 46391406415). Driver failure injection not established.
+- #47 lifetime candidate `68d81943c6b2f17acab5f59cf61f565652db1b65`:
+  move/shutdown fix f02df590, private device owner c79f764b, added native
+  fixture. Headless MSVC/Clang, Jolt MSVC/Clang and native lavapipe editor +
+  repeated create/frame/move/recreate/shutdown validation-layer gates passed
+  (46392256941, 46392256927, 46392256949). Backend owns GPU children and
+  destroys them first; device context owns instance/surface/device, borrows
+  physical device/queues, owns debug dispatch and counters. No public API edit.
+- B2 runtime `48dfa8e2142bf165723ab96299fc1019dded1b15`, validation-gate
+  commit `bcb51987983eadfa1503978bad1edc47bbb64078`, branch
+  `architecture/renderer-b2-pipelines` stacked on #47. Moved six graphics
+  creation bodies into SkyPipelines, ShadowPipelines, WorldGeometryPipelines,
+  MeshPipelines, UiPipelines. Private shared shader ABI definitions preserved
+  verbatim (including offsets); narrow borrowed PipelineBuildTarget and explicit
+  variant/output handles, descriptor layout values, existing diagnostics.
+  Backend 4,007 -> 3,859 -> 3,668 -> 2,630 lines. Static audit matched 423
+  Vulkan state assignments and shader names. Added native material/mesh/shadow
+  inspection probe gate and independent installed dependency-light SDK consumer
+  in MSVC/Clang CI; B2 current-head results pending at this checkpoint.
+- #44 advanced during the session to `79a63a40a382a24db8027de93ba4b3bd3bc8384a`;
+  all exact-head engine workflows passed. Nemisis #66 head
+  `5872e35c6131418303484236d43183b9dc863add` pins both to that revision,
+  all four workflows including native round-trip passed. Combined validation
+  branch `architecture/integration-editor-renderer-b1` at
+  `49c96de81013c413e0a0ca1b95fa2dab41ae8f9b` contains #47 and latest #44,
+  no source conflicts (only docs reconciled). Nemisis #68 pin-only combined
+  consumer `e35568a76db77d5de8e7698d2bdc3587d012de02` pending.
+- Studio checkpoint `eab92c55c9b9f71ded5b4e9cb7748816d0278b44` still diverges
+  from ancestor fbbbfb3. 17 paths changed on both lines, four have identical
+  blobs (LocalDatagram.hpp/.cpp, SwapchainPresentSemaphores.hpp, netcode_tests).
+  Thirteen differ: AGENTS, CMake, Window.hpp/.cpp, Renderer.hpp, VulkanBackend,
+  six world/material shader files and novacore_smoke_tests. Preserve optional
+  anisotropic sampling and present-timing extension/fallback negotiation,
+  bloom/overlay render passes, compute skinning, culling/LOD, capture, GPU
+  timers and corresponding materials/shaders/tests. Do not merge a stale
+  aggregate or discard studio changes. B2's explicit render-pass/extent and
+  output handles allow these variants to join the same architecture.
+- Remaining gates: no local repository clone (sandbox DNS/network unavailable),
+  physical GPU, installed Codex skill discovery, account-wide usage reading,
+  independent reviewer or integration lead acknowledgement. Do not merge or
+  update production pins until all applicable gates pass. No matched visual
+  captures or performance claims. Next: finish B2 native/current-head CI,
+  reconcile studio device and shader/pipeline changes on an isolated candidate,
+  validate both exact game consumers, independent review, integrate #45 -> #46
+  -> #47 -> B2 and #44 in coordinated order, then update both game pins to
+  integrated revisions. B3 swapchain only after shared baseline and B2 gates.
 
 ## 2026-11-30 Principal architecture — renderer B1 capability discovery candidate
 
