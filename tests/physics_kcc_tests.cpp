@@ -85,6 +85,14 @@ void testDeterministicCornerManifold() {
         "corner resolution is independent of collider insertion order");
 }
 
+void traceSweep(std::string_view name, const novacore::physics::CharacterSweepResult& result) {
+    std::cout << "KCC_TRACE " << name << ' ' << result.contactHash << ' ' << result.resolve.contactHash
+              << ' ' << std::hexfloat << result.resolve.position.x << ' ' << result.resolve.position.y
+              << ' ' << result.resolve.position.z << ' ' << result.firstHitFraction << ' '
+              << result.stepHeight << std::defaultfloat << ' ' << result.hitColliderId << ' '
+              << result.resolve.groundColliderId << ' ' << result.hit << ' ' << result.stepped << '\n';
+}
+
 void testRoundedCornerSweep() {
     using namespace novacore::physics;
     PhysicsWorld world;
@@ -99,6 +107,7 @@ void testRoundedCornerSweep() {
     query.enableGroundSnap = false;
     query.enableStepUp = false;
     const auto sweep = world.sweepCharacter(query);
+    traceSweep("rounded", sweep);
     expect(sweep.hit, "high speed capsule sweep catches a rounded AABB corner");
     expect(sweep.hitColliderId == "small_block", "rounded corner sweep reports collider id");
     expect(sweep.hitNormal.x < -0.60F && sweep.hitNormal.z < -0.60F,
@@ -139,6 +148,8 @@ void testStepClearanceAndTelemetry() {
         "step-up reports deterministic rise height");
 
     const auto blockedStep = makeStepWorld(true).sweepCharacter(query);
+    traceSweep("clear-step", clearStep);
+    traceSweep("blocked-step", blockedStep);
     expect(!blockedStep.stepped, "low ceiling rejects step-up without capsule clearance");
     expect(blockedStep.hit, "rejected step remains a blocking sweep");
     expect(blockedStep.resolve.position.z < clearStep.resolve.position.z - 0.30F,
@@ -161,6 +172,7 @@ void testUnwalkableSlopeBlocksClimb() {
     query.enableGroundSnap = false;
     query.enableStepUp = false;
     const auto sweep = world.sweepCharacter(query);
+    traceSweep("slope", sweep);
     expect(sweep.hit, "unwalkable slope blocks an uphill capsule sweep");
     expect(sweep.hitColliderId == "steep_ramp", "steep slope reports ramp collider");
     expect(!sweep.sweepContacts.empty() && !sweep.sweepContacts.front().walkable,
@@ -204,6 +216,8 @@ void testMovingSupportIntegrationAndJumpInheritance() {
     CharacterMotorInput jump{};
     jump.jumpPressed = true;
     const auto jumpStep = stepCharacterMotor(world, state, jump, config, dt);
+    std::cout << "KCC_TRACE support " << hashCharacterMotorState(state) << ' '
+              << hashCharacterMotorState(jumpStep.state) << ' ' << carriedTicks << ' ' << contactTicks << '\n';
     expect(jumpStep.jumped, "character jumps from moving support");
     expect(jumpStep.state.velocity.x > 0.75F, "jump inherits horizontal support velocity");
     expect(jumpStep.state.velocity.y > config.jumpSpeed - (config.gravity * dt) + 0.05F,
@@ -274,6 +288,35 @@ void testLandingSnapAndReplayDeterminism() {
     expect(first.maximumContactCount > 0U, "replay aggregates contact manifold telemetry");
 }
 
+void testWallAndMantleProbeQueries() {
+    using namespace novacore::physics;
+    for (bool reverse : {false, true}) {
+        PhysicsWorld world;
+        const StaticCollider a{"a_wall", SurfaceKind::WallRun, {1,1,0}, {0.1F,1,2}, true};
+        const StaticCollider b{"b_wall", SurfaceKind::WallRun, {1,1,0}, {0.1F,1,2}, true};
+        world.addStaticCollider(reverse ? b : a);
+        world.addStaticCollider(reverse ? a : b);
+        const auto wall = world.probeWall({});
+        expect(wall.hit && wall.colliderId == "a_wall" && wall.normal.x < -0.99F,
+               "wall probe uses stable ID tie-break and outward normal");
+        std::cout << "KCC_TRACE wall-" << reverse << ' ' << wall.colliderId << ' ' << std::hexfloat
+                  << wall.distance << ' ' << wall.normal.x << ' ' << wall.normal.z
+                  << std::defaultfloat << ' ' << wall.hit << '\n';
+    }
+    PhysicsWorld world;
+    world.addStaticCollider({"mantle_ledge", SurfaceKind::Ledge, {0,0.5F,1.3F}, {0.9F,0.5F,0.4F}, true});
+    const auto mantle = world.probeMantle({});
+    expect(mantle.hit && mantle.colliderId == "mantle_ledge" && near(mantle.targetPosition.y, 1.0F),
+           "mantle probe selects authored ledge and top surface");
+    world.addStaticCollider({"low_ceiling", SurfaceKind::Wall, {0,1.8F,1.3F}, {0.9F,0.2F,0.5F}, true});
+    const auto blocked = world.probeMantle({});
+    expect(!blocked.hit, "mantle rejects occupied landing clearance");
+    std::cout << "KCC_TRACE mantle " << mantle.colliderId << ' ' << std::hexfloat
+              << mantle.distance << ' ' << mantle.targetPosition.x << ' ' << mantle.targetPosition.y
+              << ' ' << mantle.targetPosition.z << ' ' << mantle.normal.z << std::defaultfloat
+              << ' ' << mantle.hit << ' ' << blocked.hit << '\n';
+}
+
 void testCoyoteTimeAndJumpBuffer() {
     using namespace novacore::physics;
     PhysicsWorld world;
@@ -338,6 +381,7 @@ void testAuthoredOnlyCollision() {
     sweep.startPosition = {0, 2, 0};
     sweep.desiredDisplacement = {0, -3, 0};
     result = world.sweepCharacter(sweep);
+    traceSweep("authored-ground", result);
     expect(result.resolve.grounded && result.resolve.groundColliderId == "authored-floor" &&
         near(result.resolve.position.y, 0, 0.01F), "authored floor supports player");
     world.clearStaticColliders();
@@ -356,6 +400,7 @@ int main() {
     testMovingSupportIntegrationAndJumpInheritance();
     testLandingSnapAndReplayDeterminism();
     testCoyoteTimeAndJumpBuffer();
+    testWallAndMantleProbeQueries();
     testAuthoredOnlyCollision();
     if (failures != 0) {
         std::cerr << failures << " physics KCC test(s) failed\n";
