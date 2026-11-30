@@ -4,14 +4,50 @@
 #include "../device/VulkanDeviceContext.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "VulkanMemoryType.hpp"
+#include "TransferCompletion.hpp"
 #include "../../VulkanDiagnostics.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <cstddef>
 #include <cstring>
+#include <cstdio>
+#include <exception>
 #include <optional>
 
 namespace novacore::render::detail {
+namespace {
+
+// No throwing logging or allocation after a submission may be pending.
+void logTransferFailure(const char* operation, VkResult result) noexcept {
+    std::fprintf(stderr, "%s returned %d\n", operation, static_cast<int>(result));
+}
+bool bufferOperationOk(VulkanDeviceContext& context, VkResult result, const char* operation) noexcept {
+    if (result == VK_SUCCESS) return true;
+    if (result == VK_ERROR_DEVICE_LOST) context.markDeviceLost();
+    logTransferFailure(operation, result);
+    return false;
+}
+
+[[nodiscard]] TransferSubmission classifySubmission(VkResult result) noexcept {
+    switch (result) {
+    case VK_SUCCESS: return TransferSubmission::Accepted;
+    case VK_ERROR_OUT_OF_HOST_MEMORY:
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+        // Vulkan guarantees these submission failures leave referenced state unchanged.
+        return TransferSubmission::Rejected;
+    case VK_ERROR_DEVICE_LOST: return TransferSubmission::DeviceLost;
+    default: return TransferSubmission::Unknown;
+    }
+}
+
+[[nodiscard]] TransferWait classifyWait(VkResult result) noexcept {
+    if (result == VK_SUCCESS) return TransferWait::Complete;
+    if (result == VK_ERROR_DEVICE_LOST) return TransferWait::DeviceLost;
+    return TransferWait::Unknown;
+}
+
+} // namespace
+
 void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
     if (buffer.persistentMapping != nullptr) {
         vkUnmapMemory(deviceContext.device(), buffer.memory);
@@ -35,6 +71,7 @@ void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
     VkMemoryPropertyFlags properties,
     GpuBuffer& outBuffer,
     VkDeviceSize allocationLimit) {
+    if (deviceContext.deviceLost()) return false;
     if (size == 0) {
         core::logWarning("render", "Refusing to create zero-byte Vulkan buffer");
         return false;
@@ -46,7 +83,7 @@ void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
     bufferInfo.usage = usage;
     bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    if (!vkOk(vkCreateBuffer(deviceContext.device(), &bufferInfo, nullptr, &outBuffer.buffer), "vkCreateBuffer")) {
+    if (!bufferOperationOk(deviceContext, vkCreateBuffer(deviceContext.device(), &bufferInfo, nullptr, &outBuffer.buffer), "vkCreateBuffer")) {
         return false;
     }
     deviceContext.setObjectName(vulkanObjectHandle(outBuffer.buffer), VK_OBJECT_TYPE_BUFFER, "NovaCore GPU Buffer");
@@ -69,12 +106,12 @@ void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
     allocateInfo.allocationSize = memoryRequirements.size;
     allocateInfo.memoryTypeIndex = *memoryType;
 
-    if (!vkOk(vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &outBuffer.memory), "vkAllocateMemory(buffer)")) {
+    if (!bufferOperationOk(deviceContext, vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &outBuffer.memory), "vkAllocateMemory(buffer)")) {
         destroyGpuBuffer(deviceContext, outBuffer);
         return false;
     }
     deviceContext.setObjectName(vulkanObjectHandle(outBuffer.memory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore GPU Buffer Memory");
-    if (!vkOk(vkBindBufferMemory(deviceContext.device(), outBuffer.buffer, outBuffer.memory, 0), "vkBindBufferMemory")) {
+    if (!bufferOperationOk(deviceContext, vkBindBufferMemory(deviceContext.device(), outBuffer.buffer, outBuffer.memory, 0), "vkBindBufferMemory")) {
         destroyGpuBuffer(deviceContext, outBuffer);
         return false;
     }
@@ -85,8 +122,9 @@ void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
 }
 
 [[nodiscard]] bool writeHostVisibleGpuBuffer(VulkanDeviceContext& deviceContext, const void* data, VkDeviceSize size, const GpuBuffer& buffer) {
+    if (deviceContext.deviceLost()) return false;
     void* mapped = nullptr;
-    if (!vkOk(vkMapMemory(deviceContext.device(), buffer.memory, 0, size, 0, &mapped), "vkMapMemory")) {
+    if (!bufferOperationOk(deviceContext, vkMapMemory(deviceContext.device(), buffer.memory, 0, size, 0, &mapped), "vkMapMemory")) {
         return false;
     }
 
@@ -104,14 +142,14 @@ namespace {
     allocateInfo.commandBufferCount = 1;
 
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
-    if (!vkOk(vkAllocateCommandBuffers(deviceContext.device(), &allocateInfo, &commandBuffer), "vkAllocateCommandBuffers(singleTime)")) {
+    if (!bufferOperationOk(deviceContext, vkAllocateCommandBuffers(deviceContext.device(), &allocateInfo, &commandBuffer), "vkAllocateCommandBuffers(singleTime)")) {
         return std::nullopt;
     }
 
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (!vkOk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "vkBeginCommandBuffer(singleTime)")) {
+    if (!bufferOperationOk(deviceContext, vkBeginCommandBuffer(commandBuffer, &beginInfo), "vkBeginCommandBuffer(singleTime)")) {
         vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
         return std::nullopt;
     }
@@ -119,7 +157,7 @@ namespace {
 }
 
 [[nodiscard]] bool endSingleTimeCommands(VulkanDeviceContext& deviceContext, VkCommandPool commandPool, VkCommandBuffer commandBuffer) {
-    if (!vkOk(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer(singleTime)")) {
+    if (!bufferOperationOk(deviceContext, vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer(singleTime)")) {
         vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
         return false;
     }
@@ -129,12 +167,25 @@ namespace {
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &commandBuffer;
 
-    const bool submitted = vkOk(vkQueueSubmit(deviceContext.graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE), "vkQueueSubmit(singleTime)");
-    if (submitted) {
-        (void)vkQueueWaitIdle(deviceContext.graphicsQueue());
+    // The render thread exclusively accesses this queue and command pool.
+    // Do not introduce a worker submitter without a shared synchronization contract.
+    const auto submitted = vkQueueSubmit(deviceContext.graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+    if (submitted != VK_SUCCESS) logTransferFailure("vkQueueSubmit(singleTime)", submitted);
+    const auto outcome = resolveTransferSubmission(classifySubmission(submitted), [&]() noexcept {
+        const auto result = vkQueueWaitIdle(deviceContext.graphicsQueue());
+        if (result != VK_SUCCESS) logTransferFailure("vkQueueWaitIdle(singleTime)", result);
+        return classifyWait(result);
+    });
+    if (!transferMayRetire(outcome)) {
+        // The caller still owns both allocations. Never unwind through their
+        // destruction or free the potentially pending command buffer.
+        std::fputs("Fatal: Vulkan buffer transfer completion unconfirmed after three waits; retaining resources and terminating.\n",
+                   stderr);
+        std::terminate();
     }
+    if (outcome == TransferOutcome::DeviceLost) deviceContext.markDeviceLost();
     vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-    return submitted;
+    return transferMayPublish(outcome);
 }
 
 [[nodiscard]] bool copyBuffer(VulkanDeviceContext& deviceContext, VkCommandPool commandPool, VkBuffer source, VkBuffer destination, VkDeviceSize size, bool computeInput) {
@@ -168,7 +219,10 @@ namespace {
     VkBufferUsageFlags finalUsage,
     GpuBuffer& outBuffer,
     VkDeviceSize allocationLimit) {
+    if (deviceContext.deviceLost() || outBuffer.buffer != VK_NULL_HANDLE ||
+        outBuffer.memory != VK_NULL_HANDLE || outBuffer.persistentMapping != nullptr) return false;
     GpuBuffer staging{};
+    GpuBuffer destination{};
     if (!createGpuBuffer(deviceContext, 
             size,
             VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -186,18 +240,20 @@ namespace {
             size,
             finalUsage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-            outBuffer, allocationLimit)) {
+            destination, allocationLimit)) {
         destroyGpuBuffer(deviceContext, staging);
         return false;
     }
 
-    const bool copied = copyBuffer(deviceContext, commandPool, staging.buffer, outBuffer.buffer, size,
+    const bool copied = copyBuffer(deviceContext, commandPool, staging.buffer, destination.buffer, size,
                                    (finalUsage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0);
+    // copyBuffer returns only after confirmed retirement or device loss.
     destroyGpuBuffer(deviceContext, staging);
     if (!copied) {
-        destroyGpuBuffer(deviceContext, outBuffer);
+        destroyGpuBuffer(deviceContext, destination);
         return false;
     }
+    outBuffer = destination; // transfer explicit ownership only on completion
     return true;
 }
 } // namespace novacore::render::detail

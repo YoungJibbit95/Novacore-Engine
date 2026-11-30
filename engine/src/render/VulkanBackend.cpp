@@ -7,6 +7,7 @@
 #include "vulkan/presentation/VulkanSwapchain.hpp"
 #include "vulkan/presentation/VulkanRenderTargets.hpp"
 #include "vulkan/resources/VulkanBufferOperations.hpp"
+#include "vulkan/resources/TransferCompletion.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -34,6 +35,7 @@
 #include <cstdint>
 #include <cctype>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1391,7 +1393,7 @@ struct VulkanBackend::Impl final {
         }
 
         std::size_t processed = 0;
-        while (!pendingMeshUploads.empty() && processed < maxUploadsPerFrame) {
+        while (!pendingMeshUploads.empty() && processed < maxUploadsPerFrame && !deviceContext.deviceLost()) {
             auto upload = pendingMeshUploads.front();
             pendingMeshUploads.erase(pendingMeshUploads.begin());
             (void)uploadMeshResource(upload);
@@ -2379,7 +2381,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     impl_->clearColor = frame.clearColor;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE || impl_->swapchainResources.handle() == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE || impl_->swapchainResources.handle() == VK_NULL_HANDLE) {
         return;
     }
     auto& timings = impl_->cpuTimings;
@@ -2430,6 +2432,12 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->gpuTimers.retire(impl_->deviceContext.device(), impl_->currentFrame);
         impl_->processDeferredMeshDestroys();
         impl_->processMeshUploadQueue(32);
+        if (impl_->deviceContext.deviceLost()) {
+            impl_->isReady = false;
+            impl_->frameActive = false;
+            ++impl_->skippedFrameCount;
+            return;
+        }
         impl_->processDynamicMeshUpdates();
         impl_->prepareDirectionalShadows(frame);
         impl_->prepareMaterialTextures(frame);
@@ -2480,7 +2488,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
 
 void VulkanBackend::endFrame() {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || !impl_->frameActive) {
+    if (!ready() || !impl_->frameActive) {
         return;
     }
     auto& timings = impl_->cpuTimings;
@@ -2566,7 +2574,7 @@ void VulkanBackend::endFrame() {
 
 void VulkanBackend::registerMeshResource(const MeshResourceView& resource) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
     impl_->registerMeshResource(resource);
@@ -2579,7 +2587,7 @@ bool VulkanBackend::updateMeshResourceVertices(
     MeshResourceHandle handle,
     const assets::GltfMeshData& meshData) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return false;
     }
     return impl_->queueDynamicMeshUpdate(handle, meshData);
@@ -2592,7 +2600,7 @@ bool VulkanBackend::updateMeshResourceVertices(
 
 bool VulkanBackend::supportsGpuSkinning() const {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->skinning.ensure(impl_->deviceContext);
+    return ready() && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->skinning.ensure(impl_->deviceContext);
 #else
     return false;
 #endif
@@ -2601,7 +2609,7 @@ bool VulkanBackend::supportsGpuSkinning() const {
 bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::size_t skinIndex,
                                               std::span<const animation::Mat4> palette) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    return impl_->isReady && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
+    return ready() && impl_->deviceContext.device() != VK_NULL_HANDLE && impl_->queueSkinnedMeshUpdate(handle, skinIndex, palette);
 #else
     (void)handle;
     (void)skinIndex;
@@ -2612,7 +2620,7 @@ bool VulkanBackend::updateSkinnedMeshResource(MeshResourceHandle handle, std::si
 
 void VulkanBackend::releaseMeshResource(MeshResourceHandle handle) {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    if (!impl_->isReady || impl_->deviceContext.device() == VK_NULL_HANDLE) {
+    if (!ready() || impl_->deviceContext.device() == VK_NULL_HANDLE) {
         return;
     }
     impl_->releaseMeshResource(handle);
@@ -2664,7 +2672,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastUiRectCount = impl_->lastUiRectCount;
     stats.lastUiLineCount = impl_->lastUiLineCount;
     stats.lastUiTextCount = impl_->lastUiTextCount;
-    stats.swapchainReady = impl_->isReady && impl_->swapchainResources.handle() != VK_NULL_HANDLE;
+    stats.swapchainReady = ready() && impl_->swapchainResources.handle() != VK_NULL_HANDLE;
     stats.debugLabelsAvailable = impl_->deviceContext.debugLabelsAvailable();
     stats.materialTexturesReady = impl_->materialTexturesReady;
     stats.residentMaterialImageCount = impl_->materialTextureOwner.residentImageCount();
@@ -2692,12 +2700,20 @@ void VulkanBackend::shutdown() {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     if (impl_->deviceContext.device() != VK_NULL_HANDLE) {
         impl_->materialTextureOwner.finishPendingUpload();
-        const auto completion = vkDeviceWaitIdle(impl_->deviceContext.device());
-        if (completion != VK_SUCCESS && completion != VK_ERROR_DEVICE_LOST) {
-            std::fprintf(stderr, "Vulkan device idle during shutdown returned %d\n", static_cast<int>(completion));
+        const auto completion = detail::awaitTransferCompletion([&]() noexcept {
+            const auto result = vkDeviceWaitIdle(impl_->deviceContext.device());
+            if (result == VK_SUCCESS) return detail::TransferWait::Complete;
+            if (result == VK_ERROR_DEVICE_LOST) return detail::TransferWait::DeviceLost;
+            std::fprintf(stderr, "Vulkan device idle during shutdown returned %d\n", static_cast<int>(result));
+            return detail::TransferWait::Unknown;
+        });
+        if (completion == detail::TransferWait::Unknown) {
+            std::fputs("Fatal: Vulkan device completion unconfirmed at shutdown; retaining GPU children and terminating.\n", stderr);
+            std::terminate();
         }
+        if (completion == detail::TransferWait::DeviceLost) impl_->deviceContext.markDeviceLost();
         if (impl_->frameCapture) {
-            impl_->frameCapture->finish(completion == VK_SUCCESS);
+            impl_->frameCapture->finish(completion == detail::TransferWait::Complete && !impl_->deviceContext.deviceLost());
             for (auto& buffer : impl_->frameCapture->buffers) detail::destroyGpuBuffer(impl_->deviceContext, buffer);
             impl_->frameCapture.reset();
         }
@@ -2780,7 +2796,11 @@ void VulkanBackend::shutdown() {
 }
 
 bool VulkanBackend::ready() const {
-    return impl_->isReady;
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    return impl_ && impl_->isReady && !impl_->deviceContext.deviceLost();
+#else
+    return impl_ && impl_->isReady;
+#endif
 }
 
 std::string_view VulkanBackend::deviceName() const {

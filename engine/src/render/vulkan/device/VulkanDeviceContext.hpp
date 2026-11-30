@@ -34,6 +34,8 @@ public:
     [[nodiscard]] VkSurfaceKHR surface() const { return surface_; }
     [[nodiscard]] VkPhysicalDevice physicalDevice() const { return physicalDevice_; }
     [[nodiscard]] VkDevice device() const { return device_; }
+    [[nodiscard]] bool deviceLost() const noexcept { return deviceLost_; }
+    void markDeviceLost() noexcept { deviceLost_ = true; }
     [[nodiscard]] bool materialSamplerAnisotropyEnabled() const { return materialSamplerAnisotropyEnabled_; }
     [[nodiscard]] VkQueue graphicsQueue() const { return graphicsQueue_; }
     [[nodiscard]] VkQueue presentQueue() const { return presentQueue_; }
@@ -60,6 +62,7 @@ private:
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     bool materialSamplerAnisotropyEnabled_ = false;
     VkDevice device_ = VK_NULL_HANDLE;
+    bool deviceLost_ = false;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
     VkQueue presentQueue_ = VK_NULL_HANDLE;
     std::uint32_t graphicsFamily_ = 0;

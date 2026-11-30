@@ -229,6 +229,7 @@ void VulkanDeviceContext::shutdown() {
     }
     physicalDevice_ = VK_NULL_HANDLE;
     materialSamplerAnisotropyEnabled_ = false;
+    deviceLost_ = false;
     graphicsQueue_ = VK_NULL_HANDLE;
     presentQueue_ = VK_NULL_HANDLE;
     graphicsFamily_ = 0;
