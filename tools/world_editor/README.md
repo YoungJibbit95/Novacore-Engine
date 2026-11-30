@@ -173,3 +173,36 @@ map, context router, camera and document command paths without SDL/Vulkan.
 Native software CI still runs the existing startup smoke; the consumer
 round-trip exercises the real editor with these bindings. Physical GPU,
 HiDPI and human visual/interaction acceptance remain separate.
+
+
+## Optional NovaCore Studio docking shell
+
+The first Studio UI increment is opt-in. Configure the existing editor target
+with -DNOVACORE_EDITOR_IMGUI=ON (native SDL3/Vulkan/glslc required), then use
+--studio-ui in addition to the existing map/game/keymap arguments. The old
+bitmap UI remains the default while the new interaction path is validated.
+The pinned Dear ImGui docking dependency is linked only to the editor.
+See ui/studio/THIRD_PARTY.md.
+
+    cmake --preset windows-msvc-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON -DNOVACORE_REQUIRE_EDITOR_NATIVE=ON -DNOVACORE_EDITOR_IMGUI=ON
+    cmake --build --preset windows-msvc-debug --target novacore_world_editor
+    .\build\windows-msvc-debug\Debug\novacore_world_editor.exe --studio-ui
+
+Pass --studio-layout <personal.ini> to explicitly enable layout persistence
+(the parent directory must already exist; the specified file may be replaced).
+Without this flag the editor does not write ImGui settings. File/Edit/View
+menus, dock layout reset, searchable/clipped hierarchy, numeric position/half
+size fields, collision checkbox, real Add Box/Duplicate/Delete, status and Play
+Map share the existing session and command APIs. Space/RMB navigation and
+the existing configurable shortcuts remain; active UI fields/popups suppress
+scene input. The existing renderer draws the world behind a transparent
+central docking region. This is not a separate render target: camera
+projection still spans the framebuffer, and only the visible dock region is
+interactive. No fake workspace tabs, GLB thumbnails, rotation/scale gizmos,
+animation or rigging tools are presented as implemented.
+
+--studio-smoke runs the actual renderer until three successful frames with
+the real UI geometry submission and reports NOVACORE_STUDIO_READY. The
+native CI job runs both old and new smoke profiles plus the adapter contract.
+Physical-GPU visual acceptance, manual dock/HiDPI/IME tests and full new
+UI-to-game interaction are separate required gates.

@@ -33,13 +33,13 @@ void EditorControls::suspend(platform::Window& window,EditorSession& e,const ren
 void EditorControls::update(platform::Window& window,EditorSession& e,render::RenderCamera3D& camera,
     const render::RenderCamera3D& shownCamera,const NativeInput& n,
     const platform::InputSnapshot& keys,const Layout& layout,
-    bool available,unsigned shownWidth,unsigned shownHeight,float dt) {
+    bool available,unsigned shownWidth,unsigned shownHeight,float dt,EditorUiCapture ui) {
     if (captured_&&!n.relative) { routing_.stop(); release(window,camera); }
-    const bool valid=available&&n.focused&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight&&
+    const bool valid=available&&!ui.keyboardBlocked&&n.focused&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight&&
                      shownWidth==n.pixelWidth&&shownHeight==n.pixelHeight;
     const float mx=n.width?n.mouseX*static_cast<float>(n.pixelWidth)/static_cast<float>(n.width):0;
     const float my=n.height?n.mouseY*static_cast<float>(n.pixelHeight)/static_cast<float>(n.height):0;
-    const InputContext context{valid,valid&&layout.viewport().contains(mx,my),n.left,
+    const InputContext context{valid,valid&&!ui.pointerBlocked&&layout.viewport().contains(mx,my),n.left,
         e.numericRow.has_value(),e.drag.has_value(),help_};
     const auto intent=routing_.update(bindings_,keys,context);
     if (intent.dragCancel) e.finishDrag(true);
@@ -68,8 +68,9 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (intent.dragFinish) e.finishDrag(false);
     if (intent.numeric) numericInput(e,keys);
     if (intent.deselect) e.select({});
-    if (intent.click) {
-        if (!clickPanels(e,layout,mx,my) && !hitAxis(e,shownCamera,layout,mx,my)) {
+    if (intent.click && !ui.pointerBlocked) {
+        const bool sceneClick=ui.legacyPanels?!clickPanels(e,layout,mx,my):layout.viewport().contains(mx,my);
+        if (sceneClick && !hitAxis(e,shownCamera,layout,mx,my)) {
             auto hit=pick(e.doc,shownCamera,shownWidth,shownHeight,mx,my);
             e.select(hit?hit->objectId:std::string{});
         }

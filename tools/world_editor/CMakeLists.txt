@@ -31,8 +31,29 @@ target_include_directories(novacore_world_editor PRIVATE "${CMAKE_CURRENT_LIST_D
 target_link_libraries(novacore_world_editor PRIVATE Novacore::Engine)
 novacore_copy_mingw_runtime(novacore_world_editor)
 
+option(NOVACORE_EDITOR_IMGUI "Build the optional native docked Studio UI candidate" OFF)
+target_compile_definitions(novacore_world_editor PRIVATE NOVACORE_EDITOR_IMGUI=$<BOOL:${NOVACORE_EDITOR_IMGUI}>)
+if(NOVACORE_EDITOR_IMGUI)
+    if(NOT NOVACORE_HAS_SDL3 OR NOT NOVACORE_HAS_VULKAN OR NOT Vulkan_GLSLC_EXECUTABLE)
+        message(FATAL_ERROR "Studio UI requires native SDL3, Vulkan and glslc")
+    endif()
+    include("${CMAKE_CURRENT_LIST_DIR}/ui/studio/ImGui.cmake")
+    target_sources(novacore_world_editor PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDrawData.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioTheme.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDockLayout.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioPanels.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioUi.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/platform/StudioEventQueue.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/tests/StudioUiContracts.cpp"
+    )
+endif()
+
 if(NOVACORE_BUILD_TESTS)
     add_test(NAME novacore_world_editor_cpu COMMAND novacore_world_editor --self-test)
     add_test(NAME novacore_world_editor_help COMMAND novacore_world_editor --help)
     add_test(NAME novacore_world_editor_input COMMAND novacore_world_editor --input-test)
+    if(NOVACORE_EDITOR_IMGUI)
+        add_test(NAME novacore_world_editor_studio_ui COMMAND novacore_world_editor --studio-ui-test)
+    endif()
 endif()
