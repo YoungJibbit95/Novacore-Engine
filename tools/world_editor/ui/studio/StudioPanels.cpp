@@ -198,6 +198,11 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    if (preview) {
+        ImGui::SameLine();
+        if (ImGui::Button("Assets")) ImGui::SetWindowFocus("Asset Browser");
+        probeStudioWidget(state,"asset-browser");
+    }
     if (preview&&preview->active()) {
         ImGui::SameLine();
         if (ImGui::Button("Return to Map")) preview->close();

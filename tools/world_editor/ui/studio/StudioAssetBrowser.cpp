@@ -38,6 +38,12 @@ void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,
                 if (ImGui::Selectable(tag.c_str(),state.tag==tag)) state.tag=tag;
             ImGui::EndCombo();
         }
+        ImGui::SameLine();
+        const auto* selected=browser.find(state.selected);
+        ImGui::BeginDisabled(!selected||selected->kind!=assets::AssetKind::Mesh||selected->cookedPath.empty());
+        if (ImGui::Button("Preview mesh")&&selected) (void)preview.open(browser,selected->id);
+        probeStudioWidget(probes,"asset-preview");
+        ImGui::EndDisabled();
         const std::optional<assets::AssetKind> kind=state.kind==0?std::nullopt:
             std::optional<assets::AssetKind>{kinds[static_cast<std::size_t>(state.kind-1)]};
         const auto matches=browser.filter(state.search.data(),kind,state.tag);
@@ -64,10 +70,6 @@ void drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,
                 const auto file=item->cookedPath.filename().u8string();
                 const std::string filename(file.begin(),file.end());
                 ImGui::TextWrapped("%s",filename.empty()?"No cooked file":filename.c_str());
-                ImGui::BeginDisabled(item->kind!=assets::AssetKind::Mesh||item->cookedPath.empty());
-                if (ImGui::Button("Preview mesh")) (void)preview.open(browser,item->id);
-                probeStudioWidget(probes,"asset-preview");
-                ImGui::EndDisabled();
             } else ImGui::TextWrapped("Select a catalog asset to inspect it.");
             if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());
             if (preview.active()) {
