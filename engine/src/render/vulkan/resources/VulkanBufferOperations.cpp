@@ -1,4 +1,5 @@
 #include "VulkanBufferOperations.hpp"
+#include "TransferCompletion.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../device/VulkanDeviceContext.hpp"
@@ -10,6 +11,8 @@
 #include <cstddef>
 #include <cstring>
 #include <optional>
+#include <cstdio>
+#include <exception>
 
 namespace novacore::render::detail {
 void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
@@ -129,12 +132,28 @@ namespace {
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &commandBuffer;
 
-    const bool submitted = vkOk(vkQueueSubmit(deviceContext.graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE), "vkQueueSubmit(singleTime)");
-    if (submitted) {
-        (void)vkQueueWaitIdle(deviceContext.graphicsQueue());
+    // The renderer serializes all access to this borrowed graphics queue and
+    // command pool on its render thread. Do not move this path to a worker.
+    const auto submission = vkQueueSubmit(deviceContext.graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+    if (!vkOk(submission, "vkQueueSubmit(singleTime)")) {
+        vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
+        return false;
+    }
+
+    const auto completion = confirmTransfer([&] {
+        const auto result = vkQueueWaitIdle(deviceContext.graphicsQueue());
+        if (result == VK_SUCCESS) return TransferResult::Complete;
+        (void)vkOk(result, "vkQueueWaitIdle(singleTime)");
+        return result == VK_ERROR_DEVICE_LOST ? TransferResult::DeviceLost : TransferResult::Unconfirmed;
+    });
+    if (completion == TransferResult::Unconfirmed) {
+        // Match the material upload terminal policy. Unwinding would allow
+        // the caller to destroy staging and destination while still pending.
+        std::fputs("Fatal: buffer transfer completion unconfirmed; retaining resources and terminating.\n", stderr);
+        std::terminate();
     }
     vkFreeCommandBuffers(deviceContext.device(), commandPool, 1, &commandBuffer);
-    return submitted;
+    return completion == TransferResult::Complete;
 }
 
 [[nodiscard]] bool copyBuffer(VulkanDeviceContext& deviceContext, VkCommandPool commandPool, VkBuffer source, VkBuffer destination, VkDeviceSize size, bool computeInput) {

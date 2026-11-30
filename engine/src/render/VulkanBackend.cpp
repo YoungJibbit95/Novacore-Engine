@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <cctype>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -2694,7 +2695,8 @@ void VulkanBackend::shutdown() {
         impl_->materialTextureOwner.finishPendingUpload();
         const auto completion = vkDeviceWaitIdle(impl_->deviceContext.device());
         if (completion != VK_SUCCESS && completion != VK_ERROR_DEVICE_LOST) {
-            std::fprintf(stderr, "Vulkan device idle during shutdown returned %d\n", static_cast<int>(completion));
+            std::fprintf(stderr, "Fatal: Vulkan device idle during shutdown returned %d; retaining pending resources.\n", static_cast<int>(completion));
+            std::terminate();
         }
         if (impl_->frameCapture) {
             impl_->frameCapture->finish(completion == VK_SUCCESS);
