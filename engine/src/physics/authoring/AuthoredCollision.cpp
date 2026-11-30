@@ -1,5 +1,6 @@
 #include "novacore/physics/AuthoredCollision.hpp"
 #include "novacore/world/WorldDocument.hpp"
+#include "../character/BoxYawFrame.hpp"
 
 #include <cmath>
 #include <unordered_set>
@@ -86,8 +87,13 @@ std::optional<std::string> buildAuthoredMeshBoxColliders(
         std::abs(object.position.y) > world::kWorldCoordinateLimit ||
         std::abs(object.position.z) > world::kWorldCoordinateLimit) return "Invalid mesh position";
     int pitch = 0, yaw = 0, roll = 0;
-    if (!quarterTurns(mesh->rotationDegrees.x, pitch) || !quarterTurns(mesh->rotationDegrees.y, yaw) ||
-        !quarterTurns(mesh->rotationDegrees.z, roll)) return "Non-orthogonal authored collision rotation is unsupported";
+    const bool orthogonal = quarterTurns(mesh->rotationDegrees.x, pitch) &&
+        quarterTurns(mesh->rotationDegrees.y, yaw) && quarterTurns(mesh->rotationDegrees.z, roll);
+    if (!orthogonal && (mesh->rotationDegrees.x != 0.0F || mesh->rotationDegrees.z != 0.0F ||
+        !std::isfinite(mesh->rotationDegrees.y) || std::abs(mesh->rotationDegrees.y) > 360.0F))
+        return "Non-orthogonal pitch/roll authored collision is unsupported";
+    const float boxYaw = orthogonal ? 0.0F : mesh->rotationDegrees.y;
+    const detail::character::BoxYawFrame yawFrame(boxYaw);
     if (proxies.empty() || proxies.size() > 256) return "Explicit box proxy count must be 1..256";
 
     std::vector<StaticCollider> candidate;
@@ -101,12 +107,18 @@ std::optional<std::string> buildAuthoredMeshBoxColliders(
             !finite(proxy.localCenter) || !finite(proxy.localHalfExtents) ||
             proxy.localHalfExtents.x <= 0.0F || proxy.localHalfExtents.y <= 0.0F ||
             proxy.localHalfExtents.z <= 0.0F) return "Unsupported authored box shape or dimensions";
-        const auto center = object.position + rotate(componentProduct(proxy.localCenter, mesh->scale), pitch, yaw, roll);
-        const auto orientedHalf = rotate(componentProduct(proxy.localHalfExtents, mesh->scale), pitch, yaw, roll);
+        const auto offset = componentProduct(proxy.localCenter, mesh->scale);
+        const auto scaledHalf = componentProduct(proxy.localHalfExtents, mesh->scale);
+        const auto center = object.position + (orthogonal ? rotate(offset, pitch, yaw, roll) : yawFrame.worldVector(offset));
+        const auto orientedHalf = orthogonal ? rotate(scaledHalf, pitch, yaw, roll) : scaledHalf;
         const math::Vec3 half{std::abs(orientedHalf.x), std::abs(orientedHalf.y), std::abs(orientedHalf.z)};
-        if (!fitsAxis(center.x, half.x) || !fitsAxis(center.y, half.y) || !fitsAxis(center.z, half.z))
+        const auto broad = yawFrame.broadHalfExtents(half);
+        if (half.x < 0.001F || half.y < 0.001F || half.z < 0.001F ||
+            !fitsAxis(center.x, broad.x) || !fitsAxis(center.y, broad.y) || !fitsAxis(center.z, broad.z))
             return "Authored box proxy exceeds world bounds or minimum extent";
-        candidate.push_back({object.id + "/" + proxy.id, proxy.kind, center, half, proxy.blocksMovement});
+        StaticCollider collider{object.id + "/" + proxy.id, proxy.kind, center, half, proxy.blocksMovement};
+        collider.yawDegrees = boxYaw;
+        candidate.push_back(std::move(collider));
     }
     out = std::move(candidate);
     return std::nullopt;

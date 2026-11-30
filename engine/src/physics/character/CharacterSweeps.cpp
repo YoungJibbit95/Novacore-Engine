@@ -115,6 +115,10 @@ void considerSweepHit(SweepHitCandidate& best, SweepHitCandidate candidate) {
     float radius) {
     constexpr float kEpsilon = 0.00001F;
     SweepHitCandidate best{};
+    const BoxYawFrame frame(collider.yawDegrees);
+    if (!frame.broadSweepMayOverlap(position, position + displacement, collider, radius)) return best;
+    position = frame.localPoint(position, collider.center);
+    displacement = frame.localVector(displacement);
 
     const auto makeCandidate = [&](float fraction, math::Vec3 normal) {
         SweepHitCandidate candidate{};
@@ -124,7 +128,7 @@ void considerSweepHit(SweepHitCandidate& best, SweepHitCandidate candidate) {
         }
         candidate.hit = true;
         candidate.fraction = std::clamp(fraction, 0.0F, 1.0F);
-        candidate.normal = normal;
+        candidate.normal = frame.worldVector(normal);
         candidate.collider = &collider;
         candidate.colliderId = collider.id;
         candidate.kind = collider.kind;

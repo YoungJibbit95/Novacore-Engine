@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <stdexcept>
 #include <utility>
 
 namespace novacore::physics {
@@ -260,6 +261,9 @@ struct DepenetrationCandidate final {
     }
 
     const float effectiveRadius = query.radius + query.skinWidth;
+    const BoxYawFrame frame(collider.yawDegrees);
+    if (!frame.broadSweepMayOverlap(position, position, collider, effectiveRadius)) return candidate;
+    position = frame.localPoint(position, collider.center);
     const float closestX = std::clamp(position.x, minX(collider), maxX(collider));
     const float closestZ = std::clamp(position.z, minZ(collider), maxZ(collider));
     const float dx = position.x - closestX;
@@ -297,9 +301,9 @@ struct DepenetrationCandidate final {
     }
     candidate.hit = true;
     candidate.collider = &collider;
-    candidate.normal = normal;
+    candidate.normal = frame.worldVector(normal);
     candidate.depth = depth;
-    candidate.correction = normal * depth;
+    candidate.correction = candidate.normal * depth;
     return candidate;
 }
 
@@ -395,6 +399,14 @@ void PhysicsWorld::clearStaticColliders() {
 }
 
 void PhysicsWorld::addStaticCollider(StaticCollider collider) {
+    if (!std::isfinite(collider.yawDegrees) || std::abs(collider.yawDegrees) > 360.0F ||
+        (collider.yawDegrees != 0.0F && (collider.rampDirection != RampDirection::None ||
+         collider.kind == SurfaceKind::Ramp || collider.kind == SurfaceKind::Slide ||
+         !std::isfinite(collider.halfExtents.x) || !std::isfinite(collider.halfExtents.y) ||
+         !std::isfinite(collider.halfExtents.z) ||
+         collider.halfExtents.x < 0.001F || collider.halfExtents.y < 0.001F || collider.halfExtents.z < 0.001F ||
+         !std::isfinite(collider.center.x) || !std::isfinite(collider.center.y) || !std::isfinite(collider.center.z))))
+        throw std::invalid_argument("Unsupported or invalid upright box collider");
     collider.halfExtents.x = std::max(0.001F, collider.halfExtents.x);
     collider.halfExtents.y = std::max(0.001F, collider.halfExtents.y);
     collider.halfExtents.z = std::max(0.001F, collider.halfExtents.z);
