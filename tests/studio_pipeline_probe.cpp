@@ -41,6 +41,12 @@ int main() {
     render::RenderFrameInfo frame;
     frame.camera3D.enabled = true;
     frame.sky.enabled = true;
+    frame.lighting.contactShadowsEnabled = true;
+    frame.contactShadows.push_back({{0.0F, -0.45F, 3.0F}, -0.65F, {0.4F, 0.3F}, 0.2F, 0.65F, 0.7F});
+    frame.lightImpulses.push_back({{0.0F, 0.15F, 2.5F}, {0.15F, 0.10F}, {1.0F, 0.4F, 0.1F, 0.5F}, render::RenderMeshLayer::World});
+    frame.lightImpulses.push_back({{0.0F, 0.0F, 0.5F}, {0.02F, 0.02F}, {0.1F, 0.4F, 1.0F, 0.4F}, render::RenderMeshLayer::ViewModel});
+    // The wrong layer and zero-sized impulse must remain filtered.
+    frame.lightImpulses.push_back({{0.0F, 0.0F, 2.0F}, {0.0F, 0.02F}, {1.0F, 1.0F, 1.0F, 1.0F}, render::RenderMeshLayer::World});
     frame.gpuTimingEnabled = true;
     frame.cpuTimingEnabled = true;
     frame.camera3D.position = {};
@@ -80,6 +86,7 @@ int main() {
             std::cout << index << ' ' << static_cast<int>(frame.debugView) << ' '
                       << stats.lastMaterialTextureDrawCount << ' ' << stats.lastWorldBoxCount << '\n';
             if (!stats.swapchainReady || !stats.lastWorldBoxCount || !stats.lastWorldMeshCount ||
+                stats.lastSkyDrawCount != 1 || stats.lastContactShadowCount != 1 ||
                 stats.lastUiRectCount != 1 || stats.lastUiTextCount != 1 || stats.lastUiLineCount != 1 ||
                 (frame.materialTexturesEnabled && !stats.lastMaterialTextureDrawCount) ||
                 (frame.directionalShadows.enabled && !stats.directionalShadowsReady)) return 3;
