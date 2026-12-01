@@ -269,3 +269,19 @@ Current references: NovaCore #44/#48, Nemisis #66/#69; the starter package
 Phase A-F acceptance and original UI concept. Existing animation and game
 rig interfaces were inspected at NovaCore 8c08b3e and Nemisis 7b13554.
 No new runtime contracts are implied merely by this specification.
+
+## 9. Checkpoint 04 implementation status (2026-12-01)
+
+Published candidates, not a release claim. See [recovery progress](../../recovery/PROGRESS.md)
+for exact commits and CI. Repair the wall candidate's Main reachability first
+(Engine #94), then use a clean game pin migration to verified Main. Nemisis #92
+implements the canonical update/build/test launcher and shared native suite.
+Engine #95 establishes native workspace IDs and docking/state/input boundaries;
+#96 adds real catalog GLB character/animation preview via existing animation
+runtime; #97 adds atomic rectangular room/floor/doorway construction. These
+are independent scoped slices with native consumer gates, not a completed
+Studio. Keep planned workspaces explicitly unavailable; do not regress world
+editing during workspace switches. Next priorities remain multi-selection and
+transactional group transforms, collision proxy authoring with the actual game
+adapter, validated animation editing, rigging and First Person. Preserve all
+existing UX/runtime, independent-review and hardware acceptance rules.

@@ -1,5 +1,92 @@
 # Recovery progress
 
+## 2026-12-01 Studio production checkpoint 04
+
+Observed Main: NovaCore `786884bc59a87d11fad54572be7e723fb23d1861`,
+Nemisis `ac1bdda5b4596dcebb297e0ebcf801a356c84db6`; both game Main pins
+remain `569e1b62e6fe00d15b335e1a5f54b99dee027013`. The latter wall commit
+is not an ancestor of Engine Main: Engine #91 was merged to the gizmo
+dependency branch, not Main. Do not treat the game validation merge as a
+production pin migration. Main was unchanged by this checkpoint.
+
+- Engine [#94](https://github.com/YoungJibbit95/Novacore-Engine/pull/94),
+  `312e517b5f5c99ebe6c49ad23412fec0c886968a`: Main tree plus exact 13
+  wall blobs and original wall history as second parent. Compared both
+  branches from common base 5f834ba; no overlap with 31 Main-side changed
+  paths. Exact-head engine runs 46757090489/46757090444/46757090441 all
+  succeeded. Nemisis validation-only [#91](https://github.com/YoungJibbit95/Nemisis/pull/91),
+  `d148299a48390bc3f24eac77d25b4120d191acc2`, two candidate pins only,
+  all three runs 46757157553/46757157385/46757157643 succeeded.
+  Engine #94 is ready for independent review; not merged.
+- Nemisis [#92](https://github.com/YoungJibbit95/Nemisis/pull/92),
+  `b39dec8da71c3198cdb862ab5e009db886bdc2f0`: canonical
+  tools/Launch-NovaCoreStudio.ps1 resolves exact paired engine pins from
+  latest game revision, uses isolated worktrees, MSVC x64 Debug build,
+  verified executable/build stamp, fail-closed validation and persistent
+  personal layout. Explicit candidate refs and cached NoUpdate mode;
+  no silent pin updates or stale executable fallback. Shared
+  tools/studio/Run-StudioValidation.py runs the five existing native X11
+  suites in CI with logs and revision/hash JSON reports. Local Windows
+  full tier adds CPU/KCC and game Vulkan checks, not the X11 suite.
+  Main-push CI verifies engine Main ancestry. Windows launcher safety
+  contract 46759262970, shared native roundtrip 46759263003 (job
+  143043192153), and physics 46759262968 succeeded. Headless 46759262955
+  was still running. No complete local Windows launch claimed.
+- Engine [#95](https://github.com/YoungJibbit95/Novacore-Engine/pull/95),
+  `e2a7d4f20c4b6e9fefa659463351b7a7bdce909b`: native World and Engine
+  Diagnostics workspaces, stable docking IDs, retained world state and
+  independent UI/input ownership, cancellation/gesture guards, explicit
+  roadmap labels. Diagnostics reads real available renderer counters and
+  timings; absent samples remain unavailable. All three exact-head CI
+  runs 46758379295/46758379004/46758378831 succeeded.
+- Engine [#96](https://github.com/YoungJibbit95/Novacore-Engine/pull/96),
+  `dee7d329fda67d161d3d76dd6d3b19c7e012c82e`: Character and Skeleton &
+  Animation workspace candidate. Catalog-backed single-skin GLB import,
+  immutable skeleton/clip assets, existing AnimationRuntime evaluation,
+  CPU skinGltfMesh into reusable dynamic renderer output, joint/pose,
+  material, dimensions and socket inspection, bind/clip/play/pause/scrub/
+  loop controls. Release character GPU handle outside these workspaces;
+  resume from evaluated CPU pose. No keyframe/rig authoring or FPS adapter
+  claim. Headless 46759157804 and Jolt 46759157541 succeeded; native
+  46759157706 pending. Exact Nemisis validation-only [#93](https://github.com/YoungJibbit95/Nemisis/pull/93),
+  `42680b38b1d1ab6ef6d79c8326af73a3cdecca01`: new real X11 workspace suite
+  tests dirty map/history isolation, actual operator chr_a1_stylized_operator_01,
+  clip deformation hashes, pause/scrub, bind pose, return to World and
+  persisted layout. Windows 46759519413 passed; native 46759519476,
+  physics 46759519496 and headless 46759519490 pending at observation.
+- Engine [#97](https://github.com/YoungJibbit95/Novacore-Engine/pull/97),
+  `e86575f4cce1a7d86126199634091fc76deb2bf9`: two-corner grid-snapped
+  rectangular room, floor, optional ceiling, real doorway with lintel and
+  separate blocking walls. Preview and commit use the same validated
+  geometry. Ordered object delta batch appends all pieces in one undo/redo
+  transaction; IDs remain stable, invalid batch leaves state unchanged.
+  Existing world schema; independently editable boxes, not full selection
+  grouping. Engine runs 46760499297/46760499462/46760499282 pending.
+  Nemisis validation-only [#94](https://github.com/YoungJibbit95/Nemisis/pull/94),
+  `7ba385e5cb96316bd3f81be22a4732dbf1a90f24`: native room interaction,
+  exact bounds/undo/reopen and game map validation, plus matching geometry
+  KCC doorway and adjoining-wall sweep. Windows 46760718373 passed;
+  native 46760718368, physics 46760718202, headless 46760718291 pending.
+
+Next: finish exact-head CI, fix actual failures, independent review and
+physical/manual acceptance. Merge Engine #94 using history-preserving
+merge, verify the wall source files and ancestry on actual Main, then make
+a fresh game production pin PR setting both pins to the verified reachable
+revision and rerun game CI. Never merge validation-only Nemisis #91/#93/#94
+with temporary candidate pins. Integrate launcher and workspace/room slices
+after their prerequisites and reviews, then migrate native regression test
+changes without candidate pins. Multi-selection, generalized group edits,
+collision proxy metadata authoring/runtime agreement, rigging, First Person
+and richer animation authoring remain open. No account usage reading or
+local Windows/physical GPU available; direct git network unavailable in
+the sandbox, remote GitHub connector used. No fabricated acceptance.
+
+Owner start command after launcher and production pins are integrated:
+`.\tools\Launch-NovaCoreStudio.ps1`. Until then use an isolated checkout of
+the published game validation branch and explicit candidate refs as
+documented in Nemisis docs/NOVACORE_STUDIO_LAUNCHER.md; do not overwrite
+owner's working tree or treat a candidate as a release.
+
 ## 2026-11-30 Studio production checkpoint 03
 
 Observed Main: NovaCore `5ec6f3ec783fc0e35bb7176429969a8c5e68acdc`,
