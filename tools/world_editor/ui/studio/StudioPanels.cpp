@@ -142,7 +142,9 @@ void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,b
         ImGui::Separator();
         ImGui::TextColored({0.58F,0.80F,0.68F,1},"%s",e.status.c_str());
         if (e.wall.active) {
-            ImGui::TextWrapped("Click start and end on grid. Dominant axis locks the wall. Esc exits. Height/thickness in Construction menu.");
+            ImGui::TextWrapped("%s",e.wall.room?
+                "Click opposite exterior corners on grid. Room has a floor and actual wall segments. Door on min-Z side. Esc exits.":
+                "Click start and end on grid. Dominant axis locks the wall. Esc exits. Height/thickness in Construction menu.");
             ImGui::TextDisabled("%.2f m high | %.2f m thick",e.wall.height,e.wall.thickness);
         }
         const auto hold=keys.label(A::Camera)+" / "+keys.label(A::CameraAlternate);
@@ -231,29 +233,56 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
     const bool constructionMenu=ImGui::BeginMenu("Construction");
     if (!constructionMenu) probeStudioWidget(state,"construction-menu");
     if (constructionMenu) {
-        if (ImGui::MenuItem("Draw wall",nullptr,e.wall.active)) {
-            if (e.wall.active) e.wall.leave();
+        if (ImGui::MenuItem("Draw wall",nullptr,e.wall.active&&!e.wall.room)) {
+            if (e.wall.active&&!e.wall.room) e.wall.leave();
             else {
-                e.pendingMesh.reset(); e.wall.cancel(); e.wall.active=true;
+                e.pendingMesh.reset(); e.wall.cancel(); e.wall.active=true; e.wall.room=false;
                 e.status="WALL TOOL / CLICK START ON GRID";
             }
         }
         probeStudioWidget(state,"construction-wall");
-        ImGui::TextDisabled("Axis-aligned, blocking box");
+        if (ImGui::MenuItem("Draw rectangular room",nullptr,e.wall.active&&e.wall.room)) {
+            if (e.wall.active&&e.wall.room) e.wall.leave();
+            else {
+                e.pendingMesh.reset(); e.wall.cancel(); e.wall.active=true; e.wall.room=true;
+                e.status="ROOM TOOL / CLICK FIRST EXTERIOR CORNER";
+            }
+        }
+        probeStudioWidget(state,"construction-room");
+        ImGui::TextDisabled("Axis-aligned, blocking geometry");
         ImGui::SetNextItemWidth(145);
         ImGui::SliderFloat("Height (m)",&e.wall.height,0.5F,12.0F,"%.2f");
         probeStudioWidget(state,"construction-height");
         ImGui::SetNextItemWidth(145);
         ImGui::SliderFloat("Thickness (m)",&e.wall.thickness,0.05F,1.0F,"%.2f");
         probeStudioWidget(state,"construction-thickness");
-        if (ImGui::MenuItem("Cancel wall",nullptr,false,e.wall.active)) e.wall.leave();
+        if (e.wall.room) {
+            auto& room=e.wall.roomOptions;
+            ImGui::Checkbox("Doorway on min-Z wall",&room.doorway);
+            ImGui::Checkbox("Ceiling",&room.ceiling);
+            ImGui::SetNextItemWidth(145);
+            ImGui::SliderFloat("Floor thickness (m)",&room.floorThickness,0.05F,1.0F,"%.2f");
+            if (room.doorway) {
+                ImGui::SetNextItemWidth(145);
+                ImGui::SliderFloat("Door width (m)",&room.doorWidth,0.9F,3.0F,"%.2f");
+                ImGui::SetNextItemWidth(145);
+                ImGui::SliderFloat("Door height (m)",&room.doorHeight,1.9F,4.0F,"%.2f");
+            }
+        }
+        if (ImGui::MenuItem("Cancel construction",nullptr,false,e.wall.active)) e.wall.leave();
         ImGui::TextDisabled("Grid: %.3f m",e.placement.gridStep);
         ImGui::EndMenu();
     }
     if (e.wall.active) {
-        const auto segment=e.wall.start&&e.wall.hover?wallSegment(*e.wall.start,*e.wall.hover,e.wall.height,e.wall.thickness):std::nullopt;
-        if (segment) ImGui::TextDisabled("Wall %.2f x %.2f x %.2f m",segment->length,e.wall.height,e.wall.thickness);
-        else ImGui::TextDisabled("%s",e.wall.start?"Wall: end":"Wall: start");
+        if (e.wall.room) {
+            const auto geometry=e.wall.start&&e.wall.hover?roomGeometry(*e.wall.start,*e.wall.hover,e.wall.height,e.wall.thickness,e.wall.roomOptions):std::nullopt;
+            if (geometry) ImGui::TextDisabled("Room %.2f x %.2f m / %zu boxes",geometry->width,geometry->depth,geometry->count);
+            else ImGui::TextDisabled("%s",e.wall.start?"Room: opposite corner":"Room: start");
+        } else {
+            const auto segment=e.wall.start&&e.wall.hover?wallSegment(*e.wall.start,*e.wall.hover,e.wall.height,e.wall.thickness):std::nullopt;
+            if (segment) ImGui::TextDisabled("Wall %.2f x %.2f x %.2f m",segment->length,e.wall.height,e.wall.thickness);
+            else ImGui::TextDisabled("%s",e.wall.start?"Wall: end":"Wall: start");
+        }
     } else ImGui::TextDisabled("%s",e.gizmo.mode==GizmoMode::Select?"Select":e.gizmo.mode==GizmoMode::Translate?"Translate":
         e.gizmo.mode==GizmoMode::Rotate?"Rotate":"Scale");
     const bool placementMenu=preview&&ImGui::BeginMenu("Placement");

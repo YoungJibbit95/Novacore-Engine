@@ -35,7 +35,19 @@ bool wallClick(EditorSession& e,Vec3 point) {
     if (!w.active||!finite(point)||point.y!=0||std::abs(point.x)>world::kWorldCoordinateLimit||
         std::abs(point.z)>world::kWorldCoordinateLimit) return false;
     if (e.doc.objects.size()>=world::kWorldObjectLimit) { e.status="OBJECT LIMIT"; return false; }
-    if (!w.start) { w.start=point; e.status="WALL START SET / CLICK END / ESC CANCEL"; return true; }
+    if (!w.start) { w.start=point; e.status=w.room?"ROOM CORNER SET / CLICK OPPOSITE CORNER":"WALL START SET / CLICK END / ESC CANCEL"; return true; }
+    if (w.room) {
+        const auto geometry=roomGeometry(*w.start,point,w.height,w.thickness,w.roomOptions);
+        if (!geometry) { e.status="INVALID ROOM OR DOOR DIMENSIONS"; return false; }
+        std::vector<world::WorldObject> parts;
+        parts.reserve(geometry->count);
+        for (std::size_t i=0;i<geometry->count;++i) {
+            const auto& part=geometry->parts[i];
+            parts.push_back({{},std::string(part.name),part.center,world::WorldBox{part.halfExtents,true}});
+        }
+        if (!e.appendObjects(std::move(parts),"BLOCKING ROOM CREATED")) return false;
+        w.cancel(); return true;
+    }
     const auto segment=wallSegment(*w.start,point,w.height,w.thickness);
     if (!segment) { e.status="INVALID WALL DIMENSIONS OR ENDPOINT"; return false; }
     const auto id=e.newId();
@@ -60,15 +72,24 @@ void drawWallPreview(const EditorSession& e,render::RenderFrameInfo& f) {
     if (!w.hover) return;
     if (e.doc.objects.size()>=world::kWorldObjectLimit) { cross(*w.hover,bad); return; }
     if (!w.start) { cross(*w.hover,good); return; }
+    auto wire=[&](Vec3 c,Vec3 h) {
+        std::array<Vec3,8> corners;
+        for (unsigned i=0;i<8;++i) corners[i]=c+Vec3{i&1?h.x:-h.x,i&2?h.y:-h.y,i&4?h.z:-h.z};
+        for (unsigned i=0;i<8;++i) for (unsigned axis=0;axis<3;++axis) {
+            const unsigned bit=1U<<axis;
+            if (!(i&bit)) f.worldLines.push_back({corners[i],corners[i|bit],good});
+        }
+    };
+    if (w.room) {
+        const auto geometry=roomGeometry(*w.start,*w.hover,w.height,w.thickness,w.roomOptions);
+        if (!geometry||geometry->count>world::kWorldObjectLimit-e.doc.objects.size()) { cross(*w.hover,bad); return; }
+        cross(*w.hover,good);
+        for (std::size_t i=0;i<geometry->count;++i) wire(geometry->parts[i].center,geometry->parts[i].halfExtents);
+        return;
+    }
     const auto segment=wallSegment(*w.start,*w.hover,w.height,w.thickness);
     if (!segment) { cross(*w.hover,bad); return; }
     cross(segment->end,good);
-    const auto c=segment->center,h=segment->halfExtents;
-    std::array<Vec3,8> corners;
-    for (unsigned i=0;i<8;++i) corners[i]=c+Vec3{i&1?h.x:-h.x,i&2?h.y:-h.y,i&4?h.z:-h.z};
-    for (unsigned i=0;i<8;++i) for (unsigned axis=0;axis<3;++axis) {
-        const unsigned bit=1U<<axis;
-        if (!(i&bit)) f.worldLines.push_back({corners[i],corners[i|bit],good});
-    }
+    wire(segment->center,segment->halfExtents);
 }
 } // namespace novacore::editor

@@ -23,6 +23,7 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/document/EditorSession.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/TransformEdit.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/construction/WallTool.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/construction/RoomTool.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/viewport/gizmos/TransformGizmo.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/WorldFile.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/ui/EditorPanels.cpp"

@@ -1,12 +1,14 @@
 #pragma once
 #include "novacore/world/WorldDocument.hpp"
+#include "construction/RoomTool.hpp"
 #include <optional>
 
 namespace novacore::render { struct RenderFrameInfo; }
 namespace novacore::editor {
 struct EditorSession;
 struct WallSettings {
-    bool active=false;
+    bool active=false,room=false;
+    RoomOptions roomOptions;
     float height=3.0F,thickness=0.25F;
     std::optional<math::Vec3> start,hover;
     void cancel() { start.reset(); hover.reset(); }
