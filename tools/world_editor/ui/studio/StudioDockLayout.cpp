@@ -5,7 +5,15 @@
 namespace novacore::editor {
 
 namespace {
-ImGuiID dockId(Workspace workspace) { return workspace==Workspace::World?0x4E435354U:0x4E434449U; }
+ImGuiID dockId(Workspace workspace) {
+    switch (workspace) {
+    case Workspace::World:return 0x4E435354U;
+    case Workspace::Character:return 0x4E434348U;
+    case Workspace::Animation:return 0x4E43414EU;
+    case Workspace::Diagnostics:return 0x4E434449U;
+    }
+    return 0x4E435354U;
+}
 }
 void keepAliveWorkspaceDocks(Workspace active) {
     for (const auto& item:supportedWorkspaces) if (item.id!=active&&ImGui::DockBuilderGetNode(dockId(item.id)))
@@ -14,7 +22,7 @@ void keepAliveWorkspaceDocks(Workspace active) {
 Rect drawStudioDock(bool reset,bool assetBrowser,Workspace workspace) {
     // All use of the pinned internal DockBuilder API stays in this module.
     const ImGuiID id=dockId(workspace);
-    const ImGuiDockNodeFlags flags=workspace==Workspace::World?
+    const ImGuiDockNodeFlags flags=workspace!=Workspace::Diagnostics?
         ImGuiDockNodeFlags_PassthruCentralNode|ImGuiDockNodeFlags_NoDockingOverCentralNode:ImGuiDockNodeFlags_None;
     auto* viewport=ImGui::GetMainViewport();
     if (reset||!ImGui::DockBuilderGetNode(id)) {
@@ -31,7 +39,16 @@ Rect drawStudioDock(bool reset,bool assetBrowser,Workspace workspace) {
         ImGui::DockBuilderDockWindow("Inspector",right);
         ImGui::DockBuilderDockWindow("Project",bottom);
         if (assetBrowser) ImGui::DockBuilderDockWindow("Asset Browser",bottom);
-        } else ImGui::DockBuilderDockWindow("Engine Diagnostics",id);
+        } else if (workspace==Workspace::Diagnostics) ImGui::DockBuilderDockWindow("Engine Diagnostics",id);
+        else {
+            ImGuiID center=id,left=0,right=0,bottom=0;
+            ImGui::DockBuilderSplitNode(center,ImGuiDir_Left,0.24F,&left,&center);
+            ImGui::DockBuilderSplitNode(center,ImGuiDir_Right,0.28F,&right,&center);
+            ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,0.24F,&bottom,&center);
+            ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Assets":"Skeleton Hierarchy",left);
+            ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Inspector":"Joint Inspector",right);
+            ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Clips":"Animation Timeline",bottom);
+        }
         ImGui::DockBuilderFinish(id);
     }
     ImGui::DockSpaceOverViewport(id,viewport,flags);

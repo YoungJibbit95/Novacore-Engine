@@ -28,6 +28,7 @@ public:
         std::optional<assets::AssetKind> kind,std::string_view tag) const;
     [[nodiscard]] std::optional<std::string> loadStaticPreview(std::string_view id,
         assets::GltfMeshData& mesh,PreviewBounds& bounds) const;
+    [[nodiscard]] std::optional<std::string> loadCharacterPreview(std::string_view id,assets::GltfMeshData& mesh) const;
 private:
     assets::AssetManifest manifest_;
     std::filesystem::path root_;
