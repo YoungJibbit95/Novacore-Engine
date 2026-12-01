@@ -16,7 +16,9 @@ bounds, geometry, materials and imported sockets. Animation tab: imported
 joint hierarchy/selection, evaluated local TRS/global position, skeleton
 lines, real clip selection, play/pause, loop, time scrub and bind reset.
 Preview errors are explicit, not a procedural substitute. Single session
-remains available across tabs; playback pauses on leaving character/animation.
+remains available across tabs; leaving character/animation pauses playback and
+releases the dynamic GPU handle, restoring it from the retained evaluated pose
+on return. World mesh accounting remains independent.
 Source GLB is never modified, no pose editing/export, attachment authoring,
 game viewmodel adapter or arbitrary multi-skin support. CPU skinning is
 intentional first slice; no frame-time claim or GPU-skinning equivalence.

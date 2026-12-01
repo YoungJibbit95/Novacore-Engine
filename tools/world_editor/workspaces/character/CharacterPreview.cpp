@@ -38,8 +38,24 @@ void CharacterPreview::close() {
     if (session_) renderer_.releaseMeshResource(session_->handle);
     session_.reset(); id_.clear(); error_.clear(); clip_=-1; time_=0; playing_=false; poseReady_=false; selectedJoint=-1;
 }
+void CharacterPreview::suspend() {
+    playing_=false;
+    if (session_&&session_->handle.isValid()) {
+        renderer_.releaseMeshResource(session_->handle);
+        session_->handle={};
+    }
+}
+bool CharacterPreview::resume() {
+    if (!session_||active()) return true;
+    if (!poseReady_) { error_="Reload character to recover the preview"; return false; }
+    session_->handle=renderer_.registerMeshResource("studio-character:"+id_,session_->skinned,
+        render::MeshResourceUsage::DynamicVertices);
+    if (!session_->handle.isValid()) { error_="Renderer rejected restored character resource"; return false; }
+    return true;
+}
 bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
     if (active()&&id==id_) return true;
+    if (session_&&id==id_&&poseReady_) return resume();
     auto next=std::make_unique<Session>();
     if (auto error=browser.loadCharacterPreview(id,next->source)) { error_=*error; return false; }
     const auto& data=*next->source.animationData;

@@ -16,6 +16,8 @@ public:
     CharacterPreview& operator=(const CharacterPreview&)=delete;
     bool open(const AssetBrowser& browser,std::string_view id);
     void close();
+    void suspend();
+    bool resume();
     bool bindPose();
     bool chooseClip(int index,float time=0);
     bool setPlaying(bool enabled);

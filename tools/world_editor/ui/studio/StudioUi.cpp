@@ -121,7 +121,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     if (frame.workspaceChanged) {
         e.pendingMesh.reset(); e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
         if (preview) preview->close();
-        if (frame.workspace==Workspace::World||frame.workspace==Workspace::Diagnostics) (void)character.setPlaying(false);
+        if (frame.workspace==Workspace::World||frame.workspace==Workspace::Diagnostics) character.suspend();
+        else (void)character.resume();
     }
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;

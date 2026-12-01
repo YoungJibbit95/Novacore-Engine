@@ -67,7 +67,8 @@ void drawInspector(Workspace workspace,CharacterPreview& preview,StudioPanelStat
         const auto* source=preview.source();
         const auto* runtime=preview.runtime();
         if (!preview.error().empty()) ImGui::TextWrapped("Preview error: %s",preview.error().c_str());
-        if (asset&&source&&runtime) {
+        if (asset&&source&&runtime&&runtime->localPose().joints.size()==asset->skeleton.joints.size()&&
+            runtime->globalPose().joints.size()==asset->skeleton.joints.size()) {
             ImGui::TextWrapped("%.*s",static_cast<int>(preview.id().size()),preview.id().data());
             ImGui::TextDisabled("Imported GLB - read only");
             if (workspace==Workspace::Character) {
@@ -129,7 +130,13 @@ void drawPlayback(Workspace workspace,CharacterPreview& preview,StudioPanelState
                     if (ImGui::Selectable(name.c_str(),current==static_cast<int>(i))) {
                         (void)preview.setPlaying(false); (void)preview.chooseClip(static_cast<int>(i));
                     }
-                    if (probes.probe) probeStudioWidget(probes,"clip."+std::to_string(i));
+                    if (probes.probe) {
+                        probeStudioWidget(probes,"clip."+std::to_string(i));
+                        std::string token=asset->clips[i].name;
+                        for (char& ch:token) if (!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||
+                            (ch>='0'&&ch<='9')||ch=='_'||ch=='-'||ch=='.')) ch='_';
+                        probeStudioWidget(probes,"clip-name."+token);
+                    }
                     ImGui::PopID();
                 }
                 ImGui::EndCombo();
