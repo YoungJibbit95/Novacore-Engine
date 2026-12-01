@@ -52,13 +52,13 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     std::size_t reportedInstances=0;
     std::string lastPlacementReport;
     std::string reportedAsset;
-    std::string uiError,lastProbeReport;
+    std::string uiError,lastProbeReport,lastWorkspaceReport;
     if (options.enabled) {
         if (!options.assetManifest.empty()) if (auto error=assetBrowser.load(options.assetManifest,options.projectRoot)) {
             std::cerr<<"Asset catalog: "<<*error<<'\n'; return 7;
         }
         studio=std::make_unique<StudioUi>();
-        if (!studio->initialize(window,options.layoutFile,options.probe,uiError)) {
+        if (!studio->initialize(window,options.layoutFile,options.probe,uiError,options.workspace)) {
             std::cerr<<uiError<<'\n'; return 6;
         }
     }
@@ -109,7 +109,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         StudioFrame studioFrame;
         if (studio) {
             if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
-                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active())) {
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active(),renderer,options)) {
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
@@ -124,16 +124,23 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 std::abs(v.h-shownViewport.h)<0.5F;
         }
 #endif
-        bool mapInput=matchingRegion;
+        bool worldWorkspace=true;
+#if NOVACORE_EDITOR_IMGUI
+        if (studio) worldWorkspace=studioFrame.workspace==Workspace::World;
+#endif
+        bool mapInput=matchingRegion&&worldWorkspace;
+#if NOVACORE_EDITOR_IMGUI
+        if (studio&&studioFrame.workspaceChanged) mapInput=false;
+#endif
         const WorldMeshResources* pickMeshes=nullptr;
 #if NOVACORE_EDITOR_IMGUI
         if (assetPreview.active()) mapInput=false;
-        else if (studio) pickMeshes=&mapMeshes;
+        else if (studio&&worldWorkspace) pickMeshes=&mapMeshes;
         std::optional<math::Vec3> dragPoint;
         bool dragFrame=false;
         const float mx=n.width?n.mouseX*static_cast<float>(n.pixelWidth)/n.width:0;
         const float my=n.height?n.mouseY*static_cast<float>(n.pixelHeight)/n.height:0;
-        if (studio) {
+        if (studio&&worldWorkspace) {
             if (studioFrame.dragAsset&&n.left&&n.focused&&!meshDrag.active()&&!controls.navigating()) {
                 editor.pendingMesh.reset();
                 const bool armed=mapMeshes.arm(assetBrowser,editor,*studioFrame.dragAsset);
@@ -179,10 +186,16 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         const bool hoverGizmo=mapInput&&!ui.pointerBlocked&&!ui.keyboardBlocked&&!controls.navigating()&&n.focused&&!n.relative;
         const float hoverX=hoverGizmo&&n.width?n.mouseX*static_cast<float>(n.pixelWidth)/n.width:-1;
         const float hoverY=hoverGizmo&&n.height?n.mouseY*static_cast<float>(n.pixelHeight)/n.height:-1;
-        auto frame=frameFor(editor,camera,l,!options.enabled,hoverX,hoverY);
+        render::RenderFrameInfo frame;
+        if (worldWorkspace) frame=frameFor(editor,camera,l,!options.enabled,hoverX,hoverY);
+        else {
+            frame.clearColor={0.10F,0.11F,0.14F,1};
+            frame.cpuTimingEnabled=true;
+            frame.gpuTimingEnabled=true;
+        }
 #if NOVACORE_EDITOR_IMGUI
         bool placementPreviewDrawn=false;
-        if (studio) {
+        if (studio&&worldWorkspace) {
             // Click-to-Place uses the same target and transform as drag.
             const bool clickPreview=!dragFrame&&editor.pendingMesh&&!controls.navigating()&&
                 !n.relative&&n.focused&&matchingRegion&&shownW==n.pixelWidth&&shownH==n.pixelHeight&&
@@ -226,7 +239,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         const bool frameReady=stats.submittedFrames>before && stats.submittedFrames>=3 &&
             stats.swapchainReady && stats.swapchainWidth==n.pixelWidth && stats.swapchainHeight==n.pixelHeight &&
             stats.lastWorldBoxCount==frame.worldBoxes.size() &&
-            stats.lastWorldLineCount==frame.worldLines.size() && stats.lastWorldLineCount>0 &&
+            stats.lastWorldLineCount==frame.worldLines.size() && (!worldWorkspace||stats.lastWorldLineCount>0) &&
             uiReady && !stats.pipelineCreateFailureCount;
 #if NOVACORE_EDITOR_IMGUI
         if (frameReady&&assetPreview.active()) {
@@ -258,7 +271,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 }
             }
         }
-        if (frameReady&&studio&&!assetPreview.active()&&!dragFrame&&!placementPreviewDrawn) {
+        if (frameReady&&studio&&worldWorkspace&&!assetPreview.active()&&!dragFrame&&!placementPreviewDrawn) {
             const auto resources=renderer.meshResourceStats();
             if (mapMeshes.error().empty()&&resources.failedResources==0&&resources.residentResources==mapMeshes.count()&&
                 stats.lastWorldMeshCount==frame.worldMeshes.size()&&reportedInstances!=frame.worldMeshes.size()) {
@@ -267,6 +280,12 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             }
         }
         if (frameReady&&studio&&options.probe) {
+            const std::string workspaceName(workspaceKey(studioFrame.workspace));
+            if (workspaceName!=lastWorkspaceReport) {
+                std::cout<<"NOVACORE_STUDIO_WORKSPACE "<<workspaceName<<" frames="<<stats.submittedFrames
+                    <<" objects="<<editor.doc.objects.size()<<" dirty="<<editor.dirty<<'\n'<<std::flush;
+                lastWorkspaceReport=workspaceName;
+            }
             std::ostringstream report;
             report.imbue(std::locale::classic());
             report<<std::fixed<<std::setprecision(1);

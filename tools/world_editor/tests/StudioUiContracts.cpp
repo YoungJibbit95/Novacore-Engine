@@ -5,6 +5,7 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorKeymap.hpp"
+#include "workspaces/StudioWorkspace.hpp"
 #include "imgui.h"
 #include <algorithm>
 #include <iostream>
@@ -70,6 +71,12 @@ int studioUiTest() {
     drawStudioPanels(editor,keys,panels,true,false);
     ImGui::Render();
     if (editor.revision!=before||!convertStudioDrawData(*ImGui::GetDrawData(),font,out,error)) return 8;
+    WorkspaceState workspace;
+    if (workspace.select(Workspace::Diagnostics,true)||workspace.active!=Workspace::World||
+        !workspace.select(Workspace::Diagnostics,false)||workspace.active!=Workspace::Diagnostics||
+        workspace.select(Workspace::Diagnostics,false)||parseWorkspace("planned")||
+        parseWorkspace("world")!=Workspace::World||workspaceKey(workspace.active)!="diagnostics") return 9;
+    if (editor.revision!=before||editor.selected!="wall-a") return 10;
     std::cout<<"Studio UI: real ImGui draw conversion, font alpha, clip and texture validation passed\n";
     return 0;
 }

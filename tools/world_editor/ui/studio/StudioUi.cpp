@@ -5,6 +5,9 @@
 #include "ui/studio/StudioDrawData.hpp"
 #include "ui/studio/StudioPanels.hpp"
 #include "ui/studio/StudioTheme.hpp"
+#include "workspaces/WorkspaceTabs.hpp"
+#include "workspaces/diagnostics/DiagnosticsWorkspace.hpp"
+#include "app/EditorApplication.hpp"
 #include "document/EditorSession.hpp"
 #include "platform/EditorPlatform.hpp"
 #include "platform/StudioEventQueue.hpp"
@@ -21,6 +24,7 @@ struct StudioUi::Impl {
     std::unique_ptr<StudioEventQueue> events;
     std::shared_ptr<const render::UiTexture> font;
     StudioPanelState panels;
+    WorkspaceState workspace;
     AssetBrowserState assets;
     std::string layoutPath;
     ~Impl() {
@@ -33,7 +37,7 @@ struct StudioUi::Impl {
 };
 StudioUi::StudioUi():impl_(std::make_unique<Impl>()) {}
 StudioUi::~StudioUi()=default;
-bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& layoutFile,bool probe,std::string& error) {
+bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& layoutFile,bool probe,std::string& error,Workspace initial) {
     auto& p=*impl_;
     if (p.context) { error="Studio UI already initialized"; return false; }
     if (!window.nativeHandle()) { error="Studio UI needs a native SDL window"; return false; }
@@ -49,6 +53,7 @@ bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& 
     p.context=ImGui::CreateContext();
     if (!p.context) { error="Could not create Studio UI context"; return false; }
     p.panels.probe=probe;
+    p.workspace.active=initial;
     auto& io=ImGui::GetIO();
     io.ConfigFlags|=ImGuiConfigFlags_DockingEnable;
     io.ConfigWindowsMoveFromTitleBarOnly=true;
@@ -81,7 +86,7 @@ void StudioUi::discardInput() {
 }
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
-    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag) {
+    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,const render::Renderer& renderer,const StudioOptions& options) {
     auto& p=*impl_;
     ImGui::SetCurrentContext(p.context);
     auto& io=ImGui::GetIO();
@@ -98,14 +103,33 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     ImGui::NewFrame();
     p.panels.help=help;
     p.panels.probes.clear();
+    const auto previousWorkspace=p.workspace.active;
     const bool mapEditing=accept&&!placingDrag&&!(preview&&preview->active());
-    drawStudioMenu(e,keys,p.panels,mapEditing,preview);
-    const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr);
+    if (previousWorkspace==Workspace::World) drawStudioMenu(e,keys,p.panels,mapEditing,preview);
+    else if (ImGui::BeginMainMenuBar()) {
+        ImGui::TextColored({0.75F,0.65F,0.98F,1},"NOVACORE STUDIO");
+        ImGui::Separator(); ImGui::TextUnformatted(e.doc.id.c_str());
+        if (e.dirty) ImGui::TextDisabled("World map has unsaved changes");
+        ImGui::EndMainMenuBar();
+    }
+    drawWorkspaceTabs(p.workspace,p.panels,accept&&!placingDrag);
+    frame.workspace=p.workspace.active;
+    frame.workspaceChanged=previousWorkspace!=frame.workspace;
+    if (frame.workspaceChanged) {
+        e.pendingMesh.reset(); e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
+        if (preview) preview->close();
+    }
+    const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;
-    drawStudioPanels(e,keys,p.panels,mapEditing,navigating);
-    if (browser&&preview&&resources)
-        drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
-            accept&&!p.panels.help&&!placingDrag,frame.dragAsset);
+    if (frame.workspace==Workspace::World) {
+        drawStudioPanels(e,keys,p.panels,mapEditing&&!frame.workspaceChanged,navigating);
+        if (browser&&preview&&resources)
+            drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
+                accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset);
+    } else {
+        p.panels.help=false;
+        drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels);
+    }
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
     // Unlike WantCaptureMouse, this allows the source row to retain its
@@ -114,9 +138,9 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     frame.dropBlocked=frame.help||popup||ImGui::IsWindowHovered(
         ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     frame.probes=std::move(p.panels.probes);
-    frame.pointerBlocked=frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
-    frame.keyboardBlocked=!frame.help&&!navigating&&!e.drag&&
-        (popup||io.WantTextInput||io.WantCaptureKeyboard||ImGui::IsAnyItemActive());
+    frame.pointerBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
+    frame.keyboardBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||(!frame.help&&!navigating&&!e.drag&&
+        (popup||io.WantTextInput||io.WantCaptureKeyboard||ImGui::IsAnyItemActive()));
     const float sx=native.width?static_cast<float>(native.pixelWidth)/native.width:0;
     const float sy=native.height?static_cast<float>(native.pixelHeight)/native.height:0;
     const float x=std::clamp(region.x*sx,0.0F,static_cast<float>(native.pixelWidth));

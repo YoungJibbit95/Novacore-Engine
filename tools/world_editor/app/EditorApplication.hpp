@@ -1,11 +1,15 @@
 #pragma once
 #include <filesystem>
+#include <string>
+#include "workspaces/StudioWorkspace.hpp"
 namespace novacore::editor {
 struct EditorSession;
 class EditorKeymap;
 struct StudioOptions {
     bool enabled=false;
     bool probe=false;
+    Workspace workspace=Workspace::World;
+    std::string engineRevision,gameRevision,buildConfiguration;
     std::filesystem::path layoutFile;
     std::filesystem::path assetManifest;
     std::filesystem::path projectRoot=".";
