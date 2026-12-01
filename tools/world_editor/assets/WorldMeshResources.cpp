@@ -31,6 +31,7 @@ bool WorldMeshResources::arm(const AssetBrowser& browser,EditorSession& e,std::s
     error_.clear();
     if (!ensure(browser,id)) { e.status=error_; return false; }
     const auto& b=entries_.at(std::string(id)).bounds;
+    e.wall.leave();
     e.pendingMesh=PendingMesh{std::string(id),b.halfExtents.y-b.center.y};
     e.status="CLICK GRID TO PLACE MESH / ESC CANCEL";
     return true;

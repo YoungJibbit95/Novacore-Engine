@@ -2,6 +2,7 @@
 
 #include "novacore/world/WorldDocument.hpp"
 #include "document/TransformEdit.hpp"
+#include "construction/WallTool.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -60,6 +61,7 @@ struct EditorSession {
     std::optional<PendingMesh> pendingMesh;
     PlacementSettings placement;
     GizmoSettings gizmo;
+    WallSettings wall;
     std::uint64_t documentGeneration=0;
 
     WorldObject* object();
