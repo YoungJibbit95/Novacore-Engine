@@ -159,7 +159,8 @@ int selfTest() {
     if (room.doc.objects.size()!=1||room.dirty||room.cursor!=0) return 64;
     room.redo();
     if (serializeWorldJson(room.doc,redoBytes)||roomBytes!=redoBytes||room.cursor!=1) return 65;
-    const auto beforeId=room.nextId,beforeCursor=room.cursor;
+    const auto beforeId=room.nextId;
+    const auto beforeCursor=room.cursor;
     if (room.appendObjects({{"","Invalid",{},WorldBox{{-1,1,1},true}}},"invalid")||
         room.nextId!=beforeId||room.cursor!=beforeCursor||room.doc.objects.size()!=8) return 66;
     RoomOptions roof; roof.ceiling=true;

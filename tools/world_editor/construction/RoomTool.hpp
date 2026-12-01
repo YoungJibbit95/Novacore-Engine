@@ -1,6 +1,7 @@
 #pragma once
 #include "novacore/math/Types.hpp"
 #include <array>
+#include <cstddef>
 #include <optional>
 #include <string_view>
 
