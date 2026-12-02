@@ -79,4 +79,23 @@ std::optional<std::string> AssetBrowser::loadStaticPreview(std::string_view id,
     if (!record) return "Unknown asset ID";
     return assets::loadStaticWorldMesh(*record,root_,mesh,bounds);
 }
+std::optional<std::string> AssetBrowser::loadCharacterPreview(std::string_view id,assets::GltfMeshData& mesh) const {
+    const auto* record=find(id);
+    if (!record||record->kind!=assets::AssetKind::Mesh) return "Select a catalog mesh";
+    if (record->cookedPath.empty()||record->cookedPath.is_absolute()||
+        lower(record->cookedPath.extension().string())!=".glb") return "Character preview requires a cooked project GLB";
+    for (const auto& part:record->cookedPath) if (part=="..") return "Invalid cooked asset path";
+    std::string error;
+    const auto path=regularUnderRoot(root_,root_/record->cookedPath,128U*1024U*1024U,error);
+    if (!path) return error;
+    assets::GltfMeshData candidate;
+    const auto loaded=assets::loadGltfMeshData(*path,candidate);
+    if (!loaded.ok()) return loaded.errors.front();
+    if (!candidate.animationData||candidate.animationData->skins.size()!=1)
+        return "Character preview currently requires exactly one imported skin";
+    if (candidate.primitives.empty()||candidate.vertexCount()>500000||candidate.indexCount()>1500000)
+        return "Character geometry empty or exceeds preview limit";
+    mesh=std::move(candidate);
+    return {};
+}
 } // namespace novacore::editor

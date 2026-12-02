@@ -6,6 +6,7 @@
 #if NOVACORE_EDITOR_IMGUI
 #include "ui/studio/StudioUi.hpp"
 #include "assets/AssetPreview.hpp"
+#include "workspaces/character/CharacterPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "viewport/MeshPlacement.hpp"
 #include <sstream>
@@ -47,12 +48,13 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     std::unique_ptr<StudioUi> studio;
     AssetBrowser assetBrowser;
     AssetPreview assetPreview(renderer);
+    CharacterPreview character(renderer);
     WorldMeshResources mapMeshes(renderer);
     MeshPlacementGesture meshDrag;
     std::size_t reportedInstances=0;
     std::string lastPlacementReport;
     std::string reportedAsset;
-    std::string uiError,lastProbeReport,lastWorkspaceReport;
+    std::string uiError,lastProbeReport,lastWorkspaceReport,lastCharacterReport;
     if (options.enabled) {
         if (!options.assetManifest.empty()) if (auto error=assetBrowser.load(options.assetManifest,options.projectRoot)) {
             std::cerr<<"Asset catalog: "<<*error<<'\n'; return 7;
@@ -109,7 +111,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         StudioFrame studioFrame;
         if (studio) {
             if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
-                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active(),renderer,options)) {
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active(),renderer,options,character)) {
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
@@ -218,6 +220,10 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 }
             }
         }
+        if (studio&&(studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)) {
+            character.advance(dt);
+            if (character.active()) frame=character.frame(n.pixelWidth,n.pixelHeight,l.viewport());
+        }
         if (studio) frame.ui=std::move(studioFrame.geometry);
 #endif
         if (!options.enabled) drawInputHints(frame,l,bindings,controls.navigating(),controls.helpVisible());
@@ -279,6 +285,22 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 std::cout<<"NOVACORE_STUDIO_MAP_MESHES instances="<<reportedInstances<<" resources="<<mapMeshes.count()<<'\n'<<std::flush;
             }
         }
+        if (frameReady&&studio&&options.probe&&
+            (studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)&&character.drawable()&&
+            stats.lastWorldMeshCount==1&&stats.worldMeshVisibility.indexedDraws>0) {
+            const auto resources=renderer.meshResourceStats();
+            if (resources.failedResources==0&&resources.pendingUploadResources==0) {
+                std::ostringstream report;
+                report.imbue(std::locale::classic());
+                const auto* asset=character.animationAsset();
+                report<<std::setprecision(8)<<"NOVACORE_STUDIO_CHARACTER asset="<<character.id()
+                    <<" joints="<<asset->skeleton.joints.size()<<" clips="<<asset->clips.size()
+                    <<" clip="<<character.clip()<<" time="<<character.time()<<" deformation="<<character.deformationHash()
+                    <<" vertex_updates="<<resources.dynamicVertexUpdateSuccessCount;
+                const auto line=report.str();
+                if (line!=lastCharacterReport) { std::cout<<line<<'\n'<<std::flush; lastCharacterReport=line; }
+            }
+        } else if (!studio||worldWorkspace||studioFrame.workspace==Workspace::Diagnostics) lastCharacterReport.clear();
         if (frameReady&&studio&&options.probe) {
             const std::string workspaceName(workspaceKey(studioFrame.workspace));
             if (workspaceName!=lastWorkspaceReport) {

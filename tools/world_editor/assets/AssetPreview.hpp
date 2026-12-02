@@ -5,6 +5,8 @@
 
 namespace novacore::editor {
 struct Rect;
+[[nodiscard]] render::RenderFrameInfo makePreviewFrame(const PreviewBounds& bounds,float yaw,float pitch,float zoom,
+    unsigned width,unsigned height,const Rect& region);
 
 // One actual static GPU mesh resource owned by the preview workspace.
 // Preview data never enters the authored document or game collision state.

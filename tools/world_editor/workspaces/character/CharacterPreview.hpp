@@ -1,0 +1,54 @@
+#pragma once
+#include "assets/AssetPreview.hpp"
+#include "novacore/assets/GltfAnimationBridge.hpp"
+#include <memory>
+#include <string>
+
+namespace novacore::editor {
+// Bounded single-character session. The source GLB and skeleton/clip
+// lifetimes remain immutable; runtime and dynamic renderer output are owned
+// together. This workspace is read-only authoring inspection, not game policy.
+class CharacterPreview final {
+public:
+    explicit CharacterPreview(render::Renderer& renderer);
+    ~CharacterPreview();
+    CharacterPreview(const CharacterPreview&)=delete;
+    CharacterPreview& operator=(const CharacterPreview&)=delete;
+    bool open(const AssetBrowser& browser,std::string_view id);
+    void close();
+    void suspend();
+    bool resume();
+    bool bindPose();
+    bool chooseClip(int index,float time=0);
+    bool setPlaying(bool enabled);
+    bool setLoop(bool enabled);
+    void advance(float dt);
+    [[nodiscard]] bool active() const;
+    [[nodiscard]] bool drawable() const;
+    [[nodiscard]] const assets::GltfAnimationAsset* animationAsset() const;
+    [[nodiscard]] const assets::GltfMeshData* source() const;
+    [[nodiscard]] const animation::AnimationRuntime* runtime() const;
+    [[nodiscard]] const PreviewBounds& bounds() const { return bounds_; }
+    [[nodiscard]] std::string_view id() const { return id_; }
+    [[nodiscard]] const std::string& error() const { return error_; }
+    [[nodiscard]] std::uint64_t deformationHash() const;
+    [[nodiscard]] render::RenderFrameInfo frame(unsigned width,unsigned height,const Rect& region) const;
+    [[nodiscard]] int clip() const { return clip_; }
+    [[nodiscard]] float time() const { return time_; }
+    [[nodiscard]] bool playing() const { return playing_; }
+    [[nodiscard]] bool loop() const { return loop_; }
+    int selectedJoint=-1;
+    bool skeletonOverlay=true;
+    float yaw=-36,pitch=-12,zoom=1;
+private:
+    struct Session;
+    bool updateMesh();
+    render::Renderer& renderer_;
+    std::unique_ptr<Session> session_;
+    PreviewBounds bounds_{};
+    std::string id_,error_;
+    int clip_=-1;
+    float time_=0;
+    bool playing_=false,loop_=true,poseReady_=false;
+};
+}

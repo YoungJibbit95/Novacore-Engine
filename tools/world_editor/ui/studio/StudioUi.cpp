@@ -7,6 +7,8 @@
 #include "ui/studio/StudioTheme.hpp"
 #include "workspaces/WorkspaceTabs.hpp"
 #include "workspaces/diagnostics/DiagnosticsWorkspace.hpp"
+#include "workspaces/character/CharacterPreview.hpp"
+#include "workspaces/character/CharacterWorkspace.hpp"
 #include "app/EditorApplication.hpp"
 #include "document/EditorSession.hpp"
 #include "platform/EditorPlatform.hpp"
@@ -25,6 +27,7 @@ struct StudioUi::Impl {
     std::shared_ptr<const render::UiTexture> font;
     StudioPanelState panels;
     WorkspaceState workspace;
+    CharacterWorkspaceState characterState;
     AssetBrowserState assets;
     std::string layoutPath;
     ~Impl() {
@@ -86,7 +89,7 @@ void StudioUi::discardInput() {
 }
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
-    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,const render::Renderer& renderer,const StudioOptions& options) {
+    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character) {
     auto& p=*impl_;
     ImGui::SetCurrentContext(p.context);
     auto& io=ImGui::GetIO();
@@ -118,6 +121,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     if (frame.workspaceChanged) {
         e.pendingMesh.reset(); e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
         if (preview) preview->close();
+        if (frame.workspace==Workspace::World||frame.workspace==Workspace::Diagnostics) character.suspend();
+        else (void)character.resume();
     }
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;
@@ -128,7 +133,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
                 accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset);
     } else {
         p.panels.help=false;
-        drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels);
+        if (frame.workspace==Workspace::Diagnostics) drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels);
+        else drawCharacterWorkspace(frame.workspace,browser,character,p.characterState,p.panels);
     }
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;

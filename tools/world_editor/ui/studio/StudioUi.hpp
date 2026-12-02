@@ -15,6 +15,7 @@ class EditorKeymap;
 class AssetBrowser;
 class AssetPreview;
 class WorldMeshResources;
+class CharacterPreview;
 struct EditorSession;
 struct NativeInput;
 struct StudioOptions;
@@ -42,7 +43,7 @@ public:
     bool build(EditorSession& editor,const EditorKeymap& keys,const NativeInput& native,
                bool navigating,bool help,StudioFrame& frame,std::string& error,
                const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,
-               bool placingDrag,const render::Renderer& renderer,const StudioOptions& options);
+               bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character);
     void discardInput();
 private:
     struct Impl;

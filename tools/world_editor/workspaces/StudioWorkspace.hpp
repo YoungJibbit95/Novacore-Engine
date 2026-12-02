@@ -4,17 +4,19 @@
 #include <string_view>
 
 namespace novacore::editor {
-enum class Workspace { World, Diagnostics };
+enum class Workspace { World, Character, Animation, Diagnostics };
 struct WorkspaceDescriptor {
     Workspace id;
     std::string_view key,label;
 };
 inline constexpr std::array supportedWorkspaces{
     WorkspaceDescriptor{Workspace::World,"world","Map & World"},
+    WorkspaceDescriptor{Workspace::Character,"character","Character"},
+    WorkspaceDescriptor{Workspace::Animation,"animation","Skeleton & Animation"},
     WorkspaceDescriptor{Workspace::Diagnostics,"diagnostics","Engine Diagnostics"}
 };
 inline constexpr std::array plannedWorkspaces{
-    "Character Editor","Skeleton & Animation","Rigging & Item Attachment",
+    "Rigging & Item Attachment",
     "First Person Editor","Third Person Presentation","Materials & Lighting",
     "Gameplay Studio","UI & Menu Editor"
 };
