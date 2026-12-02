@@ -30,7 +30,7 @@ jobs:
       - name: Configure and build the preserved studio renderer
         run: |
           cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON -DNOVACORE_BUILD_TESTS=ON
-          cmake --build --preset linux-clang-debug --target novacore_vulkan_backend_lifetime_tests novacore_vulkan_skinning_parity_tests novacore_studio_pipeline_probe novacore_studio_swapchain_probe novacore_studio_upload_probe novacore_surface_inspection_probe --parallel 2
+          cmake --build --preset linux-clang-debug --target novacore_vulkan_backend_lifetime_tests novacore_vulkan_skinning_parity_tests novacore_studio_pipeline_probe novacore_studio_swapchain_probe novacore_studio_upload_probe novacore_surface_inspection_probe novacore_world_box_visibility_probe --parallel 2
       - name: Submit frames and exercise device lifetime
         shell: bash
         run: |
@@ -43,6 +43,12 @@ jobs:
           timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_vulkan_backend_lifetime_tests --native 2>&1 | tee studio-device-lifetime.log
           grep -q 'Vulkan native lifecycle contracts passed' studio-device-lifetime.log
           if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' studio-device-lifetime.log; then exit 1; fi
+          for mode in culled reference; do
+            args=()
+            if [ "$mode" = reference ]; then args+=(--reference); fi
+            timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_world_box_visibility_probe "${args[@]}" 2>&1 | tee "world-box-$mode.log"
+            if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' "world-box-$mode.log"; then exit 1; fi
+          done
       - name: Exercise existing compute skinning parity fixture
         shell: bash
         run: |
@@ -132,6 +138,7 @@ jobs:
           name: studio-renderer-native-smoke
           path: |
             studio-device-lifetime.log
+            world-box-*.log
             studio-skinning-parity.log
             studio-pipelines.log
             studio-swapchain.log

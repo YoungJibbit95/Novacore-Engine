@@ -12,13 +12,13 @@
 #include "vulkan/passes/DebugOverlayPass.hpp"
 #include "vulkan/passes/environment/EnvironmentPass.hpp"
 #include "vulkan/passes/mesh/MeshPass.hpp"
+#include "vulkan/passes/world/WorldBoxPass.hpp"
 #include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
 #include "vulkan/passes/compute/SkinningPass.hpp"
 #include "vulkan/passes/postprocessing/BloomPass.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
-#include "CameraCulling.hpp"
 #include "DirectionalShadowMath.hpp"
 #include "GeometryLod.hpp"
 #include "GpuMeshResidency.hpp"
@@ -115,40 +115,11 @@ using detail::Mat4;
 using detail::identity;
 using detail::multiply;
 
-using detail::WorldBoxPushConstants;
 using detail::WorldLinePushConstants;
 using detail::VulkanMeshVertex;
 
-[[nodiscard]] std::array<float, 4> packedLighting(const RenderWorldLighting& lighting) {
-    const auto direction = detail::normalizedRenderDirection(lighting.sunDirection);
-    return {
-        direction.x,
-        direction.y,
-        direction.z,
-        std::clamp(lighting.ambientIntensity, 0.02F, 0.95F),
-    };
-}
-
 [[nodiscard]] Mat4 viewProjectionForCamera(const RenderCamera3D& camera, VkExtent2D extent) {
     return detail::cameraViewProjection(camera, extent.width, extent.height);
-}
-
-[[nodiscard]] WorldBoxPushConstants pushConstantsForBox(
-    const Mat4& viewProjection,
-    const RenderBox3D& box,
-    const RenderWorldLighting& lighting) {
-    return WorldBoxPushConstants{
-        viewProjection.value,
-        {box.center.x, box.center.y, box.center.z, 0.0F},
-        {
-            std::max(0.001F, box.halfExtents.x),
-            std::max(0.001F, box.halfExtents.y),
-            std::max(0.001F, box.halfExtents.z),
-            0.0F,
-        },
-        box.color,
-        packedLighting(lighting),
-    };
 }
 
 [[nodiscard]] WorldLinePushConstants pushConstantsForLine(const Mat4& viewProjection, const RenderLine3D& line) {
@@ -257,6 +228,7 @@ struct VulkanBackend::Impl final {
     std::size_t lastSkyDrawCount = 0;
     std::size_t lastContactShadowCount = 0;
     std::size_t lastWorldBoxCount = 0;
+    std::size_t lastWorldBoxDrawCount = 0;
     std::size_t lastWorldMeshCount = 0;
     WorldMeshVisibilityStats worldMeshVisibility{};
     std::size_t lastWorldLineCount = 0;
@@ -490,6 +462,7 @@ struct VulkanBackend::Impl final {
             ? frame.contactShadows.size()
             : 0U;
         lastWorldBoxCount = frame.worldBoxes.size();
+        lastWorldBoxDrawCount = 0;
         lastWorldMeshCount = frame.worldMeshes.size();
         worldMeshVisibility = {};
         lastWorldLineCount = frame.worldLines.size();
@@ -527,29 +500,22 @@ struct VulkanBackend::Impl final {
         vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
         deviceContext.beginDebugRegion(commandBuffer, "World Render Pass", {0.18F, 0.42F, 0.75F, 1.0F});
 
+        const auto worldViewProjection = frame.camera3D.enabled
+            ? viewProjectionForCamera(frame.camera3D, swapchainResources.extent()) : Mat4{};
         if (worldBoxPipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldBoxes.empty()) {
+            deviceContext.beginDebugRegion(commandBuffer, "World Boxes", {0.24F, 0.72F, 0.42F, 1.0F});
+            lastWorldBoxDrawCount = detail::recordWorldBoxes(commandBuffer, worldViewProjection,
+                directionalShadowsPrepared ? worldBoxShadowedPipeline : worldBoxPipeline,
+                directionalShadowsPrepared ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout,
+                currentFrame, frame, materialTextureOwner, directionalShadowsPrepared ? &directionalShadowMap : nullptr);
+            deviceContext.endDebugRegion(commandBuffer);
             if (!loggedWorldDrawSubmission) {
                 core::logInfo(
                     "render",
-                    "Vulkan world box draw submission active: boxes=" + std::to_string(frame.worldBoxes.size()));
+                    "Vulkan world box draw submission active: boxes=" + std::to_string(frame.worldBoxes.size()) +
+                    " draws=" + std::to_string(lastWorldBoxDrawCount));
                 loggedWorldDrawSubmission = true;
             }
-            deviceContext.beginDebugRegion(commandBuffer, "World Boxes", {0.24F, 0.72F, 0.42F, 1.0F});
-            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
-            const auto boxLayout = directionalShadowsPrepared ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout;
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              directionalShadowsPrepared ? worldBoxShadowedPipeline : worldBoxPipeline);
-            materialTextureOwner.bindFrame(commandBuffer, boxLayout, currentFrame, RenderMeshLayer::World);
-            for (const auto& box : frame.worldBoxes) {
-                if (directionalShadowsPrepared) {
-                    directionalShadowMap.bindReceiver(commandBuffer, boxLayout, currentFrame, box.receivesShadow);
-                }
-                const auto constants = pushConstantsForBox(viewProjection, box, frame.lighting);
-                vkCmdPushConstants(commandBuffer, boxLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                                   0, static_cast<std::uint32_t>(sizeof(WorldBoxPushConstants)), &constants);
-                vkCmdDraw(commandBuffer, 36, 1, 0, 0);
-            }
-            deviceContext.endDebugRegion(commandBuffer);
         }
 
         const detail::MeshPassPipelines meshPipelines{
@@ -575,8 +541,7 @@ struct VulkanBackend::Impl final {
             }
 
             deviceContext.beginDebugRegion(commandBuffer, "World Meshes", {0.94F, 0.62F, 0.20F, 1.0F});
-            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
-            detail::recordMeshLayer(commandBuffer, meshInputs, RenderMeshLayer::World, viewProjection,
+            detail::recordMeshLayer(commandBuffer, meshInputs, RenderMeshLayer::World, worldViewProjection,
                 meshPipelines, meshResources, meshDiagnostics);
 
             deviceContext.endDebugRegion(commandBuffer);
@@ -602,10 +567,9 @@ struct VulkanBackend::Impl final {
             }
 
             deviceContext.beginDebugRegion(commandBuffer, "World Lines", {0.66F, 0.44F, 0.96F, 1.0F});
-            const auto viewProjection = viewProjectionForCamera(frame.camera3D, swapchainResources.extent());
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, worldLinePipeline);
             for (const auto& line : frame.worldLines) {
-                const auto constants = pushConstantsForLine(viewProjection, line);
+                const auto constants = pushConstantsForLine(worldViewProjection, line);
                 vkCmdPushConstants(
                     commandBuffer,
                     worldLinePipelineLayout,
@@ -816,6 +780,7 @@ struct VulkanBackend::Impl final {
         lastSkyDrawCount = 0;
         lastContactShadowCount = 0;
         lastWorldBoxCount = 0;
+        lastWorldBoxDrawCount = 0;
         lastWorldMeshCount = 0;
         worldMeshVisibility = {};
         lastWorldLineCount = 0;
@@ -1178,6 +1143,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastSkyDrawCount = impl_->lastSkyDrawCount;
     stats.lastContactShadowCount = impl_->lastContactShadowCount;
     stats.lastWorldBoxCount = impl_->lastWorldBoxCount;
+    stats.lastWorldBoxDrawCount = impl_->lastWorldBoxDrawCount;
     stats.lastWorldMeshCount = impl_->lastWorldMeshCount;
     stats.worldMeshVisibility = impl_->worldMeshVisibility;
     stats.lastWorldLineCount = impl_->lastWorldLineCount;
@@ -1281,6 +1247,7 @@ void VulkanBackend::shutdown() {
     impl_->requestedSwapchainHeight = 0;
     impl_->lastSkyDrawCount = 0;
     impl_->lastWorldBoxCount = 0;
+    impl_->lastWorldBoxDrawCount = 0;
     impl_->lastWorldMeshCount = 0;
     impl_->worldMeshVisibility = {};
     impl_->lastWorldLineCount = 0;

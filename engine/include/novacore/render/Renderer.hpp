@@ -165,6 +165,7 @@ struct RenderBackendFrameStats final {
     std::uint64_t gpuSkinningFallbackCount = 0; // Rejected Vulkan palette-update requests.
     std::uint64_t lastDirectionalShadowMeshIndexCount = 0;
     std::uint64_t lastDirectionalShadowLodReducedIndices = 0;
+    std::size_t lastWorldBoxDrawCount = 0; // Color-pass draws recorded from lastWorldBoxCount input boxes.
 };
 
 struct MeshResourceView final {
@@ -405,6 +406,7 @@ struct RenderFrameInfo final {
     std::vector<RenderLightImpulse3D> lightImpulses;
     bool cpuTimingEnabled = false;
     RenderDebugView debugView = RenderDebugView::Lit;
+    bool worldBoxFrustumCulling = true; // Color pass only; shadow casters use their light volume.
 };
 
 class Renderer final {

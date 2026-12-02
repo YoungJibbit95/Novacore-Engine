@@ -14,6 +14,13 @@ struct CameraBounds final {
     bool valid = false;
 };
 
+// The procedural box shader draws at least a millimetre of half extent on
+// each axis. Use this same extent for the frustum test and the draw.
+[[nodiscard]] inline CameraBounds worldBoxCameraBounds(math::Vec3 center, math::Vec3 halfExtents) {
+    return {center, {std::max(0.001F, halfExtents.x), std::max(0.001F, halfExtents.y),
+                     std::max(0.001F, halfExtents.z)}, true};
+}
+
 [[nodiscard]] inline CameraBounds cameraBounds(const MeshBounds& local) {
     return {local.center(), local.halfExtents(), local.valid};
 }
