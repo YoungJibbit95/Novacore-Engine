@@ -41,4 +41,4 @@ git -C <empty-directory> rev-parse HEAD
 
 The options-off Release engine baseline passed 17/17 CPU tests, and the public Nemisis consumer passed 46/46 non-GPU tests including its hosted match. Platform-specific CI and hardware measurements belong to the owning package. A GPU-validation status applies to the activity written in that entry's runtime and test fields. None of these results is an acceptance of wholesale renderer or controller replacement.
 
-[Performance measurements](BENCHMARK_RESULTS.md) · [Team assignments and next acceptance gates](handoffs/TEAMS.md) · [Machine-readable lock and notice inventory](DEPENDENCY_LOCK.json)
+[Remaining adoption gates](ADOPTION.md) · [Performance measurements](BENCHMARK_RESULTS.md) · [Team assignments and next acceptance gates](handoffs/TEAMS.md) · [Machine-readable lock and notice inventory](DEPENDENCY_LOCK.json)
