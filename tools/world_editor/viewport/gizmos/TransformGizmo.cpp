@@ -69,7 +69,7 @@ Geometry geometry(const EditorSession& e,const View& view) {
     Geometry result;
     const auto* object=world::findWorldObject(e.doc,e.selected);
     const auto mode=e.gizmo.mode;
-    if (!object||mode==GizmoMode::Select||e.pendingMesh||!view.layout.h) return result;
+    if (!object||mode==GizmoMode::Select||e.pendingMesh||e.wall.active||!view.layout.h) return result;
     const bool mesh=std::holds_alternative<world::WorldMeshInstance>(object->data);
     const bool box=std::holds_alternative<world::WorldBox>(object->data);
     if ((mode==GizmoMode::Rotate&&!mesh)||(mode==GizmoMode::Scale&&!mesh&&!box)) return result;

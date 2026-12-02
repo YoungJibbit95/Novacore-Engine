@@ -47,6 +47,7 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
     }
     // Screen-space handles use the same camera projection as world picking.
     drawGizmo(e,camera,l,f,mouseX,mouseY);
+    drawWallPreview(e,f);
     if (legacyPanels) drawPanels(f,e,l);
     return f;
 }

@@ -107,6 +107,37 @@ int selfTest() {
     if (std::get<WorldMeshInstance>(transforms.object()->data).scale.x!=1) return 44;
     transforms.redo();
     if (std::get<WorldMeshInstance>(transforms.object()->data).scale.x!=1.5F) return 45;
+    // Construction uses canonical schema-1 blocking WorldBox primitives.
+    EditorSession building;
+    building.wall.active=true; building.wall.height=3; building.wall.thickness=0.25F;
+    const auto boxCount=building.doc.objects.size();
+    if (!wallClick(building,{0,0,0})||building.cursor!=0||building.dirty) return 46;
+    building.wall.hover=math::Vec3{4,0,1};
+    render::RenderFrameInfo wallPreview;
+    drawWallPreview(building,wallPreview);
+    if (wallPreview.worldLines.size()!=16||building.doc.objects.size()!=boxCount) return 47;
+    if (wallClick(building,{0,0,0})||building.cursor!=0||!building.wall.start) return 48;
+    if (!wallClick(building,{4,0,1})||building.cursor!=1||building.doc.objects.size()!=boxCount+1||
+        building.doc.schemaVersion!=1||building.wall.start) return 49;
+    const auto wallId=building.selected;
+    const auto* built=building.object();
+    const auto box=std::get<WorldBox>(built->data);
+    if (built->position.x!=2||built->position.y!=1.5F||built->position.z!=0||
+        box.halfExtents.x!=2||box.halfExtents.y!=1.5F||box.halfExtents.z!=0.125F||!box.blocksMovement) return 50;
+    building.undo();
+    if (building.dirty||building.doc.objects.size()!=boxCount) return 51;
+    building.redo();
+    if (!findWorldObject(building.doc,wallId)||building.doc.objects.size()!=boxCount+1) return 52;
+    const auto zWall=wallSegment({2,0,4},{3,0,-2},2,0.5F);
+    if (!zWall||zWall->center.x!=2||zWall->center.z!=1||zWall->halfExtents.z!=3||zWall->halfExtents.x!=0.25F) return 53;
+    if (wallSegment({10000,0,0},{10000,0,4},3,0.25F)||
+        wallSegment({0,0,0},{4,0,0},-1,0.25F)) return 54;
+    building.wall.start=math::Vec3{1,0,1}; building.wall.cancel();
+    if (building.wall.start||building.cursor!=1) return 55;
+    std::string wallJson;
+    WorldDocument wallReopened;
+    if (serializeWorldJson(building.doc,wallJson)||deserializeWorldJson(wallJson,wallReopened)||
+        !findWorldObject(wallReopened,wallId)) return 56;
     beginNumeric(e,0);
     platform::InputSnapshot keys;
     keys.setButton({platform::InputControlKind::KeyboardKey,'2'},true,platform::InputDeviceKind::KeyboardMouse);
