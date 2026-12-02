@@ -1,0 +1,42 @@
+name: Optional Ozz animation contracts
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ozz.yml"
+      - "cmake/OzzAnimation.cmake"
+      - "engine/**/animation/**"
+      - "tests/ozz_animation_tests.cpp"
+      - "CMakeLists.txt"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ozz.yml"
+      - "cmake/OzzAnimation.cmake"
+      - "engine/**/animation/**"
+      - "tests/ozz_animation_tests.cpp"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Ozz ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            preset: ci-headless-linux
+          - os: windows-2022
+            preset: ci-headless-windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cmake --preset ${{ matrix.preset }} -DNOVACORE_ENABLE_OZZ=ON
+      - run: cmake --build --preset ${{ matrix.preset }} --target novacore_ozz_animation_tests --parallel 2
+      - run: ctest --preset ${{ matrix.preset }} -R ozz --no-tests=error --output-on-failure
