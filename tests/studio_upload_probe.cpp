@@ -101,9 +101,18 @@ Measurement measure(VulkanDeviceContext& context, VkCommandPool pool, VkDeviceSi
                                       data.size() * sizeof(data.front()) - 1);
         // Oversized requests must not grow retained storage.
         if (ok && cache) {
+            // Force replacement of the 64 KiB cache after its previous fence.
+            data.resize(32768, 0xDADABEEFU);
+            GpuBuffer grown{};
+            ok = uploader.upload(context, pool, data.data(), data.size() * sizeof(data.front()), usage, grown) &&
+                 uploader.cachedBytes() >= data.size() * sizeof(data.front()) && readback(context, pool, grown, data);
+            destroyGpuBuffer(context, grown);
+#if defined(NOVACORE_EXPECT_VMA_STAGING)
+            ok = ok && uploader.counters().vmaCachedAllocations == 2;
+#endif
             data.resize(static_cast<std::size_t>(cache / sizeof(data.front()) + 1), 0xCAFEF00DU);
             GpuBuffer large{};
-            ok = rejectsWithoutUploadWork(uploader, context, pool, data, usage, cache) &&
+            ok = ok && rejectsWithoutUploadWork(uploader, context, pool, data, usage, cache) &&
                  uploader.upload(context, pool, data.data(), data.size() * sizeof(data.front()),
                                  usage, large) && uploader.cachedBytes() <= cache &&
                  readback(context, pool, large, data);
@@ -137,6 +146,10 @@ int main() {
     context.shutdown();
     if (!uncached.valid || !cached.valid || uncached.upload.stagingAllocations != 24 ||
         cached.upload.stagingAllocations != 1 || cached.upload.peakLiveStagingBytes > VulkanBufferUploader::defaultCacheLimit) return 4;
+#if defined(NOVACORE_EXPECT_VMA_STAGING)
+    if (uncached.upload.vmaCachedAllocations != 0 || cached.upload.vmaCachedAllocations != 1) return 5;
+    std::cout << "VMA cached staging allocations=" << cached.upload.vmaCachedAllocations << '\n';
+#endif
     std::cout << "Upload comparison (24 x 65536 bytes, same driver, synchronous fence path): "
               << "uncached staging allocations=" << uncached.upload.stagingAllocations
               << " allocatedBytes=" << uncached.upload.stagingAllocatedBytes

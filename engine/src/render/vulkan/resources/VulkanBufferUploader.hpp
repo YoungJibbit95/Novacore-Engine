@@ -5,6 +5,9 @@
 #include "VulkanTransferCommands.hpp"
 #include <cstdint>
 
+struct VmaAllocator_T;
+struct VmaAllocation_T;
+
 namespace novacore::render::detail {
 
 struct BufferUploadCounters final {
@@ -13,6 +16,7 @@ struct BufferUploadCounters final {
     std::uint64_t stagingAllocations = 0;
     std::uint64_t stagingAllocatedBytes = 0;
     VkDeviceSize peakLiveStagingBytes = 0;
+    std::uint64_t vmaCachedAllocations = 0;
 };
 
 // Synchronous readiness, bounded reusable coherent staging, one transfer
@@ -40,6 +44,13 @@ private:
     [[nodiscard]] bool prepareCachedStaging(VulkanDeviceContext& context, VkDeviceSize size);
     void recordStagingAllocation(const GpuBuffer& buffer, VkDeviceSize otherLiveBytes) noexcept;
     const VkDeviceSize cacheLimit_;
+    void releaseCachedStaging(VulkanDeviceContext& context) noexcept;
+    [[nodiscard]] bool createVmaStaging(VulkanDeviceContext& context, VkDeviceSize capacity);
+    void releaseVmaStaging() noexcept;
+    void destroyVmaAllocator() noexcept;
+    // Keep ownership private and the class layout identical for renderer probes.
+    VmaAllocator_T* vmaAllocator_ = nullptr;
+    VmaAllocation_T* vmaAllocation_ = nullptr;
     GpuBuffer staging_{};
     VulkanTransferCommands commands_;
     BufferUploadCounters counters_{};
