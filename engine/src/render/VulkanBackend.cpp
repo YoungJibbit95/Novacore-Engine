@@ -20,7 +20,6 @@
 #include "CameraMath.hpp"
 #include "CameraCulling.hpp"
 #include "DirectionalShadowMath.hpp"
-#include "GeometryLod.hpp"
 #include "GpuMeshResidency.hpp"
 #include "GpuSkinningData.hpp"
 #include "MeshBounds.hpp"

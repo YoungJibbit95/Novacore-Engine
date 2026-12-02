@@ -195,6 +195,7 @@ namespace { constexpr auto kMaxFramesInFlight = kDynamicMeshFrameCount; }
         asset.vertexCount += primitiveData.positions.size();
         asset.indexCount += primitiveData.indices.size();
         asset.hasSpatialIndexRanges |= !gpuPrimitive.spatialIndexRanges.empty();
+        asset.hasIndexLods |= gpuPrimitive.sharedIndexLods && gpuPrimitive.sharedIndexLods->counts[0] != 0;
         asset.primitives.push_back(std::move(gpuPrimitive));
     }
 

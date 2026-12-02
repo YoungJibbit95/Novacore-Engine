@@ -1,6 +1,7 @@
 #include "novacore/Novacore.hpp"
+#include "novacore/render/WorldMeshDraw.hpp"
 #include "../engine/src/render/DynamicMeshUpdates.hpp"
-#include "../engine/src/render/GeometryLod.hpp"
+#include "../engine/src/render/visibility/GeometryLod.hpp"
 #include "../engine/src/render/GpuMeshResidency.hpp"
 #include "../engine/src/render/SwapchainPresentSemaphores.hpp"
 
@@ -878,6 +879,22 @@ void testGpuMeshResidencyTransitions() {
 void testProjectedMeshLod() {
     using enum novacore::render::detail::GeometryLod;
     using novacore::render::detail::geometryLodForCoverage;
+    using namespace novacore::render::detail;
+    const novacore::world::WorldObject placed{"portal", "Portal", {}, novacore::world::WorldMeshInstance{"portal-asset"}};
+    const auto draw = novacore::render::worldMeshDraw(placed, {0, 1});
+    expect(draw && draw->geometryLodFromBounds && !novacore::render::RenderMesh3D{}.geometryLodFromBounds,
+           "authored placements share bounds-based LOD while arbitrary draws retain their policy");
+    const CameraBounds local{{0, 2, 0}, {0.5F, 1, 0.25F}, true};
+    auto model = identity();
+    model.at(0, 3) = 100;
+    model.at(1, 1) = -2;
+    expect(geometryLodForBounds(local, model, {1,-2,1}, {100,-4,0}, 720, false) == Full &&
+           geometryLodForBounds(local, model, {1,-2,1}, {100,-4,24}, 720, false) == Medium &&
+           geometryLodForBounds(local, model, {1,-2,1}, {100,-4,45}, 720, false) == Far,
+           "mirrored, offset authored mesh selects all tiers around its transformed center");
+    expect(geometryLodForBounds({}, model, {1,1,1}, {}, 720, false) == Full &&
+           geometryLodForBounds(local, model, {1,-2,1}, {100,-4,24}, 720, true) == Medium,
+           "unknown bounds retain detail and shadow tiers use their own thresholds");
     expect(geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, false) == Full &&
            geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, true) == Full,
            "close actors keep full detail in both passes");

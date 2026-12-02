@@ -38,11 +38,13 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
         if (uploaded == gpuMeshes.end() || uploaded->second.state != GpuMeshState::Resident) {
             continue;
         }
-        const auto lightFromLocal = detail::multiply(lightFromWorld, modelMatrixForMesh(mesh));
+        const auto model = modelMatrixForMesh(mesh);
+        const auto lightFromLocal = detail::multiply(lightFromWorld, model);
         const auto& asset = uploaded->second;
         const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
         const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
-        const auto lod = geometryLodForMesh(mesh, frame.camera3D, extent, true, lodPixelsAtOneMeter);
+        const auto lod = geometryLodForMesh(mesh, frame.camera3D, asset, model, currentFrame, extent,
+                                            true, lodPixelsAtOneMeter);
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
             const auto& primitive = asset.primitives[index];
             const auto& vertices = asset.drawVertices(index, currentFrame);

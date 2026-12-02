@@ -347,6 +347,7 @@ struct RenderMesh3D final {
     bool skyPanorama = false; // Camera-centred backdrop with fixed horizon and animated upper sky.
 #define NOVACORE_RENDER_HAS_GEOMETRY_LODS 1
     float geometryLodHeightMeters = 0.0F; // Nominal model height including instance scale. Zero keeps full detail.
+    bool geometryLodFromBounds = false; // Use imported static bounds when no nominal height is supplied.
 };
 
 struct RenderContactShadow3D final {

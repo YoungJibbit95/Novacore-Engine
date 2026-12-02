@@ -3,7 +3,7 @@
 #include "../VulkanBufferOperations.hpp"
 #include "../../../CameraCulling.hpp"
 #include "../../../DynamicMeshUpdates.hpp"
-#include "../../../GeometryLod.hpp"
+#include "../../../visibility/GeometryLod.hpp"
 #include "../../../GpuMeshResidency.hpp"
 #include "../../../SpatialIndexRanges.hpp"
 #include "../../../VulkanMaterialTextures.hpp"
@@ -93,6 +93,7 @@ struct GpuMeshAsset final {
     bool gpuSkinningRejected = false;
     bool attemptedMaterialUpload = false;
     bool hasSpatialIndexRanges = false;
+    bool hasIndexLods = false;
     std::size_t vertexCount = 0;
     std::size_t indexCount = 0;
     MeshResourceUsage usage = MeshResourceUsage::Static;

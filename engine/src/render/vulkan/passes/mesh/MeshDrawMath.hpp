@@ -1,7 +1,8 @@
 #pragma once
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../../CameraMath.hpp"
-#include "../../../GeometryLod.hpp"
+#include "../../../visibility/GeometryLod.hpp"
+#include "../../resources/mesh/GpuMeshResources.hpp"
 #include <vulkan/vulkan.h>
 #include <cmath>
 
@@ -75,12 +76,17 @@ namespace novacore::render::detail::mesh_draw {
 }
 
 [[nodiscard]] inline detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
-                                                     VkExtent2D extent, bool shadow, float& pixelsAtOneMeter) {
-    if (!(mesh.geometryLodHeightMeters > 0.0F)) return detail::GeometryLod::Full;
+    const GpuMeshAsset& asset, const Mat4& model, std::size_t slot, VkExtent2D extent,
+    bool shadow, float& pixelsAtOneMeter) {
+    const bool nominal = mesh.geometryLodHeightMeters > 0.0F;
+    const bool fromBounds = mesh.geometryLodFromBounds && asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(slot);
+    if (!asset.hasIndexLods || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
     if (pixelsAtOneMeter == 0.0F) {
         const auto projection = detail::cameraProjection(camera, extent.width, extent.height);
         pixelsAtOneMeter = static_cast<float>(extent.height) / (2.0F * projection.verticalRayScale);
     }
+    if (!nominal) return geometryLodForBounds(asset.cameraBounds[slot], model, mesh.scale,
+                                               camera.position, pixelsAtOneMeter, shadow);
     const auto center = mesh.position + math::Vec3{0.0F, mesh.geometryLodHeightMeters * 0.5F, 0.0F};
     return detail::geometryLodForCoverage(center - camera.position, mesh.geometryLodHeightMeters,
                                           pixelsAtOneMeter, shadow);
