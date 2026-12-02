@@ -1,5 +1,21 @@
 # NovaCore Studio — integrated game-development environment
 
+## Native workspaces after the reference review
+
+The functioning surfaces in [#108](https://github.com/YoungJibbit95/Novacore-Engine/pull/108)
+use the existing document, renderer, asset manifest and imported animation
+runtime. The Content Browser owns an independent dock and a real mesh
+preview. Place in World hands the selected resource to the existing placement
+gesture. Diagnostics samples consecutive submissions and reports availability
+for CPU and GPU timings. Animation renders actual channel keys and seeks
+through the runtime on a track click. Imported clip editing, attachment
+authoring and the five additional design-reference views remain planned.
+
+For the next design review, compare the ten originals in the Studio Vault to
+the same task on a real project. Prioritize a thumbnail-backed modular asset
+grid, ordered World selection and group undo, then authoring of saved clip and
+socket data. Keep the 1280 × 800 interaction suite and Windows acceptance.
+
 ## Checkpoint 05 · native workflow
 
 Engine #100 repairs same-frame pointer entry and mouse-down on the workspace
