@@ -3,11 +3,16 @@
 #include "novacore/assets/GltfAnimationBridge.hpp"
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace novacore::editor {
-// Bounded single-character session. The source GLB and skeleton/clip
-// lifetimes remain immutable; runtime and dynamic renderer output are owned
-// together. This workspace is read-only authoring inspection, not game policy.
+struct CharacterJointHandle {
+    int joint;
+    math::Vec2 pixel;
+    float depth;
+};
+
+// The working pose belongs to the preview. The imported rig and clips stay immutable.
 class CharacterPreview final {
 public:
     explicit CharacterPreview(render::Renderer& renderer);
@@ -28,6 +33,14 @@ public:
     [[nodiscard]] const assets::GltfAnimationAsset* animationAsset() const;
     [[nodiscard]] const assets::GltfMeshData* source() const;
     [[nodiscard]] const animation::AnimationRuntime* runtime() const;
+    [[nodiscard]] const animation::LocalPose& localPose() const;
+    [[nodiscard]] const animation::GlobalPose& globalPose() const;
+    [[nodiscard]] std::vector<CharacterJointHandle> jointHandles(unsigned width,unsigned height,const Rect& region) const;
+    bool beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned width,unsigned height,const Rect& region);
+    bool dragJointTo(math::Vec2 cursor);
+    void endJointDrag(bool cancel);
+    [[nodiscard]] bool draggingJoint() const;
+    [[nodiscard]] bool hasWorkingPose() const;
     [[nodiscard]] const PreviewBounds& bounds() const { return bounds_; }
     [[nodiscard]] std::string_view id() const { return id_; }
     [[nodiscard]] const std::string& error() const { return error_; }
@@ -43,6 +56,7 @@ public:
 private:
     struct Session;
     bool updateMesh();
+    bool applyJointTranslation(std::size_t joint,math::Vec3 translation);
     render::Renderer& renderer_;
     std::unique_ptr<Session> session_;
     PreviewBounds bounds_{};

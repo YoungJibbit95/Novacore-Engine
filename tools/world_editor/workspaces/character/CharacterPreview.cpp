@@ -10,12 +10,64 @@
 
 namespace novacore::editor {
 struct CharacterPreview::Session {
+    struct WorkingPose {
+        animation::LocalPose local;
+        animation::GlobalPose global;
+    };
+    struct Drag {
+        std::size_t joint;
+        math::Vec2 start;
+        math::Vec3 original;
+        math::Vec3 localPerPixelX,localPerPixelY;
+        bool hadWorkingPose;
+    };
     assets::GltfMeshData source,skinned;
     assets::GltfAnimationAsset asset;
     animation::AnimationRuntime runtime;
+    std::vector<bool> directlyWeighted;
+    std::optional<WorkingPose> pose;
+    std::optional<Drag> drag;
     render::MeshResourceHandle handle{};
 };
 namespace {
+float dot(math::Vec3 a,math::Vec3 b) {
+    return a.x*b.x+a.y*b.y+a.z*b.z;
+}
+math::Vec3 cross(math::Vec3 a,math::Vec3 b) {
+    return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+}
+// Solve parent * local = world for a direction. Imported parents can have
+// nonuniform or negative scale; a transposed rotation alone is insufficient.
+std::optional<math::Vec3> parentDirection(const animation::Mat4& parent,math::Vec3 world) {
+    const auto x=animation::transformDirection(parent,{1,0,0});
+    const auto y=animation::transformDirection(parent,{0,1,0});
+    const auto z=animation::transformDirection(parent,{0,0,1});
+    const auto yz=cross(y,z);
+    const float determinant=dot(x,yz);
+    if (!std::isfinite(determinant)||std::abs(determinant)<=
+        1e-6F*math::length(x)*math::length(y)*math::length(z)) return {};
+    const math::Vec3 local{dot(world,yz)/determinant,dot(world,cross(z,x))/determinant,
+                           dot(world,cross(x,y))/determinant};
+    if (!animation::isFinite(local)) return {};
+    return local;
+}
+
+std::vector<CharacterJointHandle> projectJoints(const animation::GlobalPose& pose,
+    const render::RenderCamera3D& camera,unsigned width,unsigned height,const Rect& region) {
+    const auto basis=render::cameraFrame(camera);
+    const auto projection=render::cameraProjection(camera,width,height);
+    std::vector<CharacterJointHandle> visible;
+    visible.reserve(pose.joints.size());
+    for (std::size_t joint=0;joint<pose.joints.size();++joint) {
+        const auto relative=animation::matrixTranslation(pose.joints[joint])-camera.position;
+        const float depth=dot(relative,basis.forward);
+        if (depth<=projection.nearPlane||depth>=projection.farPlane) continue;
+        const math::Vec2 pixel{width*(0.5F+0.5F*dot(relative,basis.right)/(depth*projection.horizontalRayScale)),
+                               height*(0.5F-0.5F*dot(relative,basis.up)/(depth*projection.verticalRayScale))};
+        if (region.contains(pixel.x,pixel.y)) visible.push_back({static_cast<int>(joint),pixel,depth});
+    }
+    return visible;
+}
 std::optional<PreviewBounds> meshBounds(const assets::GltfMeshData& mesh) {
     math::Vec3 low{10000,10000,10000},high{-10000,-10000,-10000};
     bool any=false;
@@ -36,11 +88,97 @@ bool CharacterPreview::drawable() const { return active()&&poseReady_; }
 const assets::GltfAnimationAsset* CharacterPreview::animationAsset() const { return session_?&session_->asset:nullptr; }
 const assets::GltfMeshData* CharacterPreview::source() const { return session_?&session_->source:nullptr; }
 const animation::AnimationRuntime* CharacterPreview::runtime() const { return session_?&session_->runtime:nullptr; }
+const animation::LocalPose& CharacterPreview::localPose() const {
+    static const animation::LocalPose empty;
+    if (!session_) return empty;
+    return session_->pose?session_->pose->local:session_->runtime.localPose();
+}
+const animation::GlobalPose& CharacterPreview::globalPose() const {
+    static const animation::GlobalPose empty;
+    if (!session_) return empty;
+    return session_->pose?session_->pose->global:session_->runtime.globalPose();
+}
+bool CharacterPreview::draggingJoint() const { return session_&&session_->drag.has_value(); }
+bool CharacterPreview::hasWorkingPose() const { return session_&&session_->pose.has_value(); }
+std::vector<CharacterJointHandle> CharacterPreview::jointHandles(unsigned width,unsigned height,const Rect& region) const {
+    if (!drawable()||!skeletonOverlay||!width||!height) return {};
+    const auto camera=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region).camera3D;
+    return projectJoints(globalPose(),camera,width,height,region);
+}
+bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned width,unsigned height,const Rect& region) {
+    if (draggingJoint()||!region.contains(cursor.x,cursor.y)||hitRadius<=0) return false;
+    const auto handles=jointHandles(width,height,region);
+    const CharacterJointHandle* nearest=nullptr;
+    float best=hitRadius*hitRadius;
+    for (const auto& handle:handles) {
+        const math::Vec2 delta{cursor.x-handle.pixel.x,cursor.y-handle.pixel.y};
+        const float squared=delta.lengthSquared();
+        if (squared>best||(squared==best&&nearest&&handle.depth>=nearest->depth)) continue;
+        best=squared;
+        nearest=&handle;
+    }
+    if (!nearest) return false;
+    // Exported rigs can place several control and deform bones at the same point.
+    // Preserve a deliberate hierarchy selection; otherwise grab the skinned bone.
+    const auto anchor=*nearest;
+    for (const auto& handle:handles) {
+        const math::Vec2 delta{handle.pixel.x-anchor.pixel.x,handle.pixel.y-anchor.pixel.y};
+        if (delta.lengthSquared()>0.25F||std::abs(handle.depth-anchor.depth)>anchor.depth*0.0001F) continue;
+        if (handle.joint==selectedJoint) { nearest=&handle; break; }
+        if (session_->directlyWeighted[handle.joint]&&!session_->directlyWeighted[nearest->joint]) nearest=&handle;
+    }
+    selectedJoint=nearest->joint;
+    playing_=false;
+    const auto i=static_cast<std::size_t>(selectedJoint);
+    const int parent=session_->asset.skeleton.joints[i].parent;
+    const auto transform=parent<0?animation::Mat4{}:globalPose().joints[static_cast<std::size_t>(parent)];
+    const auto camera=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region).camera3D;
+    const auto rays=render::skyRayBasis(camera,width,height);
+    const auto x=parentDirection(transform,rays.right*(2*nearest->depth/width));
+    const auto y=parentDirection(transform,rays.down*(2*nearest->depth/height));
+    if (!x||!y) { error_="Joint parent has a singular transform"; return false; }
+    session_->drag=Session::Drag{i,cursor,localPose().joints[i].translation,*x,*y,session_->pose.has_value()};
+    return true;
+}
+bool CharacterPreview::applyJointTranslation(std::size_t joint,math::Vec3 translation) {
+    if (!animation::isFinite(translation)) return false;
+    if (!session_->pose) session_->pose=Session::WorkingPose{session_->runtime.localPose(),session_->runtime.globalPose()};
+    auto& pose=*session_->pose;
+    auto& value=pose.local.joints[joint].translation;
+    const auto previous=value;
+    value=translation;
+    if (!session_->runtime.evaluatePose(pose.local,pose.global)) {
+        value=previous;
+        error_="Cannot evaluate the joint pose";
+        return false;
+    }
+    return updateMesh();
+}
+bool CharacterPreview::dragJointTo(math::Vec2 cursor) {
+    if (!draggingJoint()) return false;
+    const auto& drag=*session_->drag;
+    const auto next=drag.original+drag.localPerPixelX*(cursor.x-drag.start.x)+drag.localPerPixelY*(cursor.y-drag.start.y);
+    const auto current=localPose().joints[drag.joint].translation;
+    if (next.x==current.x&&next.y==current.y&&next.z==current.z) return true;
+    return applyJointTranslation(drag.joint,next);
+}
+void CharacterPreview::endJointDrag(bool cancel) {
+    if (!draggingJoint()) return;
+    const auto drag=*session_->drag;
+    session_->drag.reset();
+    if (!cancel||!session_->pose) return;
+    if (drag.hadWorkingPose) (void)applyJointTranslation(drag.joint,drag.original);
+    else {
+        session_->pose.reset();
+        (void)updateMesh();
+    }
+}
 void CharacterPreview::close() {
     if (session_) renderer_.releaseMeshResource(session_->handle);
     session_.reset(); id_.clear(); error_.clear(); clip_=-1; time_=0; playing_=false; poseReady_=false; selectedJoint=-1;
 }
 void CharacterPreview::suspend() {
+    endJointDrag(true);
     playing_=false;
     if (session_&&session_->handle.isValid()) {
         renderer_.releaseMeshResource(session_->handle);
@@ -72,6 +210,16 @@ bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
     }
     const auto result=assets::skinGltfMesh(next->source,next->asset,next->runtime.globalPose(),next->skinned);
     if (!result.ok()) { error_=result.errors.front(); return false; }
+    next->directlyWeighted.resize(next->asset.skeleton.joints.size());
+    for (const auto& primitive:next->source.primitives) {
+        if (primitive.skinIndex<0) continue;
+        for (std::size_t vertex=0;vertex<primitive.weights.size();++vertex) {
+            for (std::size_t slot=0;slot<4;++slot) {
+                if (primitive.weights[vertex][slot]>0)
+                    next->directlyWeighted[primitive.joints[vertex][slot]]=true;
+            }
+        }
+    }
     const auto bounds=meshBounds(next->skinned);
     if (!bounds) { error_="Character bind pose has invalid bounds"; return false; }
     next->handle=renderer_.registerMeshResource("studio-character:"+std::string(id),next->skinned,
@@ -82,7 +230,7 @@ bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
 }
 bool CharacterPreview::updateMesh() {
     if (!active()) return false;
-    const auto result=assets::skinGltfMesh(session_->source,session_->asset,session_->runtime.globalPose(),session_->skinned);
+    const auto result=assets::skinGltfMesh(session_->source,session_->asset,globalPose(),session_->skinned);
     if (!result.ok()||!renderer_.updateMeshResourceVertices(session_->handle,session_->skinned)) {
         error_=result.ok()?"Character dynamic vertex update rejected":result.errors.front();
         playing_=false; poseReady_=false; return false;
@@ -92,6 +240,8 @@ bool CharacterPreview::updateMesh() {
 bool CharacterPreview::bindPose() {
     if (!active()) return false;
     playing_=false; clip_=-1; time_=0;
+    session_->drag.reset();
+    session_->pose.reset();
     if (!session_->runtime.setImmutableSkeleton(session_->asset.skeleton).valid()) {
         error_=session_->runtime.lastError(); poseReady_=false; return false;
     }
@@ -106,6 +256,8 @@ bool CharacterPreview::chooseClip(int index,float time) {
         error_=session_->runtime.lastError(); playing_=false; poseReady_=false; return false;
     }
     clip_=index; time_=animation::normalizeSampleTime(time,clip.duration,wrap);
+    session_->drag.reset();
+    session_->pose.reset();
     return updateMesh();
 }
 bool CharacterPreview::setPlaying(bool enabled) {
@@ -123,12 +275,13 @@ bool CharacterPreview::setLoop(bool enabled) {
     return clip_<0||chooseClip(clip_,time_);
 }
 void CharacterPreview::advance(float dt) {
-    if (!active()||!std::isfinite(dt)||dt<=0) return;
+    if (!active()||draggingJoint()||!std::isfinite(dt)||dt<=0) return;
     dt=std::min(dt,0.05F);
     if (autoOrbit) yaw=std::remainder(yaw+dt*12.0F,360.0F);
     if (!playing_||clip_<0) return;
     const auto& clip=session_->asset.clips[static_cast<std::size_t>(clip_)];
     if (!session_->runtime.update(dt)) { playing_=false; poseReady_=false; error_=session_->runtime.lastError(); return; }
+    session_->pose.reset();
     time_=animation::normalizeSampleTime(time_+dt,clip.duration,loop_?animation::WrapMode::Loop:animation::WrapMode::Clamp);
     if (!loop_&&time_>=clip.duration) playing_=false;
     (void)updateMesh();
@@ -178,31 +331,21 @@ render::RenderFrameInfo CharacterPreview::frame(unsigned width,unsigned height,c
     frame.worldMeshes.push_back(draw);
     if (skeletonOverlay) {
         const auto& joints=session_->asset.skeleton.joints;
-        const auto& global=session_->runtime.globalPose().joints;
-        const auto basis=render::cameraFrame(frame.camera3D);
-        const auto projection=render::cameraProjection(frame.camera3D,width,height);
-        const auto project=[&](math::Vec3 point)->std::optional<math::Vec2> {
-            const auto d=point-frame.camera3D.position;
-            const auto dot=[&](math::Vec3 v){return d.x*v.x+d.y*v.y+d.z*v.z;};
-            const float depth=dot(basis.forward);
-            if (depth<=projection.nearPlane||depth>=projection.farPlane) return {};
-            const math::Vec2 p{width*(0.5F+0.5F*dot(basis.right)/(depth*projection.horizontalRayScale)),
-                height*(0.5F-0.5F*dot(basis.up)/(depth*projection.verticalRayScale))};
-            if (!region.contains(p.x,p.y)) return {};
-            return p;
-        };
-        for (std::size_t i=0;i<joints.size();++i) {
-            const auto point=project(animation::matrixTranslation(global[i]));
-            if (!point) continue;
-            const bool selected=static_cast<int>(i)==selectedJoint;
+        const auto handles=projectJoints(globalPose(),frame.camera3D,width,height,region);
+        std::vector<const CharacterJointHandle*> byJoint(joints.size());
+        for (const auto& handle:handles) byJoint[static_cast<std::size_t>(handle.joint)]=&handle;
+        for (const auto& handle:handles) {
+            const bool selected=handle.joint==selectedJoint;
             const auto color=selected?std::array<float,4>{1,0.81F,0.23F,1}:
                 std::array<float,4>{0.78F,0.68F,1,1};
-            if (joints[i].parent>=0) {
-                const auto parent=project(animation::matrixTranslation(global[static_cast<std::size_t>(joints[i].parent)]));
-                if (parent) frame.debugLines.push_back({parent->x,parent->y,point->x,point->y,color});
+            const auto point=handle.pixel;
+            const int parent=joints[static_cast<std::size_t>(handle.joint)].parent;
+            if (parent>=0) {
+                if (const auto* from=byJoint[static_cast<std::size_t>(parent)])
+                    frame.debugLines.push_back({from->pixel.x,from->pixel.y,point.x,point.y,color});
             }
-            const float half=selected?4.0F:2.0F;
-            frame.debugRects.push_back({point->x-half,point->y-half,2*half,2*half,color});
+            const float half=selected?4.5F:3.0F;
+            frame.debugRects.push_back({point.x-half,point.y-half,2*half,2*half,color});
         }
     }
     return frame;

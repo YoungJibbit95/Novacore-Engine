@@ -17,6 +17,8 @@ int main(int argc,char** argv) {
     if (argc==2 && std::string_view(argv[1])=="--asset-test") return novacore::editor::assetBrowserTest();
 #if NOVACORE_EDITOR_IMGUI
     if (argc==2 && std::string_view(argv[1])=="--studio-ui-test") return novacore::editor::studioUiTest();
+    if (argc==6 && std::string_view(argv[1])=="--pose-test")
+        return novacore::editor::characterPoseTest(argv[2],argv[3],argv[4],argv[5]);
 #endif
     if (argc==2 && std::string_view(argv[1])=="--vulkan-smoke") {
         EditorSession editor; return run(editor,bindings,true);

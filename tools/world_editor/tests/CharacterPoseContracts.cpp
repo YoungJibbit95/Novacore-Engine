@@ -1,0 +1,62 @@
+#include "app/EditorApplication.hpp"
+#include "workspaces/character/CharacterPreview.hpp"
+#include "ui/EditorPanels.hpp"
+#include "novacore/platform/Window.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <optional>
+
+namespace novacore::editor {
+int characterPoseTest(const std::filesystem::path& project,const std::filesystem::path& manifest,
+                      std::string_view assetId,std::string_view jointName) {
+    AssetBrowser browser;
+    if (auto error=browser.load(project/manifest,project)) { std::cerr<<*error<<'\n'; return 1; }
+    platform::Window window;
+    render::Renderer renderer;
+    if (!window.create({"Studio pose test",960,640,true})||window.isHeadless()||
+        !renderer.create(window,{.preferVulkan=true,.requireVulkan=true})) return 2;
+    CharacterPreview preview(renderer);
+    if (!preview.open(browser,assetId)) { std::cerr<<preview.error()<<'\n'; return 3; }
+    preview.skeletonOverlay=true;
+    const Rect viewport{130,70,600,460};
+    constexpr unsigned width=960,height=640;
+    const auto& skeleton=preview.animationAsset()->skeleton;
+    const auto joint=std::ranges::find(skeleton.joints,jointName,&animation::Joint::name);
+    if (joint==skeleton.joints.end()) { std::cerr<<"Joint missing: "<<jointName<<'\n'; return 4; }
+    const int index=static_cast<int>(joint-skeleton.joints.begin());
+    const auto screen=[&]() -> std::optional<math::Vec2> {
+        const auto points=preview.jointHandles(width,height,viewport);
+        const auto handle=std::ranges::find(points,index,&CharacterJointHandle::joint);
+        if (handle==points.end()) return {};
+        return handle->pixel;
+    };
+    const auto submit=[&] {
+        renderer.beginFrame(preview.frame(width,height,viewport));
+        renderer.endFrame();
+    };
+    for (int i=0;i<5;++i) submit();
+    const auto start=screen();
+    const auto bindHash=preview.deformationHash();
+    if (!start||!bindHash||!preview.beginJointDrag(*start,5,width,height,viewport)||preview.selectedJoint!=index)
+        { std::cerr<<"Viewport picking failed\n"; return 5; }
+    const math::Vec2 target{start->x+41,start->y-23};
+    if (!preview.dragJointTo(target)) { std::cerr<<preview.error()<<'\n'; return 6; }
+    preview.endJointDrag(false);
+    submit();
+    const auto moved=screen();
+    const auto editedHash=preview.deformationHash();
+    if (!moved||std::abs(moved->x-target.x)>0.1F||std::abs(moved->y-target.y)>0.1F||bindHash==editedHash)
+        { std::cerr<<"Dragged geometry did not follow the cursor\n"; return 7; }
+    if (!preview.beginJointDrag(*moved,5,width,height,viewport)||!preview.dragJointTo(*start)) return 8;
+    preview.endJointDrag(true);
+    if (preview.deformationHash()!=editedHash||!preview.bindPose()||preview.deformationHash()!=bindHash)
+        { std::cerr<<"Cancel or bind pose restoration failed\n"; return 9; }
+    submit();
+    const auto uploads=renderer.meshResourceStats().dynamicVertexUpdateSuccessCount;
+    if (!uploads||!renderer.backendFrameStats().worldMeshVisibility.indexedDraws) return 10;
+    std::cout<<"Studio joint pose passed: asset="<<assetId<<" joint="<<jointName<<" bind="<<bindHash
+             <<" edited="<<editedHash<<" restored="<<preview.deformationHash()<<" vertex_updates="<<uploads<<'\n';
+    return 0;
+}
+}

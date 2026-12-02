@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include "workspaces/StudioWorkspace.hpp"
 namespace novacore::editor {
 struct EditorSession;
@@ -20,5 +21,7 @@ int inputTest();
 int assetBrowserTest();
 #if NOVACORE_EDITOR_IMGUI
 int studioUiTest();
+int characterPoseTest(const std::filesystem::path& project,const std::filesystem::path& manifest,
+                      std::string_view assetId,std::string_view jointName);
 #endif
 } // namespace novacore::editor

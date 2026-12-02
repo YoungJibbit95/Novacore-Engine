@@ -12,16 +12,17 @@ void chooseClip(CharacterPreview& preview,StudioPanelState& probes) {
     const auto& clips=preview.animationAsset()->clips;
     const int selected=preview.clip();
     const char* label=selected<0?"Bind pose":clips[static_cast<std::size_t>(selected)].name.c_str();
+    if (preview.hasWorkingPose()) label="Edited pose";
     if (!ImGui::BeginCombo("##clip",label)) {
         probeStudioWidget(probes,"animation-clip");
         return;
     }
-    if (ImGui::Selectable("Bind pose",selected<0)) (void)preview.bindPose();
+    if (ImGui::Selectable("Bind pose",selected<0&&!preview.hasWorkingPose())) (void)preview.bindPose();
     for (std::size_t i=0;i<clips.size();++i) {
         ImGui::PushID(static_cast<int>(i));
         auto name=clips[i].name;
         std::replace(name.begin(),name.end(),'#','?');
-        if (ImGui::Selectable(name.c_str(),selected==static_cast<int>(i))) {
+        if (ImGui::Selectable(name.c_str(),selected==static_cast<int>(i)&&!preview.hasWorkingPose())) {
             (void)preview.setPlaying(false);
             (void)preview.chooseClip(static_cast<int>(i));
         }

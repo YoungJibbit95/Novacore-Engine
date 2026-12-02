@@ -31,6 +31,9 @@ struct StudioUi::Impl {
     CharacterWorkspaceState characterState;
     DiagnosticsWorkspaceState diagnostics;
     bool placeFromCatalog=false;
+    bool discardedPoseInput=false,poseMouseReady=false;
+    Rect poseRegion{};
+    unsigned poseWidth=0,poseHeight=0;
     AssetBrowserState assets;
     std::string layoutPath;
     ~Impl() {
@@ -89,6 +92,8 @@ void StudioUi::discardInput() {
     (void)p.events->drain(false);
     io.ClearEventsQueue(); io.ClearInputKeys(); io.ClearInputMouse();
     p.accepting=false;
+    p.discardedPoseInput=true;
+    p.poseMouseReady=false;
 }
 void StudioFrame::readKeyboardCapture(bool popup,bool navigating,bool dragging) {
     const auto& io=ImGui::GetIO();
@@ -132,6 +137,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     frame.workspace=p.workspace.active;
     frame.workspaceChanged=previousWorkspace!=frame.workspace;
     if (frame.workspaceChanged) {
+        character.endJointDrag(true);
+        p.poseMouseReady=false;
         if (!enterWorldForPlacement) e.pendingMesh.reset();
         e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
         if (preview) preview->close();
@@ -188,7 +195,6 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     // Floating/overlapping windows and popups remain invalid drop targets.
     frame.dropBlocked=frame.help||popup||ImGui::IsWindowHovered(
         ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-    frame.probes=std::move(p.panels.probes);
     frame.pointerBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
     frame.readKeyboardCapture(popup,navigating,e.drag.has_value());
     const float sx=native.width?static_cast<float>(native.pixelWidth)/native.width:0;
@@ -198,6 +204,36 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     const float right=std::clamp((region.x+region.w)*sx,x,static_cast<float>(native.pixelWidth));
     const float bottom=std::clamp((region.y+region.h)*sy,y,static_cast<float>(native.pixelHeight));
     frame.viewportPixels={x,y,right-x,bottom-y};
+    const bool poseSpace=frame.workspace==Workspace::Character||frame.workspace==Workspace::Animation;
+    const auto& viewport=frame.viewportPixels;
+    const bool poseInput=poseSpace&&character.drawable()&&character.skeletonOverlay&&accept&&
+        !frame.workspaceChanged&&!p.discardedPoseInput&&sx>0&&sy>0&&viewport.w>0&&viewport.h>0;
+    p.discardedPoseInput=false;
+    const bool sameViewport=p.poseWidth==native.pixelWidth&&p.poseHeight==native.pixelHeight&&
+        p.poseRegion.x==viewport.x&&p.poseRegion.y==viewport.y&&p.poseRegion.w==viewport.w&&p.poseRegion.h==viewport.h;
+    p.poseWidth=native.pixelWidth; p.poseHeight=native.pixelHeight; p.poseRegion=viewport;
+    const float hitRadius=8.0F*std::min(sx,sy);
+    if (!poseInput||!sameViewport||ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {
+        character.endJointDrag(true);
+        p.poseMouseReady=false;
+    } else if (character.draggingJoint()) {
+        // The viewport owns this gesture through mouse-up, including over a dock.
+        (void)character.dragJointTo({native.mouseX*sx,native.mouseY*sy});
+        if (!native.left) character.endJointDrag(false);
+    } else if (p.poseMouseReady&&ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        p.poseMouseReady=false;
+        const auto press=io.MouseClickedPos[ImGuiMouseButton_Left],origin=ImGui::GetMainViewport()->Pos;
+        const math::Vec2 cursor{(press.x-origin.x)*sx,(press.y-origin.y)*sy};
+        if (!frame.dropBlocked&&!io.WantCaptureMouse&&!ImGui::IsAnyItemActive()&&viewport.contains(cursor.x,cursor.y))
+            (void)character.beginJointDrag(cursor,hitRadius,native.pixelWidth,native.pixelHeight,viewport);
+    }
+    if (poseInput&&!native.left&&!ImGui::IsMouseDown(ImGuiMouseButton_Left)) p.poseMouseReady=true;
+    if (poseSpace&&p.panels.probe&&character.drawable()&&character.skeletonOverlay&&sx>0&&sy>0) {
+        for (const auto& handle:character.jointHandles(native.pixelWidth,native.pixelHeight,viewport))
+            p.panels.probes.push_back({"pose-point."+std::to_string(handle.joint),
+                {(handle.pixel.x-hitRadius)/sx,(handle.pixel.y-hitRadius)/sy,2*hitRadius/sx,2*hitRadius/sy}});
+    }
+    frame.probes=std::move(p.panels.probes);
     ImGui::Render();
     const auto* draw=ImGui::GetDrawData();
     if (!draw) { error="Missing Studio draw data"; return false; }
