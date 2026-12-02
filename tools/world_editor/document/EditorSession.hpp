@@ -19,9 +19,12 @@ using world::WorldObject;
 inline constexpr float snap = 0.25F;
 [[nodiscard]] WorldDocument example();
 
-struct Edit {
+struct ObjectDelta {
     std::size_t index{};
     std::optional<WorldObject> before, after;
+};
+struct Edit {
+    std::vector<ObjectDelta> changes;
     std::string beforeSelection, afterSelection;
     std::uint64_t beforeRevision{}, afterRevision{};
     unsigned beforeSchema{},afterSchema{};
@@ -70,6 +73,10 @@ struct EditorSession {
     void apply(const Edit& edit,bool forward);
     void commit(std::size_t index,std::optional<WorldObject> before,
                 std::optional<WorldObject> after,std::string selection,std::string message);
+    // Validated append batch: one history edit, stable IDs allocated only
+    // for the committed objects. Existing single-object edit path retained.
+    bool appendObjects(std::vector<WorldObject> objects,std::string message);
+    void commitChanges(std::vector<ObjectDelta> changes,std::string selection,std::string message,unsigned version);
     void undo();
     void redo();
     static float* component(WorldObject& object,unsigned row);

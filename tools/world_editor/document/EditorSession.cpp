@@ -31,12 +31,16 @@ void EditorSession::select(std::string id) {
 void EditorSession::refreshDirty() { dirty=revision!=savedRevision; }
 
 void EditorSession::apply(const Edit& edit,bool forward) {
-    const auto& from=forward?edit.before:edit.after;
-    const auto& to=forward?edit.after:edit.before;
-    auto it=doc.objects.begin()+static_cast<std::ptrdiff_t>(edit.index);
-    if (from && to) *it=*to;
-    else if (from) doc.objects.erase(it);
-    else if (to) doc.objects.insert(it,*to);
+    auto change=[&](const ObjectDelta& delta) {
+        const auto& from=forward?delta.before:delta.after;
+        const auto& to=forward?delta.after:delta.before;
+        auto it=doc.objects.begin()+static_cast<std::ptrdiff_t>(delta.index);
+        if (from&&to) *it=*to;
+        else if (from) doc.objects.erase(it);
+        else if (to) doc.objects.insert(it,*to);
+    };
+    if (forward) for (const auto& delta:edit.changes) change(delta);
+    else for (auto it=edit.changes.rbegin();it!=edit.changes.rend();++it) change(*it);
     select(forward?edit.afterSelection:edit.beforeSelection);
     revision=forward?edit.afterRevision:edit.beforeRevision;
     doc.schemaVersion=forward?edit.afterSchema:edit.beforeSchema;
@@ -46,14 +50,40 @@ void EditorSession::apply(const Edit& edit,bool forward) {
 
 void EditorSession::commit(std::size_t index,std::optional<WorldObject> before,
                 std::optional<WorldObject> after,std::string selection,std::string message) {
-    history.erase(history.begin()+static_cast<std::ptrdiff_t>(cursor),history.end());
     const unsigned version=after&&std::holds_alternative<WorldMeshInstance>(after->data)?kWorldMeshSchemaVersion:doc.schemaVersion;
-    Edit edit{index,std::move(before),std::move(after),selected,std::move(selection),revision,nextRevision++,doc.schemaVersion,version};
+    std::vector<ObjectDelta> changes;
+    changes.push_back({index,std::move(before),std::move(after)});
+    commitChanges(std::move(changes),std::move(selection),std::move(message),version);
+}
+void EditorSession::commitChanges(std::vector<ObjectDelta> changes,std::string selection,std::string message,unsigned version) {
+    if (changes.empty()) return;
+    history.erase(history.begin()+static_cast<std::ptrdiff_t>(cursor),history.end());
+    Edit edit{std::move(changes),selected,std::move(selection),revision,nextRevision++,doc.schemaVersion,version};
     apply(edit,true);
     history.push_back(std::move(edit));
     if (history.size()>historyLimit) history.erase(history.begin());
     cursor=history.size();
     status=std::move(message);
+}
+
+bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string message) {
+    if (objects.empty()||objects.size()>kWorldObjectLimit-doc.objects.size()) { status="OBJECT LIMIT OR EMPTY BATCH"; return false; }
+    const auto previousId=nextId;
+    unsigned version=doc.schemaVersion;
+    for (auto& object:objects) {
+        object.id=newId();
+        if (std::holds_alternative<WorldMeshInstance>(object.data)) version=kWorldMeshSchemaVersion;
+    }
+    if (auto error=validateWorldDocument({version,doc.id,objects})) {
+        nextId=previousId; status=*error; return false;
+    }
+    const auto selection=objects.front().id;
+    std::vector<ObjectDelta> changes;
+    changes.reserve(objects.size());
+    const auto first=doc.objects.size();
+    for (auto& object:objects) changes.push_back({first+changes.size(),{},std::move(object)});
+    commitChanges(std::move(changes),selection,std::move(message),version);
+    return true;
 }
 
 void EditorSession::undo() {

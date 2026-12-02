@@ -138,6 +138,36 @@ int selfTest() {
     WorldDocument wallReopened;
     if (serializeWorldJson(building.doc,wallJson)||deserializeWorldJson(wallJson,wallReopened)||
         !findWorldObject(wallReopened,wallId)) return 56;
+    // A room is one atomic edit, even though its actual geometry consists
+    // of individually editable floor, wall and doorway primitives.
+    EditorSession room;
+    room.doc={kWorldSchemaVersion,"room",{{"spawn","Spawn",{0,0,1},WorldMarker{"spawn"}}}};
+    room.wall.active=true; room.wall.room=true;
+    if (!wallClick(room,{-2,0,-1})||room.dirty||room.cursor) return 57;
+    room.wall.hover=Vec3{2,0,3};
+    render::RenderFrameInfo roomPreview;
+    drawWallPreview(room,roomPreview);
+    if (roomPreview.worldLines.size()!=4+7*12||room.doc.objects.size()!=1) return 58;
+    if (wallClick(room,{-1.5F,0,-0.5F})||room.cursor||room.doc.objects.size()!=1) return 59;
+    if (!wallClick(room,{2,0,3})||room.cursor!=1||room.doc.objects.size()!=8||room.doc.schemaVersion!=1) return 60;
+    if (pickWorldBox(room.doc,{0,1,-2},{0,0,1},2)||!pickWorldBox(room.doc,{1.5F,1,-2},{0,0,1},2)) return 61;
+    for (std::size_t i=1;i<room.doc.objects.size();++i)
+        if (!std::get<WorldBox>(room.doc.objects[i].data).blocksMovement) return 62;
+    std::string roomBytes,redoBytes;
+    if (serializeWorldJson(room.doc,roomBytes)) return 63;
+    room.undo();
+    if (room.doc.objects.size()!=1||room.dirty||room.cursor!=0) return 64;
+    room.redo();
+    if (serializeWorldJson(room.doc,redoBytes)||roomBytes!=redoBytes||room.cursor!=1) return 65;
+    const auto beforeId=room.nextId;
+    const auto beforeCursor=room.cursor;
+    if (room.appendObjects({{"","Invalid",{},WorldBox{{-1,1,1},true}}},"invalid")||
+        room.nextId!=beforeId||room.cursor!=beforeCursor||room.doc.objects.size()!=8) return 66;
+    RoomOptions roof; roof.ceiling=true;
+    const auto roofRoom=roomGeometry({2,0,3},{-2,0,-1},3,0.25F,roof);
+    if (!roofRoom||roofRoom->count!=8||roofRoom->parts[7].center.y!=3.1F) return 67;
+    roof.doorWidth=8;
+    if (roomGeometry({-2,0,-1},{2,0,3},3,0.25F,roof)) return 68;
     beginNumeric(e,0);
     platform::InputSnapshot keys;
     keys.setButton({platform::InputControlKind::KeyboardKey,'2'},true,platform::InputDeviceKind::KeyboardMouse);
