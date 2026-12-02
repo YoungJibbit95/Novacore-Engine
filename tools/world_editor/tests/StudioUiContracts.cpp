@@ -6,11 +6,48 @@
 #include "document/EditorSession.hpp"
 #include "input/EditorKeymap.hpp"
 #include "workspaces/StudioWorkspace.hpp"
+#include "workspaces/WorkspaceTabs.hpp"
 #include "imgui.h"
 #include <algorithm>
 #include <iostream>
 
 namespace novacore::editor {
+
+namespace {
+bool workspaceTabPressContract() {
+    auto& io=ImGui::GetIO();
+    WorkspaceState workspace;
+    workspace.active=Workspace::Character;
+    StudioPanelState panels;
+    panels.probe=true;
+    const auto frame=[&](bool enabled=true) {
+        ImGui::NewFrame();
+        panels.probes.clear();
+        drawWorkspaceTabs(workspace,panels,enabled);
+        ImGui::Render();
+    };
+    // Let ImGui measure the tabs and apply the requested initial workspace.
+    for (int i=0;i<3;++i) frame();
+    const auto animation=std::ranges::find(panels.probes,"workspace.animation",&StudioWidgetProbe::id);
+    if (animation==panels.probes.end()||workspace.active!=Workspace::Character) return false;
+    const auto rect=animation->logicalRect;
+    const auto clickFromOutside=[&](bool enabled) {
+        io.AddMousePosEvent(rect.x,rect.y+rect.h+40);
+        frame(enabled);
+        // A fast pointer can arrive over the tab on the same frame as down.
+        io.AddMousePosEvent(rect.x+rect.w/2,rect.y+rect.h/2);
+        io.AddMouseButtonEvent(0,true);
+        frame(enabled);
+        io.AddMouseButtonEvent(0,false);
+        frame(enabled);
+    };
+    clickFromOutside(false);
+    frame();
+    if (workspace.active!=Workspace::Character) return false;
+    clickFromOutside(true);
+    return workspace.active==Workspace::Animation;
+}
+}
 
 int studioUiTest() {
     IMGUI_CHECKVERSION();
@@ -77,6 +114,10 @@ int studioUiTest() {
         workspace.select(Workspace::Diagnostics,false)||parseWorkspace("planned")||
         parseWorkspace("world")!=Workspace::World||workspaceKey(workspace.active)!="diagnostics") return 9;
     if (editor.revision!=before||editor.selected!="wall-a") return 10;
+    if (!workspaceTabPressContract()) {
+        std::cerr<<"Workspace tab lost a same-frame pointer press or accepted a disabled press\n";
+        return 11;
+    }
     std::cout<<"Studio UI: real ImGui draw conversion, font alpha, clip and texture validation passed\n";
     return 0;
 }
