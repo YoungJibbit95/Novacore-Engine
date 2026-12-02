@@ -54,13 +54,17 @@ bool StudioEventQueue::enqueue(const SDL_Event& e) {
     pending_.push_back(entry);
     return true;
 }
-bool StudioEventQueue::drain(bool acceptInput) {
+bool StudioEventQueue::drain(bool acceptInput,std::vector<SDL_MouseButtonEvent>* leftButtons) {
     {
         std::lock_guard lock(mutex_);
         if (overflow_) { pending_.clear(); overflow_=false; return false; }
         pending_.swap(draining_);
     }
     for (auto& e:draining_) {
+        if (acceptInput&&leftButtons&&
+            (e.event.type==SDL_EVENT_MOUSE_BUTTON_DOWN||e.event.type==SDL_EVENT_MOUSE_BUTTON_UP)&&
+            e.event.button.button==SDL_BUTTON_LEFT)
+            leftButtons->push_back(e.event.button);
         if (e.event.type==SDL_EVENT_TEXT_INPUT) e.event.text.text=e.text.data();
         // Backend tracks button/focus state even when ImGui is not accepting
         // editor gestures. Do not forward stale characters to a text widget.

@@ -119,7 +119,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     io.SetAppAcceptingEvents(accept);
     if (navigating||native.relative) io.ConfigFlags|=ImGuiConfigFlags_NoMouseCursorChange;
     else io.ConfigFlags&=~ImGuiConfigFlags_NoMouseCursorChange;
-    if (!p.events->drain(accept)) { error="Studio input queue limit exceeded"; return false; }
+    std::vector<SDL_MouseButtonEvent> leftButtons;
+    if (!p.events->drain(accept,&leftButtons)) { error="Studio input queue limit exceeded"; return false; }
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     p.panels.help=help;
@@ -216,16 +217,27 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     if (!poseInput||!sameViewport||ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {
         character.endJointDrag(true);
         p.poseMouseReady=false;
-    } else if (character.draggingJoint()) {
-        // The viewport owns this gesture through mouse-up, including over a dock.
-        (void)character.dragJointTo({native.mouseX*sx,native.mouseY*sy});
-        if (!native.left) character.endJointDrag(false);
-    } else if (p.poseMouseReady&&ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        p.poseMouseReady=false;
-        const auto press=io.MouseClickedPos[ImGuiMouseButton_Left],origin=ImGui::GetMainViewport()->Pos;
-        const math::Vec2 cursor{(press.x-origin.x)*sx,(press.y-origin.y)*sy};
-        if (!frame.dropBlocked&&!io.WantCaptureMouse&&!ImGui::IsAnyItemActive()&&viewport.contains(cursor.x,cursor.y))
-            (void)character.beginJointDrag(cursor,hitRadius,native.pixelWidth,native.pixelHeight,viewport);
+    } else {
+        // A release and subsequent pointer motion can arrive between two frames.
+        // Commit at the SDL release position before considering later motion.
+        for (const auto& button:leftButtons) {
+            const math::Vec2 cursor{button.x*sx,button.y*sy};
+            if (button.type==SDL_EVENT_MOUSE_BUTTON_UP) {
+                if (character.draggingJoint()) {
+                    (void)character.dragJointTo(cursor);
+                    character.endJointDrag(false);
+                }
+                p.poseMouseReady=true;
+            } else if (p.poseMouseReady) {
+                p.poseMouseReady=false;
+                if (!frame.dropBlocked&&!io.WantCaptureMouse&&!ImGui::IsAnyItemActive()&&viewport.contains(cursor.x,cursor.y))
+                    (void)character.beginJointDrag(cursor,hitRadius,native.pixelWidth,native.pixelHeight,viewport);
+            }
+        }
+        if (character.draggingJoint()) {
+            if (native.left) (void)character.dragJointTo({native.mouseX*sx,native.mouseY*sy});
+            else character.endJointDrag(false);
+        }
     }
     if (poseInput&&!native.left&&!ImGui::IsMouseDown(ImGuiMouseButton_Left)) p.poseMouseReady=true;
     if (poseSpace&&p.panels.probe&&character.drawable()&&character.skeletonOverlay&&sx>0&&sy>0) {
