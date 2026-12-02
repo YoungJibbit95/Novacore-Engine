@@ -45,6 +45,20 @@ int selfTest() {
     if (pick(d,c,1280,720,1280-rightPixel,360)) return 11;
     const auto f=frameFor(e,c,l);
     if (f.worldBoxes.size()!=6 || f.worldLines.size()<82 || f.debugRects.empty() || f.debugTexts.empty()) return 8;
+    const auto selectedBox=e.selected;
+    const auto studioSelected=frameFor(e,c,l,false);
+    e.select({});
+    const auto studioIdle=frameFor(e,c,l,false);
+    e.select(selectedBox);
+    if (studioSelected.worldLines.size()!=studioIdle.worldLines.size()+12||
+        studioSelected.worldBoxes.size()!=studioIdle.worldBoxes.size()||
+        studioIdle.worldBoxes.size()!=f.worldBoxes.size()) return 69;
+    for (std::size_t i=0;i<studioIdle.worldBoxes.size();++i) {
+        const auto& box=studioIdle.worldBoxes[i];
+        if (box.color!=studioSelected.worldBoxes[i].color||box.color[3]!=1||
+            math::length(box.center-f.worldBoxes[i].center)>0||
+            math::length(box.halfExtents-f.worldBoxes[i].halfExtents)>0) return 70;
+    }
     if (l.viewport().contains(l.add().x,l.add().y) || !l.viewport().contains(640,360)) return 9;
     // Delta history retains IDs, ordering and the saved revision marker.
     const auto original=e.doc.objects.size();

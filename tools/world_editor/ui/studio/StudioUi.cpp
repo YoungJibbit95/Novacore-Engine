@@ -1,5 +1,6 @@
 #include "ui/studio/StudioUi.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
+#include "ui/studio/StudioChrome.hpp"
 #include "assets/AssetPreview.hpp"
 #include "ui/studio/StudioDockLayout.hpp"
 #include "ui/studio/StudioDrawData.hpp"
@@ -28,6 +29,8 @@ struct StudioUi::Impl {
     StudioPanelState panels;
     WorkspaceState workspace;
     CharacterWorkspaceState characterState;
+    DiagnosticsWorkspaceState diagnostics;
+    bool placeFromCatalog=false;
     AssetBrowserState assets;
     std::string layoutPath;
     ~Impl() {
@@ -58,14 +61,14 @@ bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& 
     p.panels.probe=probe;
     p.workspace.active=initial;
     auto& io=ImGui::GetIO();
-    io.ConfigFlags|=ImGuiConfigFlags_DockingEnable;
+    io.ConfigFlags|=ImGuiConfigFlags_DockingEnable|ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigNavCaptureKeyboard=false;
     io.ConfigWindowsMoveFromTitleBarOnly=true;
     io.IniFilename=p.layoutPath.empty()?nullptr:p.layoutPath.c_str();
     io.LogFilename=nullptr;
     io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;
     applyStudioTheme();
-    ImFontConfig cfg; cfg.SizePixels=16;
-    io.Fonts->AddFontDefault(&cfg);
+    loadStudioFont(*io.Fonts);
     p.font=createStudioFontAtlas(*io.Fonts);
     if (!p.font) { error="Studio font atlas exceeds renderer limits"; return false; }
     auto* native=static_cast<SDL_Window*>(window.nativeHandle());
@@ -87,6 +90,16 @@ void StudioUi::discardInput() {
     io.ClearEventsQueue(); io.ClearInputKeys(); io.ClearInputMouse();
     p.accepting=false;
 }
+void StudioFrame::readKeyboardCapture(bool popup,bool navigating,bool dragging) {
+    const auto& io=ImGui::GetIO();
+    const bool panelInput=!help&&!navigating&&!dragging;
+    keyboardBlocked=workspace!=Workspace::World||workspaceChanged||(panelInput&&
+        (popup||io.WantTextInput||io.WantCaptureKeyboard||ImGui::IsAnyItemActive()));
+    // ImGui leaves the keyboard focus outline visible after Enter/Escape.
+    // While visible it owns navigation keys, but a committed field owns no text.
+    keyboardNavigation=panelInput&&io.NavVisible;
+}
+
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
     const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character) {
@@ -108,22 +121,26 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     p.panels.probes.clear();
     const auto previousWorkspace=p.workspace.active;
     const bool mapEditing=accept&&!placingDrag&&!(preview&&preview->active());
-    if (previousWorkspace==Workspace::World) drawStudioMenu(e,keys,p.panels,mapEditing,preview);
-    else if (ImGui::BeginMainMenuBar()) {
-        ImGui::TextColored({0.75F,0.65F,0.98F,1},"NOVACORE STUDIO");
-        ImGui::Separator(); ImGui::TextUnformatted(e.doc.id.c_str());
-        if (e.dirty) ImGui::TextDisabled("World map has unsaved changes");
-        ImGui::EndMainMenuBar();
+    const bool enterWorldForPlacement=p.placeFromCatalog;
+    p.placeFromCatalog=false;
+    if (enterWorldForPlacement) {
+        p.workspace.active=Workspace::World;
+        p.workspace.initialSelection=true;
     }
+    drawStudioHeader(e,keys,p.workspace.active,browser,preview,p.panels,accept&&!placingDrag,mapEditing);
     drawWorkspaceTabs(p.workspace,p.panels,accept&&!placingDrag);
     frame.workspace=p.workspace.active;
     frame.workspaceChanged=previousWorkspace!=frame.workspace;
     if (frame.workspaceChanged) {
-        e.pendingMesh.reset(); e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
+        if (!enterWorldForPlacement) e.pendingMesh.reset();
+        e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
         if (preview) preview->close();
-        if (frame.workspace==Workspace::World||frame.workspace==Workspace::Diagnostics) character.suspend();
+        if (frame.workspace!=Workspace::Character&&frame.workspace!=Workspace::Animation) character.suspend();
         else (void)character.resume();
     }
+    drawStudioToolbar(e,frame.workspace,preview,character,p.panels,
+        accept&&!placingDrag&&!frame.workspaceChanged&&!p.panels.help,mapEditing);
+    drawStudioStatus(e,frame.workspace,renderer.backendName());
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;
     if (frame.workspace==Workspace::World) {
@@ -131,9 +148,36 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         if (browser&&preview&&resources)
             drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
                 accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset);
+    } else if (frame.workspace==Workspace::Content) {
+        p.panels.help=false;
+        if (browser&&preview&&resources) {
+            p.placeFromCatalog=drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
+                accept&&!frame.workspaceChanged,frame.dragAsset,true);
+        } else {
+            if (ImGui::Begin("Content Browser",nullptr,ImGuiWindowFlags_NoCollapse))
+                ImGui::TextWrapped("Open a project with an asset catalog to browse its content.");
+            ImGui::End();
+        }
+        if (region.w>170&&region.h>65) {
+            const auto origin=ImGui::GetMainViewport()->Pos;
+            ImGui::SetNextWindowPos({origin.x+region.x+8,origin.y+region.y+8});
+            ImGui::SetNextWindowBgAlpha(0.82F);
+            ImGui::SetNextWindowSizeConstraints({0,0},{region.w-16,region.h-16});
+            const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|
+                ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoDocking|
+                ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav;
+            if (ImGui::Begin("##catalog-preview-label",nullptr,flags)) {
+                ImGui::TextUnformatted("Mesh Preview");
+                if (preview&&preview->active()) {
+                    auto id=preview->assetId();
+                    ImGui::TextUnformatted(id.data(),id.data()+id.size());
+                } else ImGui::TextDisabled("Select a mesh and choose Preview.");
+            }
+            ImGui::End();
+        }
     } else {
         p.panels.help=false;
-        if (frame.workspace==Workspace::Diagnostics) drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels);
+        if (frame.workspace==Workspace::Diagnostics) drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels,p.diagnostics);
         else drawCharacterWorkspace(frame.workspace,browser,character,p.characterState,p.panels);
     }
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
@@ -145,8 +189,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     frame.probes=std::move(p.panels.probes);
     frame.pointerBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
-    frame.keyboardBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||(!frame.help&&!navigating&&!e.drag&&
-        (popup||io.WantTextInput||io.WantCaptureKeyboard||ImGui::IsAnyItemActive()));
+    frame.readKeyboardCapture(popup,navigating,e.drag.has_value());
     const float sx=native.width?static_cast<float>(native.pixelWidth)/native.width:0;
     const float sy=native.height?static_cast<float>(native.pixelHeight)/native.height:0;
     const float x=std::clamp(region.x*sx,0.0F,static_cast<float>(native.pixelWidth));

@@ -38,8 +38,8 @@ public:
     [[nodiscard]] bool playing() const { return playing_; }
     [[nodiscard]] bool loop() const { return loop_; }
     int selectedJoint=-1;
-    bool skeletonOverlay=true;
-    float yaw=-36,pitch=-12,zoom=1;
+    bool skeletonOverlay=false,showStage=true,autoOrbit=false;
+    float yaw=154,pitch=-10,zoom=0.76F;
 private:
     struct Session;
     bool updateMesh();

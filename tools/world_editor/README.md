@@ -204,8 +204,9 @@ the existing configurable shortcuts remain; active UI fields/popups suppress
 scene input. The existing renderer draws the world behind a transparent
 central docking region. This is not a separate render target: camera
 projection still spans the framebuffer, and only the visible dock region is
-interactive. No fake workspace tabs, GLB thumbnails, rotation/scale gizmos,
-animation or rigging tools are presented as implemented.
+interactive. The workspace strip opens Map & World, Character, Skeleton &
+Animation, Engine Diagnostics and Content Browser. The roadmap menu lists
+planned workspaces.
 
 --studio-smoke runs the actual renderer until three successful frames with
 the real UI geometry submission and reports NOVACORE_STUDIO_READY. The
@@ -234,31 +235,24 @@ and root:
 
     novacore_world_editor --studio-ui --project-root . --asset-manifest configs/assets/nemisis_assets.json
 
-The Asset Browser tab shares the Project dock. Search by ID or tag, filter by
-type/tag, select a mesh, and choose Preview mesh. The real cooked GLB is
-imported through NovaCore and registered with the existing renderer. The map
-is not modified: a temporary preview camera and one mesh resource replace
-the visible scene until Return to Map. Adjust view yaw, pitch and distance;
-the map camera and document/history are preserved. The catalog adapter never
-owns game policy, Vulkan resources or a duplicate asset registry. The importer
-supports static GLB in this slice; skinned/animated assets and missing files
-report errors. Project paths are canonicalized under the selected root, the
-manifest and preview file sizes and resulting geometry are bounded. This is
-a trusted local authoring workflow, not a sandbox for hostile files.
-Placement, transforms, serialization/runtime asset loading and collision parity
-are deliberately separate follow-up milestones; no unsupported asset can be
-saved through this browser. The actual game is still loaded through Play Map.
+Open Content Browser from the workspace strip or pass `--workspace content`.
+The World workspace also retains its Asset Browser drawer. Filter by asset ID,
+type or tag. Selecting a record reveals its paths, tags and dependencies.
+Choose Preview to inspect the registered static mesh in the native 3D viewport.
+Place in World arms placement, which can be cancelled with Esc before clicking
+a target. Dragging a mesh from the World drawer uses the same placement rules.
 
 
 ## Static mesh placement (schema 2)
 
-Choose a valid static GLB in Asset Browser and click Place. Click the actual
-3D construction grid at Y=0 to place a nonblocking instance with its imported
-minimum Y aligned to that plane; X/Z snap to 0.25 m. Esc cancels. The first
-placement upgrades the document to schema 2 as an undoable edit. Inspector
-position, pitch/yaw/roll and scale fields, duplication, deletion and translation
-gizmo use the same existing command history. Select mesh objects through the
-hierarchy for this increment (triangle picking and direct drag-drop pending).
+Choose a registered static GLB and press Place, or drag its World drawer
+row into the viewport. The submitted preview follows the current grid or
+surface target. Release on a valid target to finish a drag. Esc or a release
+over a panel cancels it. Click placement uses the same grid and surface
+rules. The first mesh placement upgrades the document to schema 2 in the
+existing undo history. Position, pitch/yaw/roll, scale, duplicate, delete
+and the transform gizmo operate on the selected instance. The viewport and
+scene hierarchy share the same persistent object selection.
 Meshes sharing one catalog ID share one renderer resource. Collision remains
 explicit WorldBox geometry; no automatic collision is inferred from a mesh.
 Missing/unsupported assets report diagnostics; Studio needs the project manifest.

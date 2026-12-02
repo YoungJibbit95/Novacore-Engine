@@ -19,7 +19,7 @@ struct StudioPanelState {
 };
 
 void probeStudioWidget(StudioPanelState& state,std::string id);
-void drawStudioMenu(EditorSession& editor,const EditorKeymap& keys,
+void drawWorldMenus(EditorSession& editor,const EditorKeymap& keys,
                     StudioPanelState& state,bool enabled,AssetPreview* preview=nullptr);
 void drawStudioPanels(EditorSession& editor,const EditorKeymap& keys,
                       StudioPanelState& state,bool enabled,bool navigating);

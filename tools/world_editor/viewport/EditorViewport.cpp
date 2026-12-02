@@ -16,8 +16,31 @@ using math::Vec3;
 
 namespace {
 using Color = std::array<float, 4>;
-constexpr Color gridColor{0.24F, 0.28F, 0.33F, 1};
+constexpr Color legacyGrid{0.24F,0.28F,0.33F,1};
+constexpr Color slate{0.095F,0.108F,0.139F,1};
+constexpr Color gridMinor{0.075F,0.130F,0.163F,1};
+constexpr Color gridMajor{0.135F,0.235F,0.281F,1};
+constexpr Color selection{0.64F,0.27F,1.0F,1};
 } // namespace
+
+void drawSelectionBounds(render::RenderFrameInfo& frame,const world::WorldObject& object,
+                         Vec3 localCenter,Vec3 localHalfExtents) {
+    const auto* mesh=std::get_if<WorldMeshInstance>(&object.data);
+    const Vec3 scale=mesh?mesh->scale:Vec3{1,1,1};
+    const auto axes=gizmoBasis(object,true);
+    std::array<Vec3,8> corners;
+    for (unsigned i=0;i<corners.size();++i) {
+        const float x=localCenter.x+((i&1U)?localHalfExtents.x:-localHalfExtents.x);
+        const float y=localCenter.y+((i&2U)?localHalfExtents.y:-localHalfExtents.y);
+        const float z=localCenter.z+((i&4U)?localHalfExtents.z:-localHalfExtents.z);
+        corners[i]=object.position+axes[0]*(x*scale.x)+axes[1]*(y*scale.y)+axes[2]*(z*scale.z);
+    }
+    for (unsigned i=0;i<corners.size();++i) {
+        for (const unsigned bit:{1U,2U,4U}) {
+            if (!(i&bit)) frame.worldLines.push_back({corners[i],corners[i|bit],selection});
+        }
+    }
+}
 
 bool hitAxis(EditorSession& e,const render::RenderCamera3D& c,const Layout& l,float x,float y) {
     return hitGizmo(e,c,l,x,y);
@@ -25,23 +48,34 @@ bool hitAxis(EditorSession& e,const render::RenderCamera3D& c,const Layout& l,fl
 
 render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l,bool legacyPanels,float mouseX,float mouseY) {
     render::RenderFrameInfo f;
-    f.clearColor={0.12F,0.15F,0.20F,1}; f.camera3D=camera;
+    f.clearColor=legacyPanels?Color{0.12F,0.15F,0.20F,1}:Color{0.023F,0.026F,0.036F,1};
+    f.camera3D=camera;
     f.lighting.ambientIntensity=0.52F;
+    if (!legacyPanels) {
+        f.lighting.sunDirection={-0.44F,0.78F,-0.46F};
+        f.lighting.ambientIntensity=0.45F;
+        f.lighting.fillDirection={0.72F,0.36F,0.59F};
+        f.lighting.fillIntensity=0.34F;
+        f.lighting.rimIntensity=0.22F;
+    }
     for (int i=-20;i<=20;++i) {
         const float p=static_cast<float>(i);
-        f.worldLines.push_back({{-20,0.012F,p},{20,0.012F,p},i==0?Color{0.52F,0.24F,0.24F,1}:gridColor});
-        f.worldLines.push_back({{p,0.012F,-20},{p,0.012F,20},i==0?Color{0.24F,0.40F,0.70F,1}:gridColor});
+        const auto grid=legacyPanels?legacyGrid:(i%5==0?gridMajor:gridMinor);
+        f.worldLines.push_back({{-20,0.012F,p},{20,0.012F,p},i==0?Color{0.52F,0.24F,0.24F,1}:grid});
+        f.worldLines.push_back({{p,0.012F,-20},{p,0.012F,20},i==0?Color{0.24F,0.40F,0.70F,1}:grid});
     }
     for (const auto& o:e.doc.objects) {
         const bool selected=o.id==e.selected;
         if (const auto* b=std::get_if<WorldBox>(&o.data)) {
-            f.worldBoxes.push_back({o.position,b->halfExtents,
-                selected?Color{0.66F,0.45F,0.94F,1}:Color{0.56F,0.62F,0.68F,1}});
+            const auto color=legacyPanels?(selected?Color{0.66F,0.45F,0.94F,1}:Color{0.56F,0.62F,0.68F,1}):slate;
+            f.worldBoxes.push_back({o.position,b->halfExtents,color});
+            if (selected&&!legacyPanels) drawSelectionBounds(f,o,{},b->halfExtents);
         } else if (std::holds_alternative<WorldMarker>(o.data)) {
-            const Color c=selected?Color{0.66F,0.45F,0.94F,1}:Color{0.29F,0.85F,0.54F,1};
+            const Color c=legacyPanels&&selected?Color{0.66F,0.45F,0.94F,1}:Color{0.29F,0.85F,0.54F,1};
             f.worldLines.push_back({o.position+Vec3{-0.3F,0.03F,0},o.position+Vec3{0.3F,0.03F,0},c});
             f.worldLines.push_back({o.position+Vec3{0,0.03F,-0.3F},o.position+Vec3{0,0.03F,0.3F},c});
             f.worldLines.push_back({o.position,o.position+Vec3{0,0.8F,0},c});
+            if (selected&&!legacyPanels) drawSelectionBounds(f,o,{0,0.4F,0},{0.3F,0.4F,0.3F});
         }
         // Assets remain unresolved references: never present a proxy as a loaded mesh.
     }

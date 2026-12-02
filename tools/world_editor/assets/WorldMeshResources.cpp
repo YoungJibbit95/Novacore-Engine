@@ -1,6 +1,7 @@
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "viewport/MeshPicking.hpp"
+#include "viewport/EditorViewport.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
 #include <unordered_set>
@@ -85,8 +86,10 @@ void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& 
         if (!mesh) continue;
         const auto found=entries_.find(mesh->assetId);
         if (found==entries_.end()) continue; // refresh reports unresolved assets explicitly
-        if (auto draw=render::worldMeshDraw(o,found->second.handle))
+        if (auto draw=render::worldMeshDraw(o,found->second.handle)) {
             frame.worldMeshes.push_back(std::move(*draw));
+            if (o.id==e.selected) drawSelectionBounds(frame,o,found->second.bounds.center,found->second.bounds.halfExtents);
+        }
     }
     if (!frame.worldMeshes.empty()) frame.materialTexturesEnabled=true;
 }

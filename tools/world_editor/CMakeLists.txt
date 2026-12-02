@@ -51,6 +51,7 @@ if(NOVACORE_EDITOR_IMGUI)
     target_sources(novacore_world_editor PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDrawData.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioTheme.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioChrome.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDockLayout.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioPanels.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioNumericField.cpp"
@@ -59,6 +60,7 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/WorkspaceTabs.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterPreview.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterWorkspace.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterTimeline.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/diagnostics/DiagnosticsWorkspace.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/platform/StudioEventQueue.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioUiContracts.cpp"

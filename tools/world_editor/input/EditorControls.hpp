@@ -14,6 +14,7 @@ struct EditorUiCapture {
     bool legacyPanels=true;
     bool pointerBlocked=false;
     bool keyboardBlocked=false;
+    bool keyboardNavigation=false;
 };
 
 // Per-window controller: translates input intents into existing editor

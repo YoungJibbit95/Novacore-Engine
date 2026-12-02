@@ -10,6 +10,7 @@ ImGuiID dockId(Workspace workspace) {
     case Workspace::World:return 0x4E435354U;
     case Workspace::Character:return 0x4E434348U;
     case Workspace::Animation:return 0x4E43414EU;
+    case Workspace::Content:return 0x4E434342U;
     case Workspace::Diagnostics:return 0x4E434449U;
     }
     return 0x4E435354U;
@@ -39,12 +40,18 @@ Rect drawStudioDock(bool reset,bool assetBrowser,Workspace workspace) {
         ImGui::DockBuilderDockWindow("Inspector",right);
         ImGui::DockBuilderDockWindow("Project",bottom);
         if (assetBrowser) ImGui::DockBuilderDockWindow("Asset Browser",bottom);
+        } else if (workspace==Workspace::Content) {
+            ImGuiID catalog=0;
+            ImGui::DockBuilderSplitNode(id,ImGuiDir_Left,0.65F,&catalog,nullptr);
+            ImGui::DockBuilderDockWindow("Content Browser",catalog);
         } else if (workspace==Workspace::Diagnostics) ImGui::DockBuilderDockWindow("Engine Diagnostics",id);
         else {
             ImGuiID center=id,left=0,right=0,bottom=0;
             ImGui::DockBuilderSplitNode(center,ImGuiDir_Left,0.24F,&left,&center);
             ImGui::DockBuilderSplitNode(center,ImGuiDir_Right,0.28F,&right,&center);
-            ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,0.24F,&bottom,&center);
+            // The clip selector, ruler and transport share this dock with actual joint tracks.
+            const float bottomFraction=workspace==Workspace::Animation?0.36F:0.24F;
+            ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,bottomFraction,&bottom,&center);
             ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Assets":"Skeleton Hierarchy",left);
             ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Inspector":"Joint Inspector",right);
             ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Clips":"Animation Timeline",bottom);

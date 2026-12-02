@@ -9,6 +9,8 @@ struct Layout;
 class WorldMeshResources;
 
 render::RenderFrameInfo frameFor(const EditorSession& editor, const render::RenderCamera3D& camera, const Layout& layout, bool legacyPanels=true,float mouseX=-1,float mouseY=-1);
+void drawSelectionBounds(render::RenderFrameInfo& frame,const world::WorldObject& object,
+                         math::Vec3 localCenter,math::Vec3 localHalfExtents);
 bool hitAxis(EditorSession& editor, const render::RenderCamera3D& camera, const Layout& layout, float x, float y);
 std::optional<world::WorldBoxHit> pick(const world::WorldDocument& document, const render::RenderCamera3D& camera,
                                      unsigned width, unsigned height, float x, float y,

@@ -144,6 +144,21 @@ int assetBrowserTest() {
     resources.append(editor,frame);
     if (frame.worldMeshes.size()!=2||resources.count()!=1||renderer.meshResourceStats().registeredResources!=1||
         frame.worldMeshes[0].mesh!=frame.worldMeshes[1].mesh||frame.worldMeshes[0].yawDegrees!=45||frame.worldMeshes[1].scale.x!=2) return 11;
+    // The imported local bounds start at Y=0, with X [-1,1]. Check their
+    // first edge after 2x X scale, 45-degree yaw and instance translation.
+    const auto& instance=*editor.object();
+    const auto extent=std::sqrt(2.0F);
+    if (frame.worldLines.size()!=12||!frame.materialTexturesEnabled||
+        frame.worldMeshes[0].color!=frame.worldMeshes[1].color||
+        math::length(frame.worldLines[0].start-instance.position-math::Vec3{-extent,0,extent})>1.e-4F||
+        math::length(frame.worldLines[0].end-instance.position-math::Vec3{extent,0,-extent})>1.e-4F) return 41;
+    const auto selectedInstance=editor.selected;
+    editor.select({});
+    render::RenderFrameInfo unselected;
+    resources.append(editor,unselected);
+    editor.select(selectedInstance);
+    if (!unselected.worldLines.empty()||unselected.worldMeshes.size()!=frame.worldMeshes.size()||
+        unselected.worldMeshes[1].color!=frame.worldMeshes[1].color) return 42;
     // Query the actual imported triangle. Bounds alone would incorrectly
     // select the empty top-right corner. Non-unit ray and non-uniform TRS
     // must preserve distances in metres.
