@@ -177,6 +177,7 @@ enable_testing()
 include(tools/world_editor/CMakeLists.txt)
 
 include(cmake/Physics.cmake)
+include(cmake/OzzAnimation.cmake)
 
 include(cmake/Tests.cmake)
 include(cmake/PhysicsTechnology.cmake)
