@@ -7,6 +7,7 @@ namespace novacore::editor {
 struct InputContext {
     bool available=false, pointerInViewport=false, leftDown=false;
     bool numeric=false, dragging=false, help=false;
+    bool keyboardNavigation=false;
 };
 struct InputIntent {
     bool beginCamera=false, camera=false, endCamera=false;

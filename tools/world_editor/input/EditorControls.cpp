@@ -43,7 +43,7 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     const float mx=n.width?n.mouseX*static_cast<float>(n.pixelWidth)/static_cast<float>(n.width):0;
     const float my=n.height?n.mouseY*static_cast<float>(n.pixelHeight)/static_cast<float>(n.height):0;
     const InputContext context{valid,valid&&!ui.pointerBlocked&&layout.viewport().contains(mx,my),n.left,
-        e.numericRow.has_value(),e.drag.has_value(),help_};
+        e.numericRow.has_value(),e.drag.has_value(),help_,ui.keyboardNavigation};
     const auto intent=routing_.update(bindings_,keys,context);
     e.wall.hover.reset();
     // Modal/focus/resize loss cancels an unfinished wall. Merely hovering

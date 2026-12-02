@@ -2,6 +2,21 @@
 
 namespace novacore::editor {
 
+namespace {
+std::optional<EditorAction> panelDocumentShortcut(const EditorKeymap& bindings,const platform::InputSnapshot& keys) {
+    using K=platform::InputControlKind;
+    if (!keys.isDown({K::KeyboardKey,keyCtrl})&&!keys.isDown({K::KeyboardKey,keyAlt})) return {};
+    const auto action=bindings.command(keys);
+    if (!action) return {};
+    switch (*action) {
+    case EditorAction::Undo: case EditorAction::Redo: case EditorAction::RedoAlternate:
+    case EditorAction::Save: case EditorAction::SaveAs: case EditorAction::Open: case EditorAction::Reload:
+        return action;
+    default: return {};
+    }
+}
+}
+
 InputIntent InputRouting::update(const EditorKeymap& bindings,
     const platform::InputSnapshot& keys,const InputContext& c) {
     InputIntent intent;
@@ -38,6 +53,10 @@ InputIntent InputRouting::update(const EditorKeymap& bindings,
         return intent;
     }
     if (camera_) { intent.camera=true; return intent; }
+    if (c.keyboardNavigation&&!click) {
+        if (!c.leftDown&&!trigger&&!escape) intent.action=panelDocumentShortcut(bindings,keys);
+        return intent;
+    }
     if (trigger) {
         if (held && fresh && c.pointerInViewport && !c.leftDown && !escape) {
             camera_=true; intent.beginCamera=true;

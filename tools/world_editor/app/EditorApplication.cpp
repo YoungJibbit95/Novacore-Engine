@@ -120,7 +120,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             }
             l.viewportOverride=studioFrame.viewportPixels;
             controls.setHelpVisible(studioFrame.help);
-            ui={false,studioFrame.pointerBlocked,studioFrame.keyboardBlocked};
+            ui={false,studioFrame.pointerBlocked,studioFrame.keyboardBlocked,studioFrame.keyboardNavigation};
             const auto v=l.viewport();
             // A resized/moved dock region must first be submitted before
             // its pixels become valid input coordinates.

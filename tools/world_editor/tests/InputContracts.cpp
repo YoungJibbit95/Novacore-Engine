@@ -130,6 +130,21 @@ void routingContracts() {
     c.available=false; c.numeric=true; c.dragging=true;
     i=router.update(map,keys,c);
     require(i.cancelNumeric&&i.dragCancel,"modal/focus loss cancels transient edits");
+
+    c={true,true,false,false,false,false,true};
+    release(keys,router,map,c);
+    key(keys,keyCtrl); key(keys,'S');
+    require(router.update(map,keys,c).action==A::Save,"visible panel focus permits document save");
+    release(keys,router,map,c); key(keys,keyCtrl); key(keys,keyShift); key(keys,'S');
+    require(router.update(map,keys,c).action==A::SaveAs,"visible panel focus permits Save As");
+    release(keys,router,map,c); key(keys,keyCtrl); key(keys,'Z');
+    require(router.update(map,keys,c).action==A::Undo,"visible panel focus permits document history");
+    release(keys,router,map,c); key(keys,keyCtrl); key(keys,'D');
+    require(noEdit(router.update(map,keys,c)),"focused panel reserves scene duplication");
+    release(keys,router,map,c); key(keys,32);
+    require(!router.update(map,keys,c).beginCamera,"focused panel reserves Space navigation");
+    release(keys,router,map,c); c.available=false; key(keys,keyCtrl); key(keys,'S');
+    require(noEdit(router.update(map,keys,c)),"active field or popup retains document shortcuts");
 }
 void cameraAndCommands() {
     EditorKeymap map; Keys keys;

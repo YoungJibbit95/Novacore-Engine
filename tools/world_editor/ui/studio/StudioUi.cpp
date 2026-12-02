@@ -90,6 +90,16 @@ void StudioUi::discardInput() {
     io.ClearEventsQueue(); io.ClearInputKeys(); io.ClearInputMouse();
     p.accepting=false;
 }
+void StudioFrame::readKeyboardCapture(bool popup,bool navigating,bool dragging) {
+    const auto& io=ImGui::GetIO();
+    const bool panelInput=!help&&!navigating&&!dragging;
+    keyboardBlocked=workspace!=Workspace::World||workspaceChanged||(panelInput&&
+        (popup||io.WantTextInput||io.WantCaptureKeyboard||ImGui::IsAnyItemActive()));
+    // ImGui leaves the keyboard focus outline visible after Enter/Escape.
+    // While visible it owns navigation keys, but a committed field owns no text.
+    keyboardNavigation=panelInput&&io.NavVisible;
+}
+
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
     const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character) {
@@ -179,8 +189,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     frame.probes=std::move(p.panels.probes);
     frame.pointerBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
-    frame.keyboardBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||(!frame.help&&!navigating&&!e.drag&&
-        (popup||io.WantTextInput||io.WantCaptureKeyboard||io.NavVisible||ImGui::IsAnyItemActive()));
+    frame.readKeyboardCapture(popup,navigating,e.drag.has_value());
     const float sx=native.width?static_cast<float>(native.pixelWidth)/native.width:0;
     const float sy=native.height?static_cast<float>(native.pixelHeight)/native.height:0;
     const float x=std::clamp(region.x*sx,0.0F,static_cast<float>(native.pixelWidth));

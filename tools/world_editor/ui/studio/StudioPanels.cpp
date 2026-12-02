@@ -28,7 +28,9 @@ bool menuCommand(EditorSession& e,const EditorKeymap& keys,A action,const char* 
 }
 void labelValue(const char* name,std::string_view value) {
     ImGui::TextDisabled("%s",name);
+    ImGui::PushTextWrapPos(0.0F);
     ImGui::TextUnformatted(value.data(),value.data()+value.size());
+    ImGui::PopTextWrapPos();
 }
 std::string pathLabel(const std::filesystem::path& path) {
     if (path.empty()) return "Not yet saved";
@@ -56,24 +58,34 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
         }
         const auto count=query.empty()?e.doc.objects.size():matches.size();
         ImGui::TextDisabled("%zu / %zu objects",count,e.doc.objects.size());
-        ImGui::Separator();
-        if (ImGui::BeginChild("##objects",{0,0},ImGuiChildFlags_None)) {
+        const auto flags=ImGuiTableFlags_ScrollY|ImGuiTableFlags_Resizable|
+            ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV;
+        if (ImGui::BeginTable("##objects",2,flags,{0,0})) {
+            ImGui::TableSetupColumn("Name",ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Type",ImGuiTableColumnFlags_WidthFixed,ImGui::GetFontSize()*3.7F);
+            ImGui::TableSetupScrollFreeze(0,1);
+            ImGui::TableHeadersRow();
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(count));
             while (clipper.Step()) for (int i=clipper.DisplayStart;i<clipper.DisplayEnd;++i) {
                 const auto& o=e.doc.objects[query.empty()?static_cast<std::size_t>(i):matches[static_cast<std::size_t>(i)]];
+                const char* type=std::holds_alternative<WorldBox>(o.data)?"Box":
+                    std::holds_alternative<WorldMarker>(o.data)?"Marker":
+                    std::holds_alternative<WorldMeshInstance>(o.data)?"Mesh":"Asset";
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
                 ImGui::PushID(o.id.c_str());
-                std::string name=std::holds_alternative<WorldBox>(o.data)?"[Box] ":
-                    (std::holds_alternative<WorldMarker>(o.data)?"[Marker] ":"[Asset] ");
-                name+=o.name.empty()?o.id:o.name;
+                auto name=o.name.empty()?o.id:o.name;
                 std::replace(name.begin(),name.end(),'#','?');
-                if (ImGui::Selectable(name.c_str(),o.id==e.selected)) e.select(o.id);
+                if (ImGui::Selectable(name.c_str(),o.id==e.selected,ImGuiSelectableFlags_SpanAllColumns)) e.select(o.id);
                 if (state.probe) probeStudioWidget(state,"object."+o.id);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",o.id.c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s",name.c_str(),o.id.c_str());
                 ImGui::PopID();
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextDisabled("%s",type);
             }
+            ImGui::EndTable();
         }
-        ImGui::EndChild();
         ImGui::EndDisabled();
     }
     ImGui::End();
@@ -84,7 +96,9 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
         if (const auto* object=e.object()) {
             ImGui::PushID(object->id.c_str());
             ImGui::TextWrapped("%s",object->name.c_str());
+            probeStudioWidget(state,"inspector-name");
             labelValue("Persistent ID",object->id);
+            probeStudioWidget(state,"inspector-id");
             ImGui::Separator();
             if (ImGui::CollapsingHeader("Transform",ImGuiTreeNodeFlags_DefaultOpen)) {
                 constexpr std::array<const char*,6> boxLabels{"Position X","Position Y","Position Z","Half size X","Half size Y","Half size Z"};
@@ -97,7 +111,7 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
                     if (const auto value=studioNumericField(mesh?meshLabels[i]:boxLabels[i],committed)) e.setValue(i,*value);
                     if (state.probe) probeStudioWidget(state,"transform."+std::to_string(i)+"."+object->id);
                 }
-                ImGui::TextDisabled("Enter to apply; Esc to cancel.");
+                ImGui::TextWrapped("Enter to apply. Esc to cancel.");
             }
             if (const auto* b=std::get_if<WorldBox>(&object->data)) {
                 if (ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {

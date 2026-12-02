@@ -6,9 +6,12 @@
 #include "assets/WorldMeshResources.hpp"
 #include "ui/studio/StudioTheme.hpp"
 #include "ui/studio/StudioNumericField.hpp"
+#include "ui/studio/StudioUi.hpp"
 #include "ui/studio/StudioPanels.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorKeymap.hpp"
+#include "input/InputRouting.hpp"
+#include "viewport/MeshPlacement.hpp"
 #include "workspaces/StudioWorkspace.hpp"
 #include "workspaces/WorkspaceTabs.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
@@ -94,6 +97,77 @@ bool toolbarHistoryContract() {
     return std::ranges::find(panels.probes,"toolbar-undo",&StudioWidgetProbe::id)==panels.probes.end();
 }
 
+bool committedFieldShortcutContract() {
+    auto& io=ImGui::GetIO();
+    io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigNavCaptureKeyboard=false;
+    EditorKeymap bindings;
+    InputRouting router;
+    platform::InputSnapshot keys;
+    StudioFrame capture;
+    InputIntent intent;
+    ImVec2 row{};
+    float position=1.0F;
+    bool editing=false;
+    const auto frame=[&]() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({40,40});
+        ImGui::SetNextWindowSize({300,150});
+        ImGui::Begin("Keyboard contract");
+        if (const auto value=studioNumericField("Position X",position)) position=*value;
+        editing=ImGui::IsItemActive();
+        const auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
+        row={min.x+10,(min.y+max.y)*0.5F};
+        ImGui::End();
+        capture.readKeyboardCapture(false,false,false);
+        const InputContext context{!capture.keyboardBlocked,true,io.MouseDown[0],false,false,false,capture.keyboardNavigation};
+        intent=router.update(bindings,keys,context);
+        ImGui::Render();
+        keys.beginFrame();
+    };
+    const auto key=[&](unsigned code,bool down) {
+        keys.setButton({platform::InputControlKind::KeyboardKey,static_cast<std::uint16_t>(code)},down,platform::InputDeviceKind::KeyboardMouse);
+    };
+    const auto saveChord=[&]() {
+        key(keyCtrl,true);key('S',true);
+        io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_S,true);frame();
+        const bool saved=intent.action==EditorAction::Save;
+        key('S',false);key(keyCtrl,false);
+        io.AddKeyEvent(ImGuiKey_S,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();
+        return saved;
+    };
+    frame();frame();
+    io.AddMousePosEvent(row.x,row.y);frame();
+    io.AddMouseButtonEvent(0,true);frame();
+    io.AddMouseButtonEvent(0,false);frame();
+    io.AddKeyEvent(ImGuiKey_Enter,true);frame();
+    io.AddKeyEvent(ImGuiKey_Enter,false);frame();frame();
+    io.AddKeyEvent(ImGuiKey_Tab,true);frame();
+    io.AddKeyEvent(ImGuiKey_Tab,false);frame();frame();
+    if (!editing||!capture.keyboardBlocked||saveChord()) {
+        std::cerr<<"Tab field active="<<editing<<" captured="<<capture.keyboardBlocked<<'\n';
+        return false;
+    }
+    io.AddInputCharactersUTF8("7.5");frame();
+    io.AddKeyEvent(ImGuiKey_Enter,true);frame();
+    io.AddKeyEvent(ImGuiKey_Enter,false);frame();
+    io.AddMousePosEvent(630,460);frame();frame();
+    if (position!=7.5F||editing||!capture.keyboardNavigation||capture.keyboardBlocked||!saveChord()) {
+        std::cerr<<"After Enter position="<<position<<" active="<<editing<<" navigation="<<capture.keyboardNavigation
+                 <<" captured="<<capture.keyboardBlocked<<" world="<<(capture.workspace==Workspace::World)
+                 <<" changed="<<capture.workspaceChanged<<" help="<<capture.help<<" ImGui nav="<<io.NavVisible
+                 <<" want="<<io.WantCaptureKeyboard<<" text="<<io.WantTextInput<<" anyActive="<<ImGui::IsAnyItemActive()<<'\n';
+        return false;
+    }
+    key('B',true);frame();
+    if (intent.action) return false;
+    key('B',false);key(32,true);io.AddKeyEvent(ImGuiKey_Space,true);frame();
+    if (intent.beginCamera) return false;
+    key(32,false);io.AddKeyEvent(ImGuiKey_Space,false);frame();
+    capture.workspace=Workspace::Character;frame();
+    return capture.keyboardBlocked&&!saveChord();
+}
+
 bool assetInspectorContract() {
     namespace fs=std::filesystem;
     std::error_code ec;
@@ -117,6 +191,11 @@ bool assetInspectorContract() {
     panels.probe=true;
     std::optional<std::string> drag;
     auto& io=ImGui::GetIO();
+    io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigNavCaptureKeyboard=false;
+    MeshPlacementGesture gesture;
+    auto drop=MeshPlacementGesture::Result::Idle;
+    StudioFrame capture;
     ImVec2 dock{728,172};
     bool catalogWorkspace=false,placed=false;
     const auto frame=[&]() {
@@ -124,7 +203,12 @@ bool assetInspectorContract() {
         panels.probes.clear();
         ImGui::SetNextWindowPos({0,0});
         ImGui::SetNextWindowSize(dock);
-        placed=drawStudioAssets(browser,preview,resources,editor,state,panels,true,drag,catalogWorkspace);
+        drag.reset();
+        placed=drawStudioAssets(browser,preview,resources,editor,state,panels,!gesture.active(),drag,catalogWorkspace);
+        if (drag) gesture.begin(true);
+        if (gesture.active()) drop=gesture.advance(io.MouseDown[0],true,ImGui::IsKeyPressed(ImGuiKey_Escape,false));
+        capture.workspace=catalogWorkspace?Workspace::Content:Workspace::World;
+        capture.readKeyboardCapture(false,false,false);
         ImGui::Render();
     };
     const auto widget=[&](std::string_view id)->std::optional<Rect> {
@@ -148,6 +232,25 @@ bool assetInspectorContract() {
     io.AddInputCharactersUTF8("crate");
     frame();frame();
     if (state.matches.size()!=1||!click("asset.crate")||state.selected!="crate") return false;
+    const auto meshRow=widget("asset.crate");
+    if (!meshRow) return false;
+    const float rowX=meshRow->x+meshRow->w/2,rowY=meshRow->y+meshRow->h/2;
+    io.AddMousePosEvent(rowX,rowY);frame();
+    io.AddMouseButtonEvent(0,true);frame();
+    io.AddMousePosEvent(rowX+18,rowY);frame();
+    if (!gesture.previewAllowed()) { std::cerr<<"Asset row drag did not start\n";return false; }
+    io.AddMousePosEvent(640,400);frame();
+    io.AddKeyEvent(ImGuiKey_Escape,true);frame();
+    io.AddKeyEvent(ImGuiKey_Escape,false);frame();
+    if (!gesture.active()||gesture.previewAllowed()) { std::cerr<<"Escape did not cancel held asset drag\n";return false; }
+    io.AddMouseButtonEvent(0,false);frame();
+    io.AddMousePosEvent(650,410);frame();frame();
+    if (drop!=MeshPlacementGesture::Result::Cancel||capture.keyboardBlocked) {
+        std::cerr<<"After Escape drop="<<static_cast<int>(drop)<<" captured="<<capture.keyboardBlocked
+                 <<" nav="<<capture.keyboardNavigation<<" active="<<ImGui::IsAnyItemActive()
+                 <<" want="<<io.WantCaptureKeyboard<<" text="<<io.WantTextInput<<'\n';
+        return false;
+    }
     if (!click("asset-dependency.paint")||state.selected!="paint") return false;
     frame();
     if (state.matches.size()!=2||!widget("asset.paint")) return false;
@@ -240,6 +343,23 @@ int studioUiTest() {
         workspace.select(Workspace::Diagnostics,false)||parseWorkspace("planned")||
         parseWorkspace("world")!=Workspace::World||workspaceKey(workspace.active)!="diagnostics") return 9;
     if (editor.revision!=before||editor.selected!="wall-a") return 10;
+    const std::string longId(100,'W');
+    editor.object()->name=longId;
+    editor.object()->id=longId;
+    editor.select(longId);
+    panels.probe=true;
+    ImGui::NewFrame();
+    ImGui::SetWindowPos("Inspector",{660,20});
+    ImGui::SetWindowSize("Inspector",{200,500});
+    drawStudioPanels(editor,keys,panels,true,false);
+    ImGui::Render();
+    for (const auto* label:{"inspector-name","inspector-id"}) {
+        const auto item=std::ranges::find(panels.probes,label,&StudioWidgetProbe::id);
+        if (item==panels.probes.end()||item->logicalRect.w>200||item->logicalRect.h<32) {
+            std::cerr<<"Long World Inspector identifier did not wrap at a 200 px dock width\n";
+            return 15;
+        }
+    }
     if (!workspaceTabPressContract()) {
         std::cerr<<"Workspace tab lost a same-frame pointer press or accepted a disabled press\n";
         return 11;
@@ -251,6 +371,10 @@ int studioUiTest() {
     if (!assetInspectorContract()) {
         std::cerr<<"Asset browser selection, dependency navigation or dock sizing failed\n";
         return 13;
+    }
+    if (!committedFieldShortcutContract()) {
+        std::cerr<<"Keyboard navigation swallowed a document shortcut or leaked a scene command\n";
+        return 14;
     }
     std::cout<<"Studio UI: real ImGui draw conversion, font alpha, clip and texture validation passed\n";
     return 0;

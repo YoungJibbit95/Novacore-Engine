@@ -25,12 +25,14 @@ struct StudioFrame {
     Rect viewportPixels{};
     bool pointerBlocked=true;
     bool keyboardBlocked=true;
+    bool keyboardNavigation=false;
     bool help=false;
     bool dropBlocked=true;
     Workspace workspace=Workspace::World;
     bool workspaceChanged=false;
     std::optional<std::string> dragAsset;
     std::vector<StudioWidgetProbe> probes;
+    void readKeyboardCapture(bool popup,bool navigating,bool dragging);
 };
 
 class StudioUi final {
