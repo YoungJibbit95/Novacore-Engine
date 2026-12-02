@@ -1,0 +1,24 @@
+name: Technology registry
+
+on:
+  pull_request:
+    paths:
+      - "docs/integrations/**"
+      - ".github/workflows/technology-registry.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/integrations/**"
+      - ".github/workflows/technology-registry.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 docs/integrations/check_registry.py
