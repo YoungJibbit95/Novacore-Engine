@@ -10,3 +10,13 @@ cmake --build build/vma-staging --config Release --target novacore_studio_upload
 ```
 
 Run the resulting probe on a Vulkan-capable device. On the shared Windows workstation use the private desktop runner in the sibling Nemisis checkout. The probe verifies destination bytes by copying them back from the GPU. It checks 24 synchronous transfers with cache reuse, byte-budget rejection before submission, replacement of a 64 KiB cache by a 128 KiB cache, an oversized transient upload and release. A VMA build fails the probe if it only used the transient raw fallback. The test's printed timings describe the transfer fixture; it does not measure Nemisis frame times.
+
+## Physical validation
+
+MSVC 19.44 Release, NVIDIA GeForce RTX 3070 Ti and Vulkan SDK 1.4.350.0. Two private-desktop runs passed. The second run independently observed the loaded SDL3 3.4.10 module with SHA-256 `acc5fc03ddde802a970df06579a5422d40f09527c50568933275da050140bf47`. SDL's Vulkan backend was enabled. The installed vcpkg SDL3 on this host had Vulkan disabled and stopped at window creation on the initial attempt.
+
+The tested probe's SHA-256 was `fadf1d5a53c5361bfc07633277035b6f2a14b5e5ddc9075a54bac5b70e1a39dc`. Twenty-four 65,536-byte destination uploads passed byte comparison, with 24 uncached staging allocations (1,572,864 cumulative allocation bytes) and one VMA-backed reusable cache allocation (65,536 bytes). Both took 24 submits and 24 completed fence waits with zero idle fallbacks. Cache growth obtained a second VMA allocation and verified its GPU contents, then the oversized transient path passed readback while retained bytes stayed below the 4 MiB cap. Final cached bytes were zero.
+
+On the repeated run, per-upload p50/p95 times were 0.6561/1.2584 ms uncached and 0.3579/0.6381 ms cached. This comparison varies caching and allocation behavior together, so it cannot isolate an allocator-only speed change. A configuration with staging enabled and both graphics backends disabled failed with the expected diagnostic. Reconfiguration with staging disabled succeeded.
+
+Driver fault injection, rendered-frame comparison, other GPU vendors and Linux remain open for adoption.
