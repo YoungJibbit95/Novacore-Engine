@@ -1,5 +1,19 @@
 # AGENTS.md
 
+## Studio planning and owner communication
+
+When the NEMISIS Studio Vault is available, read its agent entry, Idea Inbox,
+linked owner lists, Planning Desk, Development Queue and latest checkpoint at
+the start of Studio work. Give each new owner idea a single linked plan with
+its source, owning subsystem, first implementation step and observable
+acceptance. Record suggestions, decisions, tested revisions, PRs and remaining
+work in the vault at each package boundary. Keep repository recovery records
+and test results as the technical evidence.
+
+Develop locally on `main`. Publish each verified package as a scoped GitHub
+PR to `main`, keep unrelated local commits out of the PR, and have the
+integration lead merge it once its checks and reviews pass.
+
 On the shared Windows workstation, launch automated windowed tests and recordings through the sibling Nemisis private-desktop runner. From the shared root use `py -3 -B Nemisis/tools/run_background_test.py --cwd <working-directory> --log <log> --audit <audit.json> -- <absolute executable> <arguments>`. This keeps test windows off the user's active desktop.
 
 ## Shared studio

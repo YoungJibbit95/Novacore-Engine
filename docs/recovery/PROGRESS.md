@@ -1,5 +1,35 @@
 # Recovery progress
 
+## 2026-12-02 · Studio checkpoint 05
+
+The original consumer #93 timed out after loading the A1 operator. The
+combined unfixed consumer reproduced the missed tab press in run
+46828162762. The ImGui regression reproduced pointer entry and mouse-down
+in the same frame and exercised disabled input. [Engine #100](https://github.com/YoungJibbit95/Novacore-Engine/pull/100)
+merged as `492e19cfbad6d39029aec1a1c747a8e48a2c3a70`. [Engine #101](https://github.com/YoungJibbit95/Novacore-Engine/pull/101)
+added the native design review and skill registry at
+`d99cc6819f53046b87ddee5a4153648ddd60567f`.
+
+[Nemisis #97](https://github.com/YoungJibbit95/Nemisis/pull/97) merged as
+`3a4cf4c24d18ad163377cca5afd4d9820e2bbe2a` with both pins on `d99cc68`.
+All six X11/lavapipe interaction suites passed, including dirty-map
+save/reopen, the seven-piece room and clip playback.
+[Merged-main run 46833818319](https://github.com/YoungJibbit95/Nemisis/actions/runs/46833818319).
+On Windows the exact PR consumer `69ad48c` passed eight full-tier checks.
+The RTX 3070 Ti also opened the selected saved room in Animation, preserved
+the input map hash and closed through the normal window interface.
+
+The separate visual defect was reproduced in a native capture. The green
+collision capsule and three hitboxes obscured the model. [Engine #103](https://github.com/YoungJibbit95/Novacore-Engine/pull/103)
+merged as `10c780194e9228b44760ab93d090035fea1c6702`. Native consumer
+`b5a8ab8023d449b9fc55f8c66682c64df1a6ebc0` and engine `21f30f22`
+show seven submitted primitives, 31,177 vertices and 80,754 indices. The
+reviewer compared bind and walk captures at 1280 × 800. The three clip
+deformation hashes matched the unfiltered import.
+[Visual consumer run 46833498722](https://github.com/YoungJibbit95/Nemisis/actions/runs/46833498722).
+Follow up on clipped numeric inspector fields and depth-obscured skeleton
+lines. Owner visual acceptance and high-DPI review remain open.
+
 ## 2026-12-01 Studio production checkpoint 04
 
 Observed Main: NovaCore `786884bc59a87d11fad54572be7e723fb23d1861`,

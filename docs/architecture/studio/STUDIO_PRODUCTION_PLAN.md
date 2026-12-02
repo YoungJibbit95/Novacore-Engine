@@ -1,5 +1,20 @@
 # NovaCore Studio — integrated game-development environment
 
+## Checkpoint 05 · native workflow
+
+Engine #100 repairs same-frame pointer entry and mouse-down on the workspace
+tabs. Nemisis #97 runs the six native suites against the integrated engine,
+including unsaved World edits, room construction and the real imported walk
+clip. Engine #103 adds optional authored guide-node visibility to the
+character preview. The exact-name filter preserves rigid attachments and the
+source GLB. The native A1 comparison and follow-up are in
+[recovery progress](../../recovery/PROGRESS.md).
+
+Use the studio vault for owner ideas, proposals and checkpoint updates. The
+five current wishes cover the Content Browser, modular map-object construction,
+a starter asset library, LOD/culling and renderer quality/performance. Each
+has its own owning department and acceptance task in the vault.
+
 Status: product and engineering specification; implementation proceeds in
 verified slices. This extends the existing World Editor (Map Design Studio),
 not a new engine or a claim that the following tools already exist. Keep the
