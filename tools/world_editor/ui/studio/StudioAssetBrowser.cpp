@@ -216,6 +216,12 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
             if (state.inspected!=state.selected) {
                 ImGui::SetScrollY(0);
                 state.inspected=state.selected;
+                if (catalogWorkspace) {
+                    preview.close();
+                    const auto* asset=browser.find(state.selected);
+                    if (asset&&asset->kind==assets::AssetKind::Mesh&&!asset->cookedPath.empty())
+                        (void)preview.open(browser,asset->id);
+                }
             }
             if (!resources.error().empty()) ImGui::TextWrapped("%s",resources.error().c_str());
             if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());

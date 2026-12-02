@@ -135,6 +135,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         if (!enterWorldForPlacement) e.pendingMesh.reset();
         e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
         if (preview) preview->close();
+        if (frame.workspace==Workspace::Content) p.assets.inspected.clear();
         if (frame.workspace!=Workspace::Character&&frame.workspace!=Workspace::Animation) character.suspend();
         else (void)character.resume();
     }
@@ -171,7 +172,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
                 if (preview&&preview->active()) {
                     auto id=preview->assetId();
                     ImGui::TextUnformatted(id.data(),id.data()+id.size());
-                } else ImGui::TextDisabled("Select a mesh and choose Preview.");
+                } else ImGui::TextDisabled("Select a mesh for a 3D preview.");
             }
             ImGui::End();
         }
