@@ -1,9 +1,9 @@
 #include "novacore/physics/CharacterController.hpp"
 #include "CharacterGeometry.hpp"
 #include "CharacterContacts.hpp"
+#include "CharacterSweepFootprint.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -102,107 +102,6 @@ struct SweepHitSet final {
     return false;
 }
 
-void considerSweepHit(SweepHitCandidate& best, SweepHitCandidate candidate) {
-    if (preferSweepHit(candidate, best)) {
-        best = std::move(candidate);
-    }
-}
-
-[[nodiscard]] SweepHitCandidate sweepCircleAgainstAabb2D(
-    math::Vec3 position,
-    math::Vec3 displacement,
-    const StaticCollider& collider,
-    float radius) {
-    constexpr float kEpsilon = 0.00001F;
-    SweepHitCandidate best{};
-    const BoxYawFrame frame(collider.yawDegrees);
-    if (!frame.broadSweepMayOverlap(position, position + displacement, collider, radius)) return best;
-    position = frame.localPoint(position, collider.center);
-    displacement = frame.localVector(displacement);
-
-    const auto makeCandidate = [&](float fraction, math::Vec3 normal) {
-        SweepHitCandidate candidate{};
-        if (fraction < -kEpsilon || fraction > 1.0F + kEpsilon ||
-            dotHorizontal(displacement, normal) >= -kEpsilon) {
-            return candidate;
-        }
-        candidate.hit = true;
-        candidate.fraction = std::clamp(fraction, 0.0F, 1.0F);
-        candidate.normal = frame.worldVector(normal);
-        candidate.collider = &collider;
-        candidate.colliderId = collider.id;
-        candidate.kind = collider.kind;
-        candidate.surfaceVelocity = collider.velocity;
-        return candidate;
-    };
-
-    if (displacement.x > kEpsilon) {
-        const float t = ((minX(collider) - radius) - position.x) / displacement.x;
-        const float z = position.z + (displacement.z * t);
-        if (z >= minZ(collider) - kEpsilon && z <= maxZ(collider) + kEpsilon) {
-            considerSweepHit(best, makeCandidate(t, {-1.0F, 0.0F, 0.0F}));
-        }
-    } else if (displacement.x < -kEpsilon) {
-        const float t = ((maxX(collider) + radius) - position.x) / displacement.x;
-        const float z = position.z + (displacement.z * t);
-        if (z >= minZ(collider) - kEpsilon && z <= maxZ(collider) + kEpsilon) {
-            considerSweepHit(best, makeCandidate(t, {1.0F, 0.0F, 0.0F}));
-        }
-    }
-
-    if (displacement.z > kEpsilon) {
-        const float t = ((minZ(collider) - radius) - position.z) / displacement.z;
-        const float x = position.x + (displacement.x * t);
-        if (x >= minX(collider) - kEpsilon && x <= maxX(collider) + kEpsilon) {
-            considerSweepHit(best, makeCandidate(t, {0.0F, 0.0F, -1.0F}));
-        }
-    } else if (displacement.z < -kEpsilon) {
-        const float t = ((maxZ(collider) + radius) - position.z) / displacement.z;
-        const float x = position.x + (displacement.x * t);
-        if (x >= minX(collider) - kEpsilon && x <= maxX(collider) + kEpsilon) {
-            considerSweepHit(best, makeCandidate(t, {0.0F, 0.0F, 1.0F}));
-        }
-    }
-
-    const float a = (displacement.x * displacement.x) + (displacement.z * displacement.z);
-    if (a <= kEpsilon) {
-        return best;
-    }
-    const std::array<math::Vec3, 4> corners{{
-        {minX(collider), 0.0F, minZ(collider)},
-        {minX(collider), 0.0F, maxZ(collider)},
-        {maxX(collider), 0.0F, minZ(collider)},
-        {maxX(collider), 0.0F, maxZ(collider)},
-    }};
-    for (const auto corner : corners) {
-        const float rx = position.x - corner.x;
-        const float rz = position.z - corner.z;
-        const float b = 2.0F * ((rx * displacement.x) + (rz * displacement.z));
-        const float c = (rx * rx) + (rz * rz) - (radius * radius);
-        const float discriminant = (b * b) - (4.0F * a * c);
-        if (discriminant < 0.0F) {
-            continue;
-        }
-        const float t = (-b - std::sqrt(discriminant)) / (2.0F * a);
-        if (t < -kEpsilon || t > 1.0F + kEpsilon) {
-            continue;
-        }
-        const auto impact = position + (displacement * t);
-        const bool xOutside = corner.x == minX(collider)
-            ? impact.x <= minX(collider) + kEpsilon
-            : impact.x >= maxX(collider) - kEpsilon;
-        const bool zOutside = corner.z == minZ(collider)
-            ? impact.z <= minZ(collider) + kEpsilon
-            : impact.z >= maxZ(collider) - kEpsilon;
-        if (!xOutside || !zOutside) {
-            continue;
-        }
-        const auto normal = normalizeOrZero({impact.x - corner.x, 0.0F, impact.z - corner.z});
-        considerSweepHit(best, makeCandidate(t, normal));
-    }
-    return best;
-}
-
 [[nodiscard]] SweepHitSet findEarliestSweepHits(
     const std::vector<StaticCollider>& colliders,
     math::Vec3 boundsHalfExtents,
@@ -233,6 +132,8 @@ void considerSweepHit(SweepHitCandidate& best, SweepHitCandidate candidate) {
     };
 
     const auto end = position + displacement;
+    const float radius = query.radius + query.skinWidth;
+    const auto bounds = SweptFootprintBounds::from(position, end, radius);
     for (const auto& collider : colliders) {
         if (!collider.blocksMovement) {
             continue;
@@ -242,20 +143,25 @@ void considerSweepHit(SweepHitCandidate& best, SweepHitCandidate candidate) {
         const auto relativeDisplacement = displacement - colliderDisplacement;
         const auto relativeEnd = position + relativeDisplacement;
 
-        if (isBlockingSideSurface(collider.kind) &&
-            verticalSweepRangeOverlaps(position, relativeEnd, query.height, collider)) {
-            auto candidate = sweepCircleAgainstAabb2D(
-                position,
-                relativeDisplacement,
-                collider,
-                query.radius + query.skinWidth);
-            if (candidate.hit) {
-                const auto relativeImpact = position + (relativeDisplacement * candidate.fraction);
-                if (!verticalRangesOverlap(relativeImpact.y, query.height, collider)) {
-                    candidate.hit = false;
+        const bool movingFootprint = colliderDisplacement.x != 0.0F || colliderDisplacement.z != 0.0F;
+        const auto relativeBounds = movingFootprint
+            ? SweptFootprintBounds::from(position, relativeEnd, radius) : bounds;
+        if (!relativeBounds.overlaps(collider)) {
+            continue;
+        }
+
+        const bool checkSide = isBlockingSideSurface(collider.kind) &&
+            verticalSweepRangeOverlaps(position, relativeEnd, query.height, collider);
+        FootprintHit footprint{};
+        if (checkSide) {
+            footprint = sweepCircleAgainstBox(position, relativeDisplacement, collider, radius);
+            if (footprint.hit) {
+                const auto impact = position + (relativeDisplacement * footprint.fraction);
+                if (verticalRangesOverlap(impact.y, query.height, collider)) {
+                    addHit({true, footprint.fraction, footprint.normal, &collider, collider.id,
+                        collider.kind, collider.velocity});
                 }
             }
-            addHit(std::move(candidate));
         }
 
         if (isGroundSurface(collider.kind)) {
@@ -268,13 +174,11 @@ void considerSweepHit(SweepHitCandidate& best, SweepHitCandidate candidate) {
                 collider,
                 query.radius + query.skinWidth);
             if (!entersSurfaceFootprint) {
-                const auto footprintHit = sweepCircleAgainstAabb2D(
-                    position,
-                    relativeDisplacement,
-                    collider,
-                    query.radius + query.skinWidth);
-                entersSurfaceFootprint = footprintHit.hit;
-                entryFraction = footprintHit.fraction;
+                if (!checkSide) {
+                    footprint = sweepCircleAgainstBox(position, relativeDisplacement, collider, radius);
+                }
+                entersSurfaceFootprint = footprint.hit;
+                entryFraction = footprint.fraction;
             }
 
             if (entersSurfaceFootprint) {
