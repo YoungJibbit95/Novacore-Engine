@@ -282,29 +282,31 @@ void considerSweepHit(SweepHitCandidate& best, SweepHitCandidate candidate) {
                 const float entryClearance = entryPosition.y - surfaceHeightAt(collider, entryPosition);
                 const float endClearance = relativeEnd.y - surfaceHeightAt(collider, relativeEnd);
                 const float clearanceDelta = endClearance - entryClearance;
-                float t = entryFraction;
-                bool crossesSurface = entryClearance <= 0.0001F && clearanceDelta < -0.00001F;
-                if (!crossesSurface && clearanceDelta < -0.00001F) {
-                    const float localFraction = std::clamp(-entryClearance / clearanceDelta, 0.0F, 1.0F);
-                    t = entryFraction + ((1.0F - entryFraction) * localFraction);
-                    crossesSurface = true;
-                }
-
-                const auto relativeImpact = position + (relativeDisplacement * t);
-                if (crossesSurface && t >= 0.0F && t <= 1.0F &&
-                    horizontalCircleOverlapsAabb(relativeImpact, collider, query.radius + query.skinWidth)) {
-                    SweepHitCandidate ground{};
-                    ground.hit = true;
-                    ground.fraction = t;
-                    ground.walkable = normal.y >= query.walkableSlopeCosine;
-                    ground.normal = ground.walkable
-                        ? normal
-                        : normalizeOrZero({normal.x, 0.0F, normal.z});
-                    ground.collider = &collider;
-                    ground.colliderId = collider.id;
-                    ground.kind = collider.kind;
-                    ground.surfaceVelocity = collider.velocity;
-                    addHit(std::move(ground));
+                constexpr float contactTolerance = 0.0001F;
+                // At a ramp's side the feet can enter below its inclined face.
+                // Keep its uphill response while the capsule overlaps the solid.
+                const bool entersRampUphill = dotHorizontal(relativeDisplacement, normal) < 0.0F &&
+                    verticalRangesOverlap(entryPosition.y, query.height, collider);
+                if ((entryClearance >= -contactTolerance || entersRampUphill) && endClearance <= 0.0F &&
+                    clearanceDelta < -0.00001F) {
+                    const float localFraction = entryClearance <= contactTolerance
+                        ? 0.0F : -entryClearance / clearanceDelta;
+                    const float t = entryFraction + (1.0F - entryFraction) * localFraction;
+                    const auto relativeImpact = position + (relativeDisplacement * t);
+                    if (horizontalCircleOverlapsAabb(relativeImpact, collider, query.radius + query.skinWidth)) {
+                        SweepHitCandidate ground{};
+                        ground.hit = true;
+                        ground.fraction = t;
+                        ground.walkable = normal.y >= query.walkableSlopeCosine;
+                        ground.normal = ground.walkable
+                            ? normal
+                            : normalizeOrZero({normal.x, 0.0F, normal.z});
+                        ground.collider = &collider;
+                        ground.colliderId = collider.id;
+                        ground.kind = collider.kind;
+                        ground.surfaceVelocity = collider.velocity;
+                        addHit(std::move(ground));
+                    }
                 }
             }
         }
