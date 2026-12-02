@@ -22,7 +22,7 @@ int main(int argc,char** argv) {
         EditorSession editor; return run(editor,bindings,true);
     }
     if (argc==2 && std::string_view(argv[1])=="--help") {
-        std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE] [--keymap FILE] [--studio-ui] [--studio-smoke] [--studio-layout FILE] [--asset-manifest FILE] [--project-root DIR] [--workspace world|character|animation|diagnostics] [--engine-revision SHA] [--game-revision SHA] [--build-configuration NAME]\n"
+        std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE] [--keymap FILE] [--studio-ui] [--studio-smoke] [--studio-layout FILE] [--asset-manifest FILE] [--project-root DIR] [--workspace world|character|animation|diagnostics|content] [--engine-revision SHA] [--game-revision SHA] [--build-configuration NAME]\n"
             <<"SDL3/Vulkan required. Hold Space or RMB in viewport to fly; release to edit. F1 shows shortcuts.\n"
             <<"--save-as explicitly authorizes replacing that file on Save. --self-test is CPU-only.\n"
             <<"Play Map needs --game and the project root as the current working directory.\n"

@@ -223,6 +223,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 }
             }
         }
+        if (studio&&studioFrame.workspace==Workspace::Content&&assetPreview.active())
+            frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
         if (studio&&(studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)) {
             character.advance(dt);
             if (character.active()) frame=character.frame(n.pixelWidth,n.pixelHeight,l.viewport());
@@ -315,7 +317,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 const auto line=report.str();
                 if (line!=lastCharacterReport) { std::cout<<line<<'\n'<<std::flush; lastCharacterReport=line; }
             }
-        } else if (!studio||worldWorkspace||studioFrame.workspace==Workspace::Diagnostics) lastCharacterReport.clear();
+        } else if (!studio||(studioFrame.workspace!=Workspace::Character&&studioFrame.workspace!=Workspace::Animation)) lastCharacterReport.clear();
         if (frameReady&&studio&&options.probe) {
             const std::string workspaceName(workspaceKey(studioFrame.workspace));
             if (workspaceName!=lastWorkspaceReport) {

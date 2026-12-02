@@ -175,11 +175,7 @@ void shortcuts(const EditorKeymap& keys,StudioPanelState& state) {
 }
 } // namespace
 
-void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,AssetPreview* preview) {
-    if (!ImGui::BeginMainMenuBar()) return;
-    ImGui::TextColored({0.75F,0.65F,0.98F,1},"NOVACORE STUDIO");
-    ImGui::Separator();
-    ImGui::TextDisabled("Map Design"); ImGui::Separator();
+void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,AssetPreview* preview) {
     ImGui::BeginDisabled(!enabled||state.help);
     if (ImGui::BeginMenu("File")) {
         menuCommand(e,keys,A::Open,"Open...");
@@ -283,8 +279,7 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
             if (segment) ImGui::TextDisabled("Wall %.2f x %.2f x %.2f m",segment->length,e.wall.height,e.wall.thickness);
             else ImGui::TextDisabled("%s",e.wall.start?"Wall: end":"Wall: start");
         }
-    } else ImGui::TextDisabled("%s",e.gizmo.mode==GizmoMode::Select?"Select":e.gizmo.mode==GizmoMode::Translate?"Translate":
-        e.gizmo.mode==GizmoMode::Rotate?"Rotate":"Scale");
+    }
     const bool placementMenu=preview&&ImGui::BeginMenu("Placement");
     if (preview&&!placementMenu) probeStudioWidget(state,"placement-menu");
     if (placementMenu) {
@@ -315,30 +310,7 @@ void drawStudioMenu(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         ImGui::TextDisabled("Surface mode: exact hit, upright");
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("View")) {
-        if (ImGui::MenuItem("Reset dock layout")) state.resetLayout=true;
-        if (ImGui::MenuItem("Keyboard shortcuts",keys.label(A::Help).c_str())) state.help=true;
-        ImGui::EndMenu();
-    }
-    ImGui::Separator();
-    ImGui::BeginDisabled(e.game.empty()||e.source.empty()||e.dirty);
-    ImGui::PushStyleColor(ImGuiCol_Button,{0.16F,0.39F,0.30F,1});
-    if (ImGui::Button("Play Map")) e.request=FileRequest::Play;
-    probeStudioWidget(state,"play-map");
-    ImGui::PopStyleColor();
     ImGui::EndDisabled();
-    ImGui::EndDisabled();
-    if (preview) {
-        ImGui::SameLine();
-        if (ImGui::Button("Assets")) ImGui::SetWindowFocus("Asset Browser");
-        probeStudioWidget(state,"asset-browser");
-    }
-    if (preview&&preview->active()) {
-        ImGui::SameLine();
-        if (ImGui::Button("Return to Map")) preview->close();
-        probeStudioWidget(state,"asset-return");
-    }
-    ImGui::EndMainMenuBar();
 }
 void drawStudioPanels(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,bool navigating) {
     const bool edit=enabled&&!state.help;

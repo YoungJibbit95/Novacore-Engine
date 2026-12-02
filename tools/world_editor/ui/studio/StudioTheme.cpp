@@ -1,25 +1,46 @@
 #include "ui/studio/StudioTheme.hpp"
 #include "imgui.h"
+#include <cstdlib>
+#include <filesystem>
 
 namespace novacore::editor {
+
+void loadStudioFont(ImFontAtlas& atlas) {
+    ImFontConfig config;
+    config.SizePixels=16;
+    std::filesystem::path font;
+#ifdef _WIN32
+    if (const char* windows=std::getenv("SystemRoot")) font=std::filesystem::path(windows)/"Fonts"/"segoeui.ttf";
+#elif defined(__APPLE__)
+    font="/System/Library/Fonts/Supplemental/Arial.ttf";
+#else
+    font="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+#endif
+    std::error_code ec;
+    if (!font.empty()&&std::filesystem::is_regular_file(font,ec)) {
+        const auto utf8=font.u8string();
+        if (atlas.AddFontFromFileTTF(reinterpret_cast<const char*>(utf8.c_str()),config.SizePixels,&config)) return;
+    }
+    atlas.AddFontDefault(&config);
+}
 
 void applyStudioTheme() {
     ImGui::StyleColorsDark();
     auto& s=ImGui::GetStyle();
-    s.WindowPadding={12,10}; s.FramePadding={9,6}; s.ItemSpacing={8,7};
-    s.ItemInnerSpacing={6,5}; s.IndentSpacing=18; s.ScrollbarSize=13;
-    s.WindowRounding=5; s.ChildRounding=4; s.FrameRounding=4;
-    s.PopupRounding=5; s.GrabRounding=4; s.TabRounding=4;
-    s.WindowBorderSize=1; s.ChildBorderSize=1; s.FrameBorderSize=0;
-    s.DockingSeparatorSize=3;
+    s.WindowPadding={10,8}; s.FramePadding={8,4}; s.ItemSpacing={7,5};
+    s.ItemInnerSpacing={5,4}; s.IndentSpacing=16; s.ScrollbarSize=12;
+    s.WindowRounding=3; s.ChildRounding=2; s.FrameRounding=3;
+    s.PopupRounding=4; s.GrabRounding=2; s.TabRounding=3;
+    s.WindowBorderSize=1; s.ChildBorderSize=1; s.FrameBorderSize=1;
+    s.TabBorderSize=1; s.DockingSeparatorSize=3;
     auto& c=s.Colors;
-    const ImVec4 bg{0.090F,0.100F,0.125F,1}, panel{0.115F,0.125F,0.153F,1};
-    const ImVec4 raised{0.162F,0.177F,0.214F,1}, hover{0.245F,0.257F,0.320F,1};
-    const ImVec4 active{0.365F,0.278F,0.565F,1}, accent{0.635F,0.510F,0.910F,1};
+    const ImVec4 bg{0.100F,0.101F,0.133F,1}, panel{0.079F,0.080F,0.108F,1};
+    const ImVec4 raised{0.133F,0.136F,0.174F,1}, hover{0.218F,0.213F,0.280F,1};
+    const ImVec4 active{0.306F,0.185F,0.453F,1}, accent{0.710F,0.510F,0.960F,1};
     c[ImGuiCol_Text]={0.905F,0.920F,0.95F,1};
-    c[ImGuiCol_TextDisabled]={0.58F,0.62F,0.70F,1};
+    c[ImGuiCol_TextDisabled]={0.66F,0.66F,0.73F,1};
     c[ImGuiCol_WindowBg]=bg; c[ImGuiCol_ChildBg]=bg; c[ImGuiCol_PopupBg]=panel;
-    c[ImGuiCol_Border]={0.235F,0.250F,0.300F,1};
+    c[ImGuiCol_Border]={0.244F,0.239F,0.310F,1};
     c[ImGuiCol_FrameBg]=raised; c[ImGuiCol_FrameBgHovered]=hover;
     c[ImGuiCol_FrameBgActive]=active; c[ImGuiCol_TitleBg]=panel;
     c[ImGuiCol_TitleBgActive]=raised; c[ImGuiCol_MenuBarBg]=panel;
@@ -29,6 +50,9 @@ void applyStudioTheme() {
     c[ImGuiCol_Separator]=c[ImGuiCol_Border]; c[ImGuiCol_SeparatorHovered]=accent;
     c[ImGuiCol_Tab]=panel; c[ImGuiCol_TabHovered]=hover;
     c[ImGuiCol_TabSelected]=active; c[ImGuiCol_TabSelectedOverline]=accent;
+    c[ImGuiCol_TabDimmed]=panel; c[ImGuiCol_TabDimmedSelected]={0.184F,0.152F,0.242F,1};
+    c[ImGuiCol_TabDimmedSelectedOverline]={0.39F,0.30F,0.51F,1};
+    c[ImGuiCol_NavCursor]=accent;
     c[ImGuiCol_DockingPreview]={accent.x,accent.y,accent.z,0.7F};
     c[ImGuiCol_DockingEmptyBg]=bg;
     c[ImGuiCol_TextSelectedBg]={active.x,active.y,active.z,0.85F};

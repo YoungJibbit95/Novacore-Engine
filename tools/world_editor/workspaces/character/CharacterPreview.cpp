@@ -1,9 +1,11 @@
 #include "workspaces/character/CharacterPreview.hpp"
 #include "ui/EditorPanels.hpp"
+#include "novacore/render/CameraProjection.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 namespace novacore::editor {
@@ -75,7 +77,7 @@ bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
     next->handle=renderer_.registerMeshResource("studio-character:"+std::string(id),next->skinned,
         render::MeshResourceUsage::DynamicVertices);
     if (!next->handle.isValid()) { error_="Renderer rejected character resource"; return false; }
-    close(); session_=std::move(next); bounds_=*bounds; id_=id; poseReady_=true; yaw=-36; pitch=-12; zoom=1;
+    close(); session_=std::move(next); bounds_=*bounds; id_=id; poseReady_=true; yaw=154; pitch=-10; zoom=0.76F;
     return true;
 }
 bool CharacterPreview::updateMesh() {
@@ -121,8 +123,10 @@ bool CharacterPreview::setLoop(bool enabled) {
     return clip_<0||chooseClip(clip_,time_);
 }
 void CharacterPreview::advance(float dt) {
-    if (!playing_||!active()||clip_<0||!std::isfinite(dt)||dt<=0) return;
+    if (!active()||!std::isfinite(dt)||dt<=0) return;
     dt=std::min(dt,0.05F);
+    if (autoOrbit) yaw=std::remainder(yaw+dt*12.0F,360.0F);
+    if (!playing_||clip_<0) return;
     const auto& clip=session_->asset.clips[static_cast<std::size_t>(clip_)];
     if (!session_->runtime.update(dt)) { playing_=false; poseReady_=false; error_=session_->runtime.lastError(); return; }
     time_=animation::normalizeSampleTime(time_+dt,clip.duration,loop_?animation::WrapMode::Loop:animation::WrapMode::Clamp);
@@ -140,18 +144,65 @@ std::uint64_t CharacterPreview::deformationHash() const {
 }
 render::RenderFrameInfo CharacterPreview::frame(unsigned width,unsigned height,const Rect& region) const {
     auto frame=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region);
+    frame.clearColor={0.024F,0.022F,0.041F,1};
+    frame.worldLines.clear();
     if (!drawable()) return frame;
+    frame.lighting.sunDirection={0.42F,0.68F,0.78F};
+    frame.lighting.ambientIntensity=0.54F;
+    frame.lighting.fillDirection={-0.8F,0.32F,-0.5F};
+    frame.lighting.fillIntensity=0.44F;
+    frame.lighting.fillRadiance={0.79F,0.70F,1.0F};
+    frame.lighting.rimIntensity=0.42F;
+    if (showStage) {
+        const auto center=bounds_.center-math::Vec3{0,bounds_.halfExtents.y,0};
+        const float radius=std::max({bounds_.halfExtents.x*1.6F,bounds_.halfExtents.z*1.6F,
+                                     bounds_.halfExtents.y*0.9F,0.06F});
+        const float thickness=radius*0.035F;
+        frame.worldBoxes.push_back({center-math::Vec3{0,thickness*1.1F,0},
+            {radius*6,thickness,radius*6},{0.075F,0.074F,0.10F,1},false,true});
+        // A ground plane and two calibrated rings give the orbit a fixed stage.
+        constexpr unsigned segments=72;
+        for (const float ring:{0.91F,1.0F}) {
+            math::Vec3 last=center+math::Vec3{radius*ring,0,0};
+            for (unsigned i=1;i<=segments;++i) {
+                const float a=2*std::numbers::pi_v<float>*static_cast<float>(i)/segments;
+                const auto next=center+math::Vec3{radius*ring*std::cos(a),0,radius*ring*std::sin(a)};
+                frame.worldLines.push_back({last,next,{0.57F,0.35F,0.85F,1}});
+                last=next;
+            }
+        }
+        frame.contactShadows.push_back({center,center.y,{radius*0.64F,radius*0.44F}});
+    }
     render::RenderMesh3D draw;
     draw.mesh=session_->handle; draw.assetId="studio-character:"+id_; draw.color={1,1,1,1};
     frame.worldMeshes.push_back(draw);
     if (skeletonOverlay) {
         const auto& joints=session_->asset.skeleton.joints;
         const auto& global=session_->runtime.globalPose().joints;
-        for (std::size_t i=0;i<joints.size();++i) if (joints[i].parent>=0) {
-            const auto parent=static_cast<std::size_t>(joints[i].parent);
-            const auto color=static_cast<int>(i)==selectedJoint?std::array<float,4>{1,0.8F,0.2F,1}:
-                std::array<float,4>{0.55F,0.8F,1,1};
-            frame.worldLines.push_back({animation::matrixTranslation(global[parent]),animation::matrixTranslation(global[i]),color});
+        const auto basis=render::cameraFrame(frame.camera3D);
+        const auto projection=render::cameraProjection(frame.camera3D,width,height);
+        const auto project=[&](math::Vec3 point)->std::optional<math::Vec2> {
+            const auto d=point-frame.camera3D.position;
+            const auto dot=[&](math::Vec3 v){return d.x*v.x+d.y*v.y+d.z*v.z;};
+            const float depth=dot(basis.forward);
+            if (depth<=projection.nearPlane||depth>=projection.farPlane) return {};
+            const math::Vec2 p{width*(0.5F+0.5F*dot(basis.right)/(depth*projection.horizontalRayScale)),
+                height*(0.5F-0.5F*dot(basis.up)/(depth*projection.verticalRayScale))};
+            if (!region.contains(p.x,p.y)) return {};
+            return p;
+        };
+        for (std::size_t i=0;i<joints.size();++i) {
+            const auto point=project(animation::matrixTranslation(global[i]));
+            if (!point) continue;
+            const bool selected=static_cast<int>(i)==selectedJoint;
+            const auto color=selected?std::array<float,4>{1,0.81F,0.23F,1}:
+                std::array<float,4>{0.78F,0.68F,1,1};
+            if (joints[i].parent>=0) {
+                const auto parent=project(animation::matrixTranslation(global[static_cast<std::size_t>(joints[i].parent)]));
+                if (parent) frame.debugLines.push_back({parent->x,parent->y,point->x,point->y,color});
+            }
+            const float half=selected?4.0F:2.0F;
+            frame.debugRects.push_back({point->x-half,point->y-half,2*half,2*half,color});
         }
     }
     return frame;

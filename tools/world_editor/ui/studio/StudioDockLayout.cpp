@@ -10,6 +10,7 @@ ImGuiID dockId(Workspace workspace) {
     case Workspace::World:return 0x4E435354U;
     case Workspace::Character:return 0x4E434348U;
     case Workspace::Animation:return 0x4E43414EU;
+    case Workspace::Content:return 0x4E434342U;
     case Workspace::Diagnostics:return 0x4E434449U;
     }
     return 0x4E435354U;
@@ -39,6 +40,10 @@ Rect drawStudioDock(bool reset,bool assetBrowser,Workspace workspace) {
         ImGui::DockBuilderDockWindow("Inspector",right);
         ImGui::DockBuilderDockWindow("Project",bottom);
         if (assetBrowser) ImGui::DockBuilderDockWindow("Asset Browser",bottom);
+        } else if (workspace==Workspace::Content) {
+            ImGuiID catalog=0;
+            ImGui::DockBuilderSplitNode(id,ImGuiDir_Left,0.65F,&catalog,nullptr);
+            ImGui::DockBuilderDockWindow("Content Browser",catalog);
         } else if (workspace==Workspace::Diagnostics) ImGui::DockBuilderDockWindow("Engine Diagnostics",id);
         else {
             ImGuiID center=id,left=0,right=0,bottom=0;

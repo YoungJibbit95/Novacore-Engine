@@ -111,6 +111,7 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
     tags.erase(std::unique(tags.begin(),tags.end()),tags.end());
     manifest_=std::move(candidate); root_=std::move(root);
     searchable_=std::move(searchable); tags_=std::move(tags);
+    ++revision_;
     return {};
 }
 std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
