@@ -111,6 +111,14 @@ void testCameraFrustumBounds() {
     camera.verticalFovDegrees = 90;
     const auto vp = detail::cameraViewProjection(camera, 512, 512);
     const auto frustum = detail::cameraFrustum(vp);
+    // Thin editor planes are expanded to the same minimum thickness as the
+    // box vertex shader. Raw, negative extents must never hide an edge pixel.
+    const auto thin = detail::worldBoxCameraBounds({0, 0, 0.9995F}, {-1.0F, 0.0F, 0.0F});
+    expect(near(thin.extent, {.001F, .001F, .001F}) && frustum.classify(thin) == FrustumRelation::Intersecting,
+        "minimum-size world box straddling the near plane remains visible");
+    const auto behind = detail::worldBoxCameraBounds({0, 0, -2}, {.5F, .5F, .5F});
+    expect(frustum.classify(behind) == FrustumRelation::Outside,
+        "camera rejects an authored box entirely behind the eye");
     const Vec3 radius{.25F, .25F, .25F};
     for (const auto center : {Vec3{-12,0,10}, Vec3{12,0,10}, Vec3{0,-12,10}, Vec3{0,12,10},
                               Vec3{0,0,-10}, Vec3{0,0,.5F}, Vec3{0,0,41}}) {

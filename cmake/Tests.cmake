@@ -13,7 +13,7 @@ novacore_copy_mingw_runtime(novacore_vulkan_transfer_completion_tests)
 add_test(NAME novacore_vulkan_transfer_completion_tests COMMAND novacore_vulkan_transfer_completion_tests)
 
 # Native diagnostics are explicitly built by the software/physical Vulkan lanes.
-foreach(probe IN ITEMS studio_pipeline_probe studio_swapchain_probe studio_upload_probe)
+foreach(probe IN ITEMS studio_pipeline_probe studio_swapchain_probe studio_upload_probe world_box_visibility_probe)
     add_executable(novacore_${probe} EXCLUDE_FROM_ALL tests/${probe}.cpp)
     target_link_libraries(novacore_${probe} PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_${probe})
