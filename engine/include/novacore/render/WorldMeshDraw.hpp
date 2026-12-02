@@ -18,6 +18,7 @@ namespace novacore::render {
     draw.yawDegrees=mesh->rotationDegrees.y;
     draw.rollDegrees=mesh->rotationDegrees.z;
     draw.color={1,1,1,1};
+    draw.geometryLodFromBounds=true;
     return draw;
 }
 } // namespace novacore::render
