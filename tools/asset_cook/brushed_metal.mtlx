@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <standard_surface name="metal_surface" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.31, 0.34, 0.38" />
+    <input name="metalness" type="float" value="0.9" />
+    <input name="specular_roughness" type="float" value="0.48" />
+  </standard_surface>
+  <surfacematerial name="metal" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="metal_surface" />
+  </surfacematerial>
+</materialx>
