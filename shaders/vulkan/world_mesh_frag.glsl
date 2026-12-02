@@ -40,19 +40,7 @@ vec2 panoramaUv(vec2 uv) {
 }
 #endif
 
-float fallbackAlbedoVariation(vec2 uv, float roughness) {
-    float scale = mix(10.0, 34.0, roughness);
-    vec2 footprint = fwidth(uv) * scale;
-    float detail = materialFallbackDetailWeight(max(footprint.x, footprint.y));
-    if (detail <= 0.0) {
-        return 1.0;
-    }
-    vec2 tiled = uv * scale;
-    float weave = sin(tiled.x * 6.28318) * sin(tiled.y * 6.28318);
-    float grain = fract(sin(dot(floor(tiled * 2.0), vec2(12.9898, 78.233))) * 43758.5453);
-    float variation = mix(0.94, 1.06, grain) + weave * (0.018 + roughness * 0.018);
-    return mix(1.0, variation, detail);
-}
+#include "materials/base_color.glsl"
 
 void main() {
     // Vertex normals, key direction and fill direction all use world space.
@@ -97,8 +85,8 @@ void main() {
     if (material_frame.inspection.x != 0u) {
         vec3 baseColor = v_color.rgb;
 #ifdef MATERIAL_TEXTURES
-        if (material_frame.inspection.x == debugBaseColor && material.enabled_maps.x > 0.5) {
-            baseColor *= texture(base_color_map, uv_base).rgb;
+        if (material_frame.inspection.x == debugBaseColor) {
+            baseColor = materialBaseColor(v_color.rgb, uv_base);
         }
 #endif
         out_color = vec4(inspectionColor(normal, baseColor), v_color.a);
@@ -107,13 +95,10 @@ void main() {
 
     vec3 albedo = v_color.rgb;
 #ifdef MATERIAL_TEXTURES
-    if (material.enabled_maps.x > 0.5) {
-        albedo *= texture(base_color_map, uv_base).rgb;
-    } else
+    albedo = materialBaseColor(albedo, uv_base);
+#else
+    albedo *= fallbackAlbedoVariation(v_uv, roughness);
 #endif
-    {
-        albedo *= fallbackAlbedoVariation(v_uv, roughness);
-    }
     albedo = clamp(albedo, vec3(0.0), vec3(1.0));
 
 #ifdef MATERIAL_TEXTURES
