@@ -46,16 +46,31 @@ void VulkanBufferUploader::recordStagingAllocation(const GpuBuffer& buffer, VkDe
     counters_.peakLiveStagingBytes = std::max(counters_.peakLiveStagingBytes, otherLiveBytes + buffer.allocationBytes);
 }
 
+void VulkanBufferUploader::releaseCachedStaging(VulkanDeviceContext& context) noexcept {
+#if defined(NOVACORE_ENABLE_VMA_STAGING)
+    if (vmaAllocation_) {
+        releaseVmaStaging();
+        return;
+    }
+#endif
+    destroyGpuBuffer(context, staging_);
+}
+
 bool VulkanBufferUploader::prepareCachedStaging(VulkanDeviceContext& context, VkDeviceSize size) {
     if (size > cacheLimit_ || !cacheLimit_ || context.deviceLost()) return false;
     if (staging_.persistentMapping && staging_.size >= size) return true;
     // Earlier copy is retired. Drop the old cache before growth to keep actual
     // retained allocation bytes within the cap, even on aligned devices.
-    destroyGpuBuffer(context, staging_);
+    releaseCachedStaging(context);
     VkDeviceSize capacity = std::min<VkDeviceSize>(4096, cacheLimit_);
     while (capacity < size) {
         capacity = capacity > cacheLimit_ / 2 ? cacheLimit_ : capacity * 2;
     }
+#if defined(NOVACORE_ENABLE_VMA_STAGING)
+    if (!createVmaStaging(context, capacity)) return false;
+    ++counters_.vmaCachedAllocations;
+    recordStagingAllocation(staging_, 0);
+#else
     if (!createGpuBuffer(context, capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostCoherent,
                          staging_, cacheLimit_)) return false;
     recordStagingAllocation(staging_, 0);
@@ -66,6 +81,7 @@ bool VulkanBufferUploader::prepareCachedStaging(VulkanDeviceContext& context, Vk
         return false;
     }
     staging_.persistentMapping = mapped;
+#endif
     return true;
 }
 
@@ -119,7 +135,10 @@ bool VulkanBufferUploader::upload(VulkanDeviceContext& context, VkCommandPool po
 
 void VulkanBufferUploader::destroy(VulkanDeviceContext& context) noexcept {
     commands_.destroy(context);
-    destroyGpuBuffer(context, staging_);
+    releaseCachedStaging(context);
+#if defined(NOVACORE_ENABLE_VMA_STAGING)
+    destroyVmaAllocator();
+#endif
     counters_ = {};
 }
 } // namespace novacore::render::detail
