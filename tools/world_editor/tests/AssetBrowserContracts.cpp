@@ -25,16 +25,62 @@ namespace {
 void append32(std::vector<std::uint8_t>& b,std::uint32_t v) {
     for (unsigned i=0;i<4;++i) b.push_back(static_cast<std::uint8_t>(v>>(8*i)));
 }
-void fixture(const std::filesystem::path& path) {
-    std::string json=R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,0,0],"max":[1,2,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})";
+void writeGlb(const std::filesystem::path& path,std::string json,const std::vector<std::uint8_t>& binary) {
     while (json.size()%4) json+=' ';
     std::vector<std::uint8_t> b;
-    append32(b,0x46546C67); append32(b,2); append32(b,static_cast<std::uint32_t>(12+8+json.size()+8+44));
+    append32(b,0x46546C67); append32(b,2); append32(b,static_cast<std::uint32_t>(12+8+json.size()+8+binary.size()));
     append32(b,static_cast<std::uint32_t>(json.size())); append32(b,0x4E4F534A);
-    b.insert(b.end(),json.begin(),json.end()); append32(b,44); append32(b,0x004E4942);
-    for (float v:std::array<float,9>{-1,0,0,1,0,0,0,2,0}) append32(b,std::bit_cast<std::uint32_t>(v));
-    b.insert(b.end(),{0,0,1,0,2,0,0,0});
+    b.insert(b.end(),json.begin(),json.end()); append32(b,static_cast<std::uint32_t>(binary.size())); append32(b,0x004E4942);
+    b.insert(b.end(),binary.begin(),binary.end());
     std::ofstream f(path,std::ios::binary); f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
+}
+void fixture(const std::filesystem::path& path) {
+    std::string json=R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,0,0],"max":[1,2,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})";
+    std::vector<std::uint8_t> binary;
+    for (float v:std::array<float,9>{-1,0,0,1,0,0,0,2,0}) append32(binary,std::bit_cast<std::uint32_t>(v));
+    binary.insert(binary.end(),{0,0,1,0,2,0,0,0});
+    writeGlb(path,json,binary);
+}
+
+bool characterVisibilityContract(const std::filesystem::path& root) {
+    const auto json=R"({
+        "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"name":"root","children":[1,2,3]},{"name":"body","mesh":0,"skin":0},
+                 {"name":"helmet","mesh":1},{"name":"guide","mesh":1}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]},
+                  {"primitives":[{"attributes":{"POSITION":0}}]}],
+        "skins":[{"joints":[0]}],"buffers":[{"byteLength":96}],
+        "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},
+                       {"buffer":0,"byteOffset":48,"byteLength":48}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                     {"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},
+                     {"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"}]})";
+    std::vector<std::uint8_t> binary;
+    for (float v:std::array<float,9>{-1,0,0,1,0,0,0,2,0}) append32(binary,std::bit_cast<std::uint32_t>(v));
+    binary.resize(48,0);
+    for (int i=0;i<3;++i) for (float w:{1.F,0.F,0.F,0.F}) append32(binary,std::bit_cast<std::uint32_t>(w));
+    writeGlb(root/"character.glb",json,binary);
+    std::ofstream(root/"characters.json")<<R"({"assets":[{"id":"actor","kind":"mesh","cooked":"character.glb"}]})";
+    AssetBrowser browser;
+    assets::GltfMeshData mesh;
+    if (browser.load("characters.json",root)||browser.loadCharacterPreview("actor",mesh)||mesh.primitives.size()!=3)
+        return false;
+    const auto setGuides=[&](std::string_view guides) {
+        std::ofstream(root/"character.metadata.json")
+            <<R"({"id":"actor","export":"character.glb","scale_meters":true,"runtime_up_axis":"Y",)"
+            <<R"("gameplay_forward_axis":"+Z","license":"original_project_asset","preview_hidden_nodes":)"<<guides<<"}";
+    };
+    setGuides(R"(["guide"])");
+    if (browser.loadCharacterPreview("actor",mesh)||mesh.primitives.size()!=2||
+        mesh.primitives[0].skinIndex!=0||mesh.primitives[1].nodeIndex!=2||mesh.primitives[1].skinIndex!=-1)
+        return false;
+    for (const auto invalid:{R"(["missing"])",R"(["guide","guide"])",R"("guide")",R"(["body","helmet","guide"])"}) {
+        setGuides(invalid);
+        if (!browser.loadCharacterPreview("actor",mesh)||mesh.primitives.size()!=2) return false;
+    }
+    // Older sidecars without this optional field still show every mesh.
+    std::ofstream(root/"character.metadata.json")<<R"({"collision":"physical capsule"})";
+    return !browser.loadCharacterPreview("actor",mesh)&&mesh.primitives.size()==3;
 }
 }
 int assetBrowserTest() {
@@ -43,6 +89,10 @@ int assetBrowserTest() {
     const auto root=fs::temp_directory_path(ec)/("novacore-asset-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (ec||!fs::create_directory(root,ec)) return 1;
     struct Cleanup { fs::path root; ~Cleanup(){std::error_code e; fs::remove_all(root,e);} } cleanup{root};
+    if (!characterVisibilityContract(root)) {
+        std::cerr<<"Character preview visibility contract failed\n";
+        return 38;
+    }
     fixture(root/"triangle.glb");
     {std::ofstream f(root/"catalog.json"); f<<R"({"manifest":{"name":"test","root":"."},"assets":[{"id":"test_mesh","kind":"mesh","cooked":"triangle.glb","tags":["Environment","Wall"]},{"id":"test_material","kind":"material","tags":["Wall"]},{"id":"missing","kind":"mesh","cooked":"missing.glb"},{"id":"escape","kind":"mesh","cooked":"../triangle.glb"}]})";}
     AssetBrowser browser;

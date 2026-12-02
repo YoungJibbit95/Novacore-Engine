@@ -11,6 +11,15 @@ the real dynamic mesh resource through the existing renderer. No duplicate
 animation evaluator, device, game presentation rules, or per-frame full asset
 import. Camera/guide math is shared with the existing static asset preview.
 
+The optional cooked `.metadata.json` sidecar can declare `preview_hidden_nodes`
+as a list of exact glTF mesh-node names. Use it for authored collision proxies
+or inspection guides that would cover the character. With this list, `id`
+and `export` must match the catalog entry and each name must identify one mesh
+node. Character and Animation preview omit those instances when computing
+bounds, skinning and registering the mesh. Other instances of the same mesh
+and visible rigid attachments remain available. Assets without a sidecar or
+list display all imported geometry.
+
 Character tab: catalog selection, actual skin, dimensions of evaluated bind
 bounds, geometry, materials and imported sockets. Animation tab: imported
 joint hierarchy/selection, evaluated local TRS/global position, skeleton
