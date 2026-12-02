@@ -49,7 +49,9 @@ Rect drawStudioDock(bool reset,bool assetBrowser,Workspace workspace) {
             ImGuiID center=id,left=0,right=0,bottom=0;
             ImGui::DockBuilderSplitNode(center,ImGuiDir_Left,0.24F,&left,&center);
             ImGui::DockBuilderSplitNode(center,ImGuiDir_Right,0.28F,&right,&center);
-            ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,0.24F,&bottom,&center);
+            // The clip selector, ruler and transport share this dock with actual joint tracks.
+            const float bottomFraction=workspace==Workspace::Animation?0.36F:0.24F;
+            ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,bottomFraction,&bottom,&center);
             ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Assets":"Skeleton Hierarchy",left);
             ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Inspector":"Joint Inspector",right);
             ImGui::DockBuilderDockWindow(workspace==Workspace::Character?"Character Clips":"Animation Timeline",bottom);
