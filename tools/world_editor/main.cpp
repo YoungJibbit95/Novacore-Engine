@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <iostream>
 #include <string_view>
+#include <system_error>
 
 using novacore::editor::EditorSession;
 using novacore::editor::run;
@@ -14,9 +15,6 @@ int main(int argc,char** argv) {
     if (argc==2 && std::string_view(argv[1])=="--self-test") return selfTest();
     if (argc==2 && std::string_view(argv[1])=="--input-test") return novacore::editor::inputTest();
     if (argc==2 && std::string_view(argv[1])=="--asset-test") return novacore::editor::assetBrowserTest();
-    if (argc==2 && std::string_view(argv[1])=="--studio-smoke") {
-        EditorSession editor; return run(editor,bindings,true,{.enabled=true});
-    }
 #if NOVACORE_EDITOR_IMGUI
     if (argc==2 && std::string_view(argv[1])=="--studio-ui-test") return novacore::editor::studioUiTest();
 #endif
@@ -24,20 +22,23 @@ int main(int argc,char** argv) {
         EditorSession editor; return run(editor,bindings,true);
     }
     if (argc==2 && std::string_view(argv[1])=="--help") {
-        std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE] [--keymap FILE] [--studio-ui] [--studio-layout FILE] [--asset-manifest FILE] [--project-root DIR] [--workspace world|character|animation|diagnostics] [--engine-revision SHA] [--game-revision SHA] [--build-configuration NAME]\n"
+        std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE] [--keymap FILE] [--studio-ui] [--studio-smoke] [--studio-layout FILE] [--asset-manifest FILE] [--project-root DIR] [--workspace world|character|animation|diagnostics] [--engine-revision SHA] [--game-revision SHA] [--build-configuration NAME]\n"
             <<"SDL3/Vulkan required. Hold Space or RMB in viewport to fly; release to edit. F1 shows shortcuts.\n"
             <<"--save-as explicitly authorizes replacing that file on Save. --self-test is CPU-only.\n"
             <<"Play Map needs --game and the project root as the current working directory.\n"
             <<"--vulkan-smoke requires real Vulkan submission and exits after three rendered frames.\n"
+            <<"--studio-smoke checks the World workspace, its UI and authored meshes. Relative map, manifest and game paths use --project-root.\n"
             <<"--studio-ui opts into the built-in docked candidate (if compiled); --studio-layout explicitly saves/loads a personal .ini.\n";
         return 0;
     }
     EditorSession editor;
     std::filesystem::path map,keymap;
     novacore::editor::StudioOptions studio;
+    bool studioSmoke=false;
     for (int i=1;i<argc;++i) {
         const std::string_view arg=argv[i];
         if (arg=="--studio-ui") { studio.enabled=true; continue; }
+        if (arg=="--studio-smoke") { studioSmoke=true; studio.enabled=true; continue; }
         if (arg=="--studio-probe") { studio.probe=true; continue; }
         if ((arg=="--map" || arg=="--save-as" || arg=="--game" || arg=="--keymap" || arg=="--studio-layout" || arg=="--asset-manifest" || arg=="--project-root" || arg=="--workspace" || arg=="--engine-revision" || arg=="--game-revision" || arg=="--build-configuration") && i+1<argc) {
             if (arg=="--map") map=argv[++i];
@@ -61,6 +62,19 @@ int main(int argc,char** argv) {
     if (!keymap.empty()) if (auto error=bindings.load(keymap)) {
         std::cerr<<*error<<'\n'; return 4;
     }
+    if (studioSmoke) {
+        if (studio.workspace!=novacore::editor::Workspace::World) {
+            std::cerr<<"--studio-smoke requires the World workspace\n"; return 2;
+        }
+        if (!map.empty()&&map.is_relative()) map=studio.projectRoot/map;
+        if (!editor.game.empty()) {
+            if (editor.game.is_relative()) editor.game=studio.projectRoot/editor.game;
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(editor.game,error)) {
+                std::cerr<<"Studio smoke game executable unavailable: "<<editor.game<<'\n'; return 3;
+            }
+        }
+    }
     if (!map.empty() && !editor.load(map)) { std::cerr<<editor.status<<'\n'; return 3; }
-    return run(editor,bindings,false,studio);
+    return run(editor,bindings,studioSmoke,studio);
 }

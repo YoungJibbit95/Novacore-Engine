@@ -33,7 +33,9 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
 #if !NOVACORE_EDITOR_IMGUI
     if (options.enabled) { std::cerr<<"Build with -DNOVACORE_EDITOR_IMGUI=ON to use Studio UI\n"; return 6; }
 #endif
-    if (!options.enabled && std::ranges::any_of(editor.doc.objects,[](const auto& object){return std::holds_alternative<world::WorldMeshInstance>(object.data);})) {
+    const auto authoredMeshes=static_cast<std::size_t>(std::ranges::count_if(editor.doc.objects,
+        [](const auto& object){ return std::holds_alternative<WorldMeshInstance>(object.data); }));
+    if (!options.enabled && authoredMeshes!=0) {
         std::cerr<<"Static mesh maps require Studio UI and the project asset manifest\n"; return 7;
     }
     platform::Window window;
@@ -90,7 +92,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         const auto now=std::chrono::steady_clock::now();
         const float dt=std::clamp(std::chrono::duration<float>(now-previous).count(),0.0F,0.05F);
         previous=now;
-        const auto n=nativeInput(window,editorKeys);
+        auto n=nativeInput(window,editorKeys);
+        if (vulkanSmoke) n.focused=false; // An unattended smoke must never edit its input document.
         const bool drawable=!n.minimized&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight;
         Layout l(n.pixelWidth,n.pixelHeight);
         if (blockedByDialog||!drawable) {
@@ -242,12 +245,24 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             (stats.uiGeometryReady&&!frame.ui.commands.empty()&&stats.lastUiGeometryDrawCount==frame.ui.commands.size()&&
              l.viewport().w>0&&l.viewport().h>0):
             (stats.lastUiRectCount>0&&stats.lastUiTextCount>0);
-        const bool frameReady=stats.submittedFrames>before && stats.submittedFrames>=3 &&
+        bool frameReady=stats.submittedFrames>before && stats.submittedFrames>=3 &&
             stats.swapchainReady && stats.swapchainWidth==n.pixelWidth && stats.swapchainHeight==n.pixelHeight &&
             stats.lastWorldBoxCount==frame.worldBoxes.size() &&
             stats.lastWorldLineCount==frame.worldLines.size() && (!worldWorkspace||stats.lastWorldLineCount>0) &&
             uiReady && !stats.pipelineCreateFailureCount;
 #if NOVACORE_EDITOR_IMGUI
+        if (vulkanSmoke&&studio) {
+            const auto resources=renderer.meshResourceStats();
+            if (!mapMeshes.error().empty()) {
+                std::cerr<<"Studio smoke map mesh: "<<mapMeshes.error()<<'\n'; return 7;
+            }
+            if (resources.failedResources!=0) {
+                std::cerr<<"Studio smoke failed to upload "<<resources.failedResources<<" mesh resources\n"; return 7;
+            }
+            frameReady=frameReady&&resources.pendingUploadResources==0&&
+                resources.residentResources==mapMeshes.count()&&stats.lastWorldMeshCount==authoredMeshes&&
+                stats.worldMeshVisibility.residentInstances==authoredMeshes;
+        }
         if (frameReady&&assetPreview.active()) {
             const auto resources=renderer.meshResourceStats();
             if (resources.failedResources) {
@@ -334,7 +349,15 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             }
             readyAnnounced=true;
         }
-        if (vulkanSmoke && frameReady && stats.lastWorldBoxCount>0) {
+        if (vulkanSmoke && frameReady && (options.enabled||stats.lastWorldBoxCount>0)) {
+#if NOVACORE_EDITOR_IMGUI
+            if (studio) {
+                std::cout<<"NOVACORE_STUDIO_PROJECT world="<<editor.doc.id<<" objects="<<editor.doc.objects.size()
+                         <<" catalog_records="<<assetBrowser.records().size()
+                         <<" mesh_instances="<<stats.worldMeshVisibility.residentInstances
+                         <<" mesh_resources="<<mapMeshes.count()<<'\n';
+            }
+#endif
             std::cout<<"Vulkan editor smoke passed: backend="<<renderer.backendName()
                      <<" frames="<<stats.submittedFrames<<" boxes="<<stats.lastWorldBoxCount
                      <<" lines="<<stats.lastWorldLineCount<<" extent="<<stats.swapchainWidth<<"x"<<stats.swapchainHeight<<"\n";
