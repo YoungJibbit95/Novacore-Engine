@@ -1,5 +1,12 @@
 # Recovery roadmap
 
+For Studio work, start with the owner's current plans in the project vault.
+Checkpoint 05 covers workspace input and character visibility. The next
+world-authoring slice is ordered selection with a single undoable group
+transaction. The Content Browser, modular construction tools and asset library
+share the existing placement path. The renderer work starts from a measured
+Nemisis scene and device baseline.
+
 Current production priorities are on the shared [studio board](../../../Nemisis/docs/recovery/studio/BOARD.md). It admits measured rendering, character, network and KCC improvements alongside existing recovery milestones. Keep NovaCore APIs reusable and prove engine changes in the standalone suite and an actual consumer.
 
 Work in bounded PRs. Historical status/feature lists are reference. See PROGRESS.md
