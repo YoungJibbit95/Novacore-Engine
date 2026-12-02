@@ -180,6 +180,65 @@ void testUnwalkableSlopeBlocksClimb() {
     expect(sweep.resolve.position.z < -1.35F, "controller does not climb through steep ramp");
     expect(!sweep.resolve.grounded || sweep.resolve.groundColliderId != "steep_ramp",
         "steep ramp is never selected as ground support");
+
+    query.startPosition = {-3.0F, 0.4F, 0.0F};
+    query.desiredDisplacement = {3.0F, 0.0F, 0.8F};
+    const auto sideEntry = world.sweepCharacter(query);
+    expect(sideEntry.hitColliderId == "steep_ramp" && sideEntry.hitNormal.z < -0.99F &&
+        sideEntry.resolve.position.z < 0.5F, "entering the steep ramp from its side clips uphill travel");
+
+    world.setImplicitBoundaryCollision(false);
+    expect(world.setColliderKinematics("steep_ramp", {0.0F, 5.0F, 0.0F}, {}),
+        "raised ramp fixture exists");
+    query.startPosition = {0.0F, 1.0F, 0.0F};
+    query.desiredDisplacement = {0.0F, -0.10F, 0.10F};
+    const auto underRamp = world.sweepCharacter(query);
+    expect(!underRamp.hit && near(underRamp.resolve.position.y, 0.90F) &&
+        near(underRamp.resolve.position.z, 0.10F), "travel beneath a raised slope clears its uphill face");
+}
+
+void testRaisedPlatformVerticalSweeps() {
+    using namespace novacore::physics;
+    PhysicsWorld world;
+    world.setImplicitBoundaryCollision(false);
+    world.addStaticCollider({"platform", SurfaceKind::Ledge, {0, 4.0F, 0}, {2, 0.1F, 2}, true});
+
+    CharacterSweepQuery query{};
+    query.startPosition = {0, 1.0F, 0};
+    query.radius = 0.42F;
+    query.height = 1.80F;
+    query.deltaSeconds = 1.0F / 60.0F;
+    query.enableStepUp = false;
+    query.enableGroundSnap = false;
+    query.desiredDisplacement = {0, -0.10F, 0};
+    for (int tick = 1; tick <= 2; ++tick) {
+        const auto fall = world.sweepCharacter(query);
+        traceSweep("below-platform", fall);
+        expect(!fall.hit && fall.sweepContacts.empty() && !fall.endedGrounded,
+            "falling below a platform has no contact or support");
+        expect(near(fall.resolve.position.y, 1.0F - 0.10F * tick),
+            "a platform overhead does not interrupt downward motion");
+        query.startPosition = fall.resolve.position;
+    }
+
+    query.startPosition.y = 2.0F;
+    query.desiredDisplacement.y = 0.20F;
+    const auto ceiling = world.sweepCharacter(query);
+    expect(ceiling.ceilingHit && ceiling.hitColliderId == "platform" &&
+        near(ceiling.firstHitFraction, 0.50F) && near(ceiling.hitNormal.y, -1.0F),
+        "a rising head contacts the platform underside");
+
+    query.startPosition.y = 4.30F;
+    query.desiredDisplacement.y = -0.40F;
+    query.enableGroundSnap = true;
+    const auto landing = world.sweepCharacter(query);
+    expect(landing.hit && near(landing.firstHitFraction, 0.50F) &&
+        near(landing.hitNormal.y, 1.0F) && landing.resolve.groundColliderId == "platform" &&
+        near(landing.resolve.position.y, 4.10F), "falling from above lands on the platform");
+    query.startPosition = landing.resolve.position;
+    const auto supported = world.sweepCharacter(query);
+    expect(supported.endedGrounded && supported.resolve.groundColliderId == "platform" &&
+        near(supported.resolve.position.y, 4.10F), "the following tick retains platform support");
 }
 
 void testMovingSupportIntegrationAndJumpInheritance() {
@@ -397,6 +456,7 @@ int main() {
     testRoundedCornerSweep();
     testStepClearanceAndTelemetry();
     testUnwalkableSlopeBlocksClimb();
+    testRaisedPlatformVerticalSweeps();
     testMovingSupportIntegrationAndJumpInheritance();
     testLandingSnapAndReplayDeterminism();
     testCoyoteTimeAndJumpBuffer();
