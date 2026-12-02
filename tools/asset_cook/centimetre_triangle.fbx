@@ -1,0 +1,16 @@
+; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+Objects: {
+    Geometry: 1, "Geometry::Triangle", "Mesh" {
+        Vertices: *9 { a: 0,0,0,100,0,0,0,100,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+    }
+    Model: 2, "Model::Triangle", "Mesh" { Version: 232 }
+}
+Connections: {
+    C: "OO",1,2
+    C: "OO",2,0
+}

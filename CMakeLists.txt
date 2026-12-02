@@ -180,6 +180,7 @@ include(cmake/Physics.cmake)
 
 include(cmake/Tests.cmake)
 include(cmake/PhysicsTechnology.cmake)
+include(cmake/AssetTechnology.cmake)
 
 include(CMakePackageConfigHelpers)
 install(FILES third_party/stb/LICENSE third_party/stb/README.md DESTINATION share/Novacore/licenses/stb)

@@ -1,0 +1,51 @@
+name: Offline FBX contract
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/asset-cook.yml"
+      - "cmake/AssetTechnology.cmake"
+      - "tools/asset_cook/**"
+      - "CMakeLists.txt"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/asset-cook.yml"
+      - "cmake/AssetTechnology.cmake"
+      - "tools/asset_cook/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: FBX ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            preset: ci-headless-linux
+          - os: windows-2022
+            preset: ci-headless-windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ufbx/ufbx
+          ref: 26a482ae66871d7de36eb722aa060bce95bce274
+          path: .ufbx-source
+          sparse-checkout: |
+            /ufbx.c
+            /ufbx.h
+            /LICENSE
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: cmake --preset ${{ matrix.preset }} -DNOVACORE_BUILD_FBX_INSPECTOR=ON "-DNOVACORE_UFBX_SOURCE_DIR=${{ github.workspace }}/.ufbx-source"
+      - run: cmake --build --preset ${{ matrix.preset }} --target novacore_fbx_inspect --parallel 2
+      - run: ctest --preset ${{ matrix.preset }} -R novacore_fbx --no-tests=error --output-on-failure
