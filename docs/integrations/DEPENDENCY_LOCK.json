@@ -1,0 +1,564 @@
+{
+  "schema_version": 1,
+  "technologies": [
+    {
+      "technology": "acl",
+      "category": "research reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/nfrechette/acl",
+      "pinned_revision": "4415533300d99a12e220f0458c3b4ac9168e8517",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE": "f706403ad318029b593c6acdfc98d3ba8dbdf501e61e466bc417ed68af11599e"
+      },
+      "local_path": "external:acl",
+      "integration_status": "TESTED",
+      "owning_team": "animation",
+      "integration_contract": "research/acl/README.md",
+      "build_status": "compiled independent comparison against pinned RTM",
+      "runtime_status": "isolated CPU benchmark only",
+      "test_status": "423 matched poses; full precision meets 1 mm; variable compression exceeds tolerance",
+      "blocking_issues": [],
+      "next_actions": [
+        "Compare bytes, p95 seek time and angular error for identical Ozz cooked clips."
+      ],
+      "transitive_revisions": {
+        "rtm": "d333385e302686529fc2e981e8ba64249554040d"
+      }
+    },
+    {
+      "technology": "Esoterica",
+      "category": "research reference",
+      "priority": "P1",
+      "source_repository": "https://github.com/BobbyAnguelov/Esoterica",
+      "pinned_revision": "c99a946d4e284ee072cfe8f923f4177442801135",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE.md": "770f79071b00fa44c6b27251e8571d9f1d00f655c65bf8cfff3bfdfac84a6af5"
+      },
+      "local_path": "external:Esoterica",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "animation",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Prototype a typed state transition in Studio using existing clip handles."
+      ]
+    },
+    {
+      "technology": "eely",
+      "category": "research reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/skiriushichev/eely",
+      "pinned_revision": "f612739b7cba156746b7ad0cc4d35e7318860c3f",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE": "338da567831cb21413e3fd93954d98a2409f1ad65e85bf665f81e7bda94c1280"
+      },
+      "local_path": "external:eely",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "animation",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Test a two-clip blend graph with independent per-actor player state."
+      ]
+    },
+    {
+      "technology": "Motion-Matching",
+      "category": "research reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/orangeduck/Motion-Matching",
+      "pinned_revision": "57b7250e0d34a4e456a34d47e24c2f05fdcc711e",
+      "license": "MIT (code); dataset rights require separate review",
+      "license_files": {
+        "LICENSE": "b365a56d8b82ef890d1934e1e5ec9d60880b0a8f21819a7cd136bde99d24dae0"
+      },
+      "local_path": "external:Motion-Matching",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "animation",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Replay a recorded trajectory on a remote visual skeleton."
+      ]
+    },
+    {
+      "technology": "mesh2motion-app",
+      "category": "offline authoring tool",
+      "priority": "P1",
+      "source_repository": "https://github.com/Mesh2Motion/mesh2motion-app",
+      "pinned_revision": "342da14956893dab0d2a4687588c2ce09f423e01",
+      "license": "MIT (code); CC0-1.0 (designated art)",
+      "license_files": {
+        "LICENSE-CC0.MD": "52fec1c484df708c16b4c27b2bf0d7f0d3994105c57adc4b9e6f95bcfd9de65f",
+        "LICENSE-MIT.MD": "a40dbdb297466562778a58864f075415c1414778a19176bd85091d0434094b1d"
+      },
+      "local_path": "external:mesh2motion-app",
+      "integration_status": "TESTED",
+      "owning_team": "authoring",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "locked npm dependencies installed and production Vite dist built",
+      "runtime_status": "locally served Create editor in private browser",
+      "test_status": "147/147 upstream tests; four HTTP resources; editor rendered canvas, 35 buttons and two file inputs",
+      "blocking_issues": [],
+      "next_actions": [
+        "Export an owner-approved character and verify skeleton, weights and GLB round trip."
+      ]
+    },
+    {
+      "technology": "WickedEngine",
+      "category": "research reference",
+      "priority": "P0",
+      "source_repository": "https://github.com/turanszkij/WickedEngine",
+      "pinned_revision": "accaa68f838f95ec4b381f877cc86fcee9f4b60b",
+      "license": "MIT; bundled components listed separately",
+      "license_files": {
+        "LICENSE.txt": "5c48360ddec789b6333413d2e52a1f3b45174dfd9f8d8575c78dc64a6d877f9f",
+        "third_party_software.txt": "9027b5109268337ae2461f0d99f03ed186e1f30f320dca5ac321cb4dbddb67e7"
+      },
+      "local_path": "external:WickedEngine",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "rendering",
+      "integration_contract": "research/RENDERING.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Profile tiled lighting on identical dense Nysa cameras."
+      ]
+    },
+    {
+      "technology": "filament",
+      "category": "isolated renderer prototype",
+      "priority": "P1",
+      "source_repository": "https://github.com/google/filament",
+      "pinned_revision": "22c5385ad79d62893d2c49b8fa9b2c0f9112b1cc",
+      "license": "Apache-2.0; third-party notices apply",
+      "license_files": {
+        "LICENSE": "02d70b593dd8e9355dd8e1ca8d13c303bee5bcaf3065b66ff6e4f534e1e6a2c1"
+      },
+      "local_path": "external:filament",
+      "integration_status": "GPU_VALIDATED",
+      "owning_team": "rendering",
+      "integration_contract": "research/RENDERING.md",
+      "build_status": "verified upstream Windows SDK",
+      "runtime_status": "isolated Vulkan viewer; native NVIDIA driver",
+      "test_status": "Nysa spectrometer TIFF verified; matched renderer timing open",
+      "blocking_issues": [],
+      "next_actions": [
+        "Capture matched camera, IBL, tone mapping and timings with native Vulkan."
+      ],
+      "version": "v1.81.0",
+      "binary_sha256": "c0181617a3056501fe9c987d1de99c9f112a5b27db3f8a155821eb613b25010e"
+    },
+    {
+      "technology": "FidelityFX-CACAO",
+      "category": "research reference",
+      "priority": "P1",
+      "source_repository": "https://github.com/GPUOpen-Effects/FidelityFX-CACAO",
+      "pinned_revision": "0ddca95e6714727a252ead345591ca8f2598f261",
+      "license": "MIT; bundled sample notices apply",
+      "license_files": {
+        "license.txt": "1bed2f55030780f264c71e69ce14734e50c60f4d36bbb9c20ef1c98df451d7d8",
+        "NOTICES.txt": "326e389fe0f4767e0d7a0bb3ee6014c6adfa1eae64d7db56ad9ed3af53ad5c9e"
+      },
+      "local_path": "external:FidelityFX-CACAO",
+      "integration_status": "BUILT",
+      "owning_team": "rendering",
+      "integration_contract": "research/RENDERING.md",
+      "build_status": "five DXC SPIR-V stages",
+      "runtime_status": "not dispatched",
+      "test_status": "spirv-val Vulkan 1.1 passed for all five",
+      "blocking_issues": [],
+      "next_actions": [
+        "Bind validated SPIR-V to resolved depth and compare AO and GPU duration."
+      ]
+    },
+    {
+      "technology": "FidelityFX-FSR2",
+      "category": "research reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/GPUOpen-Effects/FidelityFX-FSR2",
+      "pinned_revision": "1680d1edd5c034f88ebbbb793d8b88f8842cf804",
+      "license": "MIT (FSR 2.2); component notices apply",
+      "license_files": {
+        "LICENSE.txt": "6a12d0fdb5410839473f80b5395cf9493e8c007f76faed9f3fa41ab2f273803e"
+      },
+      "local_path": "external:FidelityFX-FSR2",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "rendering",
+      "integration_contract": "research/RENDERING.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Validate motion-vector units, jitter and history reset at a camera cut."
+      ]
+    },
+    {
+      "technology": "FidelityFX-SDK",
+      "category": "research reference",
+      "priority": "P1",
+      "source_repository": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+      "pinned_revision": "7539ae8b6568ad29ed78a753404351daf3b5cca7",
+      "license": "AMD redistribution terms with file-specific permissive exceptions",
+      "license_files": {
+        "docs/license.md": "410f9c138e766e846acf2dc93db768198def0293a017d7e3296815b451688dbe",
+        "Kits/FidelityFX/docs/license.md": "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb",
+        "3rdpartynotice.md": "3b69b1a1011622557a81b55a9a211dd797d01b8160924a5ec51b4c3432d33a4f"
+      },
+      "local_path": "external:FidelityFX-SDK",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "rendering",
+      "integration_contract": "research/RENDERING.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Select one compatible Vulkan component and record its specific license before redistribution."
+      ]
+    },
+    {
+      "technology": "NRD",
+      "category": "research reference",
+      "priority": "P3",
+      "source_repository": "https://github.com/NVIDIA-RTX/NRD",
+      "pinned_revision": "5a28bc77a81d47915c87a6e883559926730733ab",
+      "license": "NVIDIA RTX SDKs License",
+      "license_files": {
+        "LICENSE.txt": "0f74d24da3082b666de48eea9ec7ff835657575a71576281e383901f3d7c08c2"
+      },
+      "local_path": "external:NRD",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "rendering",
+      "integration_contract": "research/RENDERING.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Revisit with noisy radiance, surface normals/roughness, view Z and motion vectors."
+      ]
+    },
+    {
+      "technology": "NVRHI",
+      "category": "research reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/NVIDIA-RTX/NVRHI",
+      "pinned_revision": "648f745142a929a1a61c91799a3be1f6969bbcf8",
+      "license": "MIT; see ThirdPartyLicenses.txt",
+      "license_files": {
+        "LICENSE.txt": "25179dae1293243f83e3c1293bd8c13dbbac4dd544f51a40a2dbb7c7cfd6e18a",
+        "ThirdPartyLicenses.txt": "e06ffb8e3ee3dc9d655e0595783a8da22adca966acb0d1c3ac43ec4514f71a9e"
+      },
+      "local_path": "external:NVRHI",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "rendering",
+      "integration_contract": "research/RENDERING.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Compare one resource lifetime trace against native deferred release."
+      ]
+    },
+    {
+      "technology": "impeccable",
+      "category": "development workflow reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/pbakaus/impeccable",
+      "pinned_revision": "b5394650b94dbf5e6d03baa8765070bff6aa8d86",
+      "license": "Apache-2.0; NOTICE.md",
+      "license_files": {
+        "LICENSE": "02bb8c3b4e70190e3986c0404ad2fd8d639b4f534252d82379cc1b502b6d1812",
+        "NOTICE.md": "01bf53e5d24d64e19e9e1c33b24c37cef0d314323df7bf678c6ba22d4528a115"
+      },
+      "local_path": "external:impeccable",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "studio-tools",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Apply existing native UI review to a real inspector capture."
+      ]
+    },
+    {
+      "technology": "apple-design-skill",
+      "category": "development workflow reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/dickwu/apple-design-skill",
+      "pinned_revision": "ab027f02f51572fcf494cbc182dd26b888a1d2bd",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE": "6c57f1c4a59df247a04182c9d95a45d8e040cf6995b44f1eb51d92a02ca47365"
+      },
+      "local_path": "external:apple-design-skill",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "studio-tools",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Review focus, hierarchy and drag feedback in the native asset browser."
+      ]
+    },
+    {
+      "technology": "ECC",
+      "category": "development workflow reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/affaan-m/ECC",
+      "pinned_revision": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE": "326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2"
+      },
+      "local_path": "external:ECC",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "studio-tools",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Retain the studio verification loop and test one clean SDK consumer."
+      ]
+    },
+    {
+      "technology": "ozz-animation",
+      "category": "optional backend",
+      "priority": "P0",
+      "source_repository": "https://github.com/guillaumeblanc/ozz-animation",
+      "pinned_revision": "744eb9d99f606eda849acb0b1204f7a3dc20bca1",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE.md": "3ddd93e9888fe70b9d61675ceb1c4278a579dc67171678f015de114efe815852"
+      },
+      "local_path": "workspace:recovery/playtest-nov/fp/focused-build/_deps/ozz-src",
+      "integration_status": "GPU_VALIDATED",
+      "owning_team": "animation",
+      "integration_contract": "contracts/animation-rigging.md",
+      "build_status": "compiled optional installed static adapter",
+      "runtime_status": "opt-in CPU pose evaluation; GPU witness; existing game selects native sampler",
+      "test_status": "CPU/SDK contracts plus native Vulkan compute readback of 134 skinned vertices; worst position difference 0.00006591",
+      "blocking_issues": [],
+      "next_actions": [
+        "Compare CPU palettes for sparse rotations and scale extremes."
+      ],
+      "version": "v0.17.0",
+      "source_archive_sha256": "a29a8a014b571487d9a6dabebeed57627fc19bf1f0ebf531b0c76384840c3b74"
+    },
+    {
+      "technology": "JoltPhysics",
+      "category": "optional backend",
+      "priority": "P0",
+      "source_repository": "https://github.com/jrouwe/JoltPhysics",
+      "pinned_revision": "e77f175595e64cb44218cc9d9d56fc365ad0e36a",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE": "800abe35d64ad9defd636ff1ee8c961e06f0ebca3ef8d10083e8aa0e8ef86ac3"
+      },
+      "local_path": "workspace:recovery/phase5/jolt-5.6.0",
+      "integration_status": "TESTED",
+      "owning_team": "movement",
+      "integration_contract": "contracts/physics-memory.md",
+      "build_status": "compiled optional CPU engine and comparison",
+      "runtime_status": "opt-in rigid bodies; CharacterVirtual test only",
+      "test_status": "3 physics and 3 consumer contracts; curb difference",
+      "blocking_issues": [
+        "CharacterVirtual endpoint differs by 13.5 cm on 32 cm curb after 60 ticks."
+      ],
+      "next_actions": [
+        "Compare curb contact ticks before changing movement policy."
+      ],
+      "version": "v5.6.0"
+    },
+    {
+      "technology": "meshoptimizer",
+      "category": "offline cooking dependency",
+      "priority": "P0",
+      "source_repository": "https://github.com/zeux/meshoptimizer",
+      "pinned_revision": "b22872835dbabc56a6e4a366ea9917f62b7daf1a",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE.md": "f03037ca7bad1e3eb7f4a63fa6084a8baabd5ba30d3c239a9a7f35705d873e26"
+      },
+      "local_path": "vcpkg:buildtrees/meshoptimizer/src/v1.1.1-279452dd4a.clean",
+      "integration_status": "TESTED",
+      "owning_team": "asset production",
+      "integration_contract": "contracts/asset-cooking.md",
+      "build_status": "offline tool available",
+      "runtime_status": "offline cook only",
+      "test_status": "cache reorder preserves oriented triangles on production mesh",
+      "blocking_issues": [],
+      "next_actions": [
+        "Profile the same mesh before and after the cache cook."
+      ],
+      "version": "v1.1.1",
+      "vcpkg_archive_sha512": "df771578407b661890590a0116d4d3375c0e65d1b2e71def151a9c3790cbe2b2a40aa21c6f23ff264aeaf837dee6e039f1c990fbbb6f34764f7410fbef4f9509"
+    },
+    {
+      "technology": "VulkanMemoryAllocator",
+      "category": "optional backend",
+      "priority": "P0",
+      "source_repository": "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator",
+      "pinned_revision": "3aa921224c154a0d2c43912bc88e1c42ce1f7607",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE.txt": "52df2c03d6cfc9ffec13c9d3626c530fc9ce0cbe41d5ea3d10cd46edeb1aeb38"
+      },
+      "local_path": "vcpkg:buildtrees/vulkan-memory-allocator/src/v3.4.0-141324f130.clean",
+      "integration_status": "GPU_VALIDATED",
+      "owning_team": "rendering",
+      "integration_contract": "contracts/physics-memory.md",
+      "build_status": "compiled standalone VMA device probe",
+      "runtime_status": "opt-in bounded uploader staging cache; oversized transfers use native fallback",
+      "test_status": "physical RTX 3070 Ti allocator + byte readback; 24 repeated transfers; cache growth and release",
+      "blocking_issues": [],
+      "next_actions": [
+        "Compare the game route and validate device-loss recovery before changing the default."
+      ],
+      "version": "v3.4.0",
+      "staging_contract": "contracts/vma-staging.md"
+    },
+    {
+      "technology": "KTX-Software",
+      "category": "offline cooking dependency",
+      "priority": "P0",
+      "source_repository": "https://github.com/KhronosGroup/KTX-Software",
+      "pinned_revision": "4d6fc70eaf62ad0558e63e8d97eb9766118327a6",
+      "license": "Apache-2.0 and bundled licenses",
+      "license_files": {
+        "LICENSE.md": "0f92b4ce771585dfebc963ede074a30b4431b9e327911db44097d83ccf372128"
+      },
+      "local_path": "external:KTX-Software",
+      "integration_status": "TESTED",
+      "owning_team": "asset production",
+      "integration_contract": "contracts/asset-cooking.md",
+      "build_status": "offline tool available",
+      "runtime_status": "offline cook only",
+      "test_status": "real PNG to UASTC KTX2 mip chain",
+      "blocking_issues": [],
+      "next_actions": [
+        "Measure transcode format support and resident mip bytes on the target device."
+      ],
+      "version": "v4.4.2"
+    },
+    {
+      "technology": "MaterialX",
+      "category": "offline cooking dependency",
+      "priority": "P0",
+      "source_repository": "https://github.com/AcademySoftwareFoundation/MaterialX",
+      "pinned_revision": "7b64921ef1d42f2d57871e9d2c43dc11f041f26b",
+      "license": "Apache-2.0",
+      "license_files": {
+        "LICENSE": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+      },
+      "local_path": "external:MaterialX",
+      "integration_status": "TESTED",
+      "owning_team": "studio materials",
+      "integration_contract": "contracts/asset-cooking.md",
+      "build_status": "offline tool available",
+      "runtime_status": "offline cook only",
+      "test_status": "standard_surface cooked to Vulkan GLSL and SPIR-V",
+      "blocking_issues": [],
+      "next_actions": [
+        "Reflect descriptor bindings and compare a textured preview with native PBR."
+      ],
+      "version": "v1.39.5"
+    },
+    {
+      "technology": "ufbx",
+      "category": "offline cooking dependency",
+      "priority": "P1",
+      "source_repository": "https://github.com/ufbx/ufbx",
+      "pinned_revision": "26a482ae66871d7de36eb722aa060bce95bce274",
+      "license": "MIT OR Unlicense",
+      "license_files": {
+        "LICENSE": "0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391"
+      },
+      "local_path": "external:ufbx",
+      "integration_status": "TESTED",
+      "owning_team": "asset production",
+      "integration_contract": "contracts/asset-cooking.md",
+      "build_status": "offline tool available",
+      "runtime_status": "offline cook only",
+      "test_status": "FBX scene inspector and weighted FBX to GLB round trip",
+      "blocking_issues": [],
+      "next_actions": [
+        "Compare a skinned FBX and GLB including axes, units and bind transforms."
+      ],
+      "version": "v0.23.1"
+    },
+    {
+      "technology": "Claude-Code-Game-Studios",
+      "category": "development workflow reference",
+      "priority": "P2",
+      "source_repository": "https://github.com/Donchitos/Claude-Code-Game-Studios",
+      "pinned_revision": "abc0de79d6ceb0b5d7aa693945849b3937afbe6a",
+      "license": "MIT",
+      "license_files": {
+        "LICENSE": "6ecc068715c0edffc4bc21e5dca450803e0a45af145f72221da23d14e7588359"
+      },
+      "local_path": "workspace:recovery/studio-source-audit-20261127/Donchitos--Claude-Code-Game-Studios/abc0de79d6ceb0b5d7aa693945849b3937afbe6a",
+      "integration_status": "REFERENCE_ONLY",
+      "owning_team": "studio-tools",
+      "integration_contract": "handoffs/TEAMS.md",
+      "build_status": "not run",
+      "runtime_status": "not run",
+      "test_status": "not run",
+      "blocking_issues": [],
+      "next_actions": [
+        "Use the canonical studio roster and its file ownership rules."
+      ]
+    },
+    {
+      "technology": "Blender Rigify",
+      "category": "offline authoring tool",
+      "priority": "P0",
+      "source_repository": "https://github.com/blender/blender",
+      "pinned_revision": "adfe2921d5f3c0fe699149bcd9bc347543bbd82e",
+      "version": "Blender 5.1.0; Rigify 0.6.10",
+      "license": "GPL-2.0-or-later (bundled addon)",
+      "license_files": {
+        "__init__.py": "a7bce040f608320703354a3d7903ea8170b523daeaaf248beee54d42ddd8f4df"
+      },
+      "local_path": "workspace:recovery/tools/blender-5.1.0-portable/blender-5.1.0-windows-x64/5.1/scripts/addons_core/rigify",
+      "integration_status": "TESTED",
+      "owning_team": "animation and rigging",
+      "integration_contract": "contracts/animation-rigging.md",
+      "build_status": "installed upstream portable executable",
+      "runtime_status": "offline authoring only",
+      "test_status": "headless FP and humanoid templates; socket movement and weighted GLB bake",
+      "blocking_issues": [
+        "Production character deformation and artist review remain open."
+      ],
+      "next_actions": [
+        "Verify a production attachment clip after GLB reimport."
+      ],
+      "metarig_sha256": "5a73068517140a179750be019b2821e6570d98daa0a1409584cacda012ad1958"
+    }
+  ],
+  "vcpkg_checkout": "9432c416e5c543eded0b4df35a4d347b2e669208",
+  "engine_baseline": "a9ff13870e1cbdc722fc78eaa08a3e3e5fe53639",
+  "game_baseline": "8b9424f46c6aaca748d391e801f8b934c555b1d7"
+}

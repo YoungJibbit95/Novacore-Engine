@@ -1,0 +1,16 @@
+# Adoption gates by subsystem
+
+| Subsystem | Validated scope | Work that requires a separate acceptance |
+|---|---|---|
+| Animation | Runtime clip cooking, compression, per-actor sampling, standard/additive poses, local-to-model, aim and two-bone IK; actual FP GLBs and GPU skinning witness | Choose the backend for a playable actor, persist a versioned cooked archive and invalidate it on source/skeleton changes. Preserve event tracks, reentrant graph state and native fallback. |
+| Rigging | Editable humanoid and FP controls, fingers and anchors, deform-only skeleton and verified GLB baking | Weight and approve a production character through sprint, grip, aim and interruption. Mesh2Motion art, imports and exported actions require asset-specific provenance. |
+| Import | Unit-aware FBX inspection, bounded FBX→GLB conversion and actual NovaCore GLB validation | Extend only for supported curve, material, bind-pose and morph features. Validate axis/units once and keep old catalog IDs on recook. |
+| Physics | Optional rigid bodies and queries, contacts/sensors, identical-input CharacterVirtual routes against the existing KCC | Moving-platform and slope equivalence, specific joint/constraint/ragdoll authoring, physics debug rendering and network reconciliation require fixtures and a consumer. Correct the measured curb discrepancy before any KCC adoption. |
+| Geometry | Opt-in static GLB cache reorder; production-mesh simulation recorded | Benchmark vertex fetch, overdraw and simplification independently; skinned seams and influence changes need deformation checks. Meshlets, geometry codecs and streaming require native draw/decode consumers. |
+| Memory | VMA allocation and budget probe, opt-in bounded staging with real readback, fence retirement and cache growth | Port additional buffer/image owners individually with destruction-order tests; exercise device loss and memory pressure. |
+| Textures | PNG→KTX2 UASTC mip chain, independent decode/transcode validation | Select a supported device format, upload and stream mips through the material registry, check per-device residency and visible texture quality. |
+| Materials | Offline MaterialX standard_surface graph → generated Vulkan shader stages and SPIR-V | Reflect uniform and sampler layout against engine descriptor sets, bind textures, preview at runtime, serialize an edited graph and verify save/reopen/undo. |
+| Alternative graphics | Filament isolated GLB preview; Wicked per-pass candidates; CACAO SPIR-V; FSR2, SDK, NRD and NVRHI reference trees | Execute an AO pass with real depth and normals; prove motion vectors before temporal upscaling. GI, SSR, volumetrics and GPU-driven culling require individual measured routes. |
+| Studio and QA | Real asset-cooker entry points, canonical roster and independent contract tests; Windows/Linux CI for enabled native targets | Port only one approved visual workspace at a time. Repeat hardware, accessibility and performance tests for the actual editor action and selected game workload. |
+
+The full editor suite, reference engines, asset libraries and experimental backends are separate owner-directed packages. The [team handoff](handoffs/TEAMS.md) names the next observable test for each department.
