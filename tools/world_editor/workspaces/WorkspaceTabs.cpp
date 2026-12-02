@@ -24,6 +24,12 @@ void drawWorkspaceTabs(WorkspaceState& workspace,StudioPanelState& probes,bool e
                 if (open) {
                     if (!workspace.initialSelection) (void)workspace.select(item.id,!enabled);
                     ImGui::EndTabItem();
+                } else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+                    // ImGui's overlap-aware tab needs a prior hover frame for
+                    // its normal press. These fixed tabs have no close or
+                    // reorder controls. Accept a move and press in one frame,
+                    // still using the item's hit, popup and disabled checks.
+                    ImGui::TabBarQueueFocus(ImGui::GetCurrentTabBar(),item.label.data());
                 }
             }
             showPlan=ImGui::TabItemButton("Planned workspaces",ImGuiTabItemFlags_Trailing);
