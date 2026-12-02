@@ -1,9 +1,13 @@
 #include "assets/AssetBrowser.hpp"
 #include "novacore/assets/GltfDocument.hpp"
+#include "novacore/assets/GltfMetadata.hpp"
+#include "novacore/io/FileSystem.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <system_error>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace novacore::editor {
@@ -30,6 +34,55 @@ std::optional<std::filesystem::path> regularUnderRoot(const std::filesystem::pat
     const auto size=std::filesystem::file_size(resolved,ec);
     if (ec||size==0||size>limit) { error="File empty, unreadable or exceeds preview limit"; return {}; }
     return resolved;
+}
+
+std::optional<std::string> applyCharacterVisibility(const std::filesystem::path& root,
+    const assets::AssetRecord& record,assets::GltfMeshData& mesh) {
+    const auto sidecar=root/assets::metadataPathForCookedAsset(record);
+    std::error_code ec;
+    const auto status=std::filesystem::symlink_status(sidecar,ec);
+    if (ec==std::errc::no_such_file_or_directory||
+        (!ec&&status.type()==std::filesystem::file_type::not_found)) return {};
+    if (ec) return "Cannot inspect character preview metadata: "+ec.message();
+    std::string error;
+    const auto path=regularUnderRoot(root,sidecar,manifestLimit,error);
+    if (!path) return error;
+    const auto file=io::readTextFile(*path);
+    if (!file) return "Cannot read character preview metadata";
+    core::ConfigDocument metadata;
+    const auto result=core::parseJsonConfig(file->text,metadata);
+    if (!result.ok()) return "Invalid character preview metadata: "+result.errors.front().message;
+    const auto fieldCount=static_cast<std::size_t>(std::ranges::count_if(metadata.values(),[](const auto& entry) {
+        return entry.first.starts_with("preview_hidden_nodes.");
+    }));
+    if (metadata.contains("preview_hidden_nodes")) return "preview_hidden_nodes must be a list of mesh-node names";
+    if (!fieldCount) return {};
+    if (metadata.stringOr("id","")!=record.id||std::filesystem::path(metadata.stringOr("export",""))!=record.cookedPath)
+        return "Character preview metadata does not match the catalog asset";
+
+    std::unordered_map<std::string,bool> guides;
+    for (std::size_t index=0;index<fieldCount;++index) {
+        const auto name=metadata.stringValue("preview_hidden_nodes."+std::to_string(index));
+        if (!name||name->empty()||!guides.emplace(*name,false).second)
+            return "Expected distinct mesh-node names in preview_hidden_nodes";
+    }
+    // Match node instances, not mesh indices. Visible rigid or skinned
+    // nodes may share a mesh with a helper.
+    std::unordered_set<std::size_t> hidden;
+    for (const auto& node:mesh.nodes) {
+        const auto guide=guides.find(node.name);
+        if (guide==guides.end()||node.meshIndex<0) continue;
+        if (guide->second) return "Ambiguous character preview guide name: "+node.name;
+        guide->second=true;
+        hidden.insert(node.nodeIndex);
+    }
+    for (const auto& [name,found]:guides)
+        if (!found) return "Missing character preview guide mesh: "+name;
+    std::erase_if(mesh.primitives,[&hidden](const auto& primitive) {
+        return primitive.nodeIndex>=0&&hidden.contains(static_cast<std::size_t>(primitive.nodeIndex));
+    });
+    if (mesh.primitives.empty()) return "Character preview guides hide all geometry";
+    return {};
 }
 }
 std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manifest,
@@ -95,6 +148,7 @@ std::optional<std::string> AssetBrowser::loadCharacterPreview(std::string_view i
         return "Character preview currently requires exactly one imported skin";
     if (candidate.primitives.empty()||candidate.vertexCount()>500000||candidate.indexCount()>1500000)
         return "Character geometry empty or exceeds preview limit";
+    if (auto visibilityError=applyCharacterVisibility(root_,*record,candidate)) return visibilityError;
     mesh=std::move(candidate);
     return {};
 }
