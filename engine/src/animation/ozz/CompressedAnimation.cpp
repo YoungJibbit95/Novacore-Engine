@@ -90,11 +90,34 @@ bool scaleRepresentable(math::Vec3 v) {
            std::abs(v.z) >= minHalfMagnitude && representable(v);
 }
 
+template <class Keys>
+bool cookVector(const Vec3Track* source, math::Vec3 bind, bool scale, Keys& dest, Vec3Track& retained) {
+    // Translation/scale roundoff on large transforms can magnify down the hierarchy.
+    constexpr float maxKeyError = 0.001F;
+    bool useNative = source && source->interpolation == InterpolationMode::Step;
+    auto inspect = [&](math::Vec3 value) {
+        if (!(scale ? scaleRepresentable(value) : representable(value))) return false;
+        for (const float v : {value.x, value.y, value.z}) {
+            if (std::abs(v - ozz::math::HalfToFloat(ozz::math::FloatToHalf(v))) > maxKeyError) useNative = true;
+        }
+        return true;
+    };
+    if (source && !source->keys.empty()) {
+        for (const auto& key : source->keys) if (!inspect(key.value)) return false;
+    } else if (!inspect(bind)) {
+        return false;
+    }
+    if (!useNative) return copyChannel(source, bind, dest);
+    if (source && !source->keys.empty()) retained = *source;
+    else retained.keys.push_back({0, bind});
+    dest.push_back({0, convert(scale ? math::Vec3{1, 1, 1} : math::Vec3{})});
+    return true;
+}
 } // namespace
 
 struct CompressedAnimation::Data {
     ozz::unique_ptr<ozz::animation::Animation> animation;
-    std::vector<JointTrack> steps;
+    std::vector<JointTrack> nativeChannels;
 };
 
 ValidationResult CompressedAnimation::cook(const Skeleton& skeleton, const AnimationClip& source) {
@@ -113,25 +136,17 @@ ValidationResult CompressedAnimation::cook(const Skeleton& skeleton, const Anima
     for (const auto& track : source.tracks) tracks[track.joint] = &track;
     for (std::size_t i = 0; i < raw.tracks.size(); ++i) {
         const auto* track = tracks[i];
-        if (track) {
-            JointTrack steps(track->joint);
-            if (track->translation.interpolation == InterpolationMode::Step) steps.translation = track->translation;
-            if (track->rotation.interpolation == InterpolationMode::Step) steps.rotation = track->rotation;
-            if (track->scale.interpolation == InterpolationMode::Step) steps.scale = track->scale;
-            if (!steps.empty()) data->steps.push_back(std::move(steps));
-        }
         const auto& bind = skeleton.joints[i].bindLocal;
         auto& dst = raw.tracks[i];
-        const auto* scales = track ? &track->scale : nullptr;
-        const bool scaleRange = scales && !scales->keys.empty()
-            ? std::ranges::all_of(scales->keys, [](const Vec3Key& key) { return scaleRepresentable(key.value); })
-            : scaleRepresentable(bind.scale);
-        if (!scaleRange || !copyChannel(track ? &track->translation : nullptr, bind.translation, dst.translations) ||
+        JointTrack retained(static_cast<JointIndex>(i));
+        if (track && track->rotation.interpolation == InterpolationMode::Step) retained.rotation = track->rotation;
+        if (!cookVector(track ? &track->translation : nullptr, bind.translation, false, dst.translations, retained.translation) ||
             !copyRotations(track ? &track->rotation : nullptr, bind.rotation, dst.rotations) ||
-            !copyChannel(track ? &track->scale : nullptr, bind.scale, dst.scales)) {
+            !cookVector(track ? &track->scale : nullptr, bind.scale, true, dst.scales, retained.scale)) {
             result.addError("tracks[" + std::to_string(i) + "]", "unsupported interpolation or compressed value range");
             return result;
         }
+        if (!retained.empty()) data->nativeChannels.push_back(std::move(retained));
     }
     data->animation = ozz::animation::offline::AnimationBuilder{}(raw);
     if (!data->animation) {
@@ -144,8 +159,8 @@ ValidationResult CompressedAnimation::cook(const Skeleton& skeleton, const Anima
 
 std::size_t CompressedAnimation::runtimeBytes() const {
     if (!data_) return 0;
-    auto bytes = data_->animation->size() + data_->steps.capacity() * sizeof(JointTrack);
-    for (const auto& track : data_->steps) {
+    auto bytes = data_->animation->size() + data_->nativeChannels.capacity() * sizeof(JointTrack);
+    for (const auto& track : data_->nativeChannels) {
         bytes += (track.translation.keys.capacity() + track.scale.keys.capacity()) * sizeof(Vec3Key);
         bytes += track.rotation.keys.capacity() * sizeof(QuatKey);
     }
@@ -182,7 +197,7 @@ bool CompressedAnimationSampler::sample(float seconds, WrapMode wrap, LocalPose&
         ozz_detail::unpack(group, joints);
         remaining = remaining.subspan(joints.size());
     }
-    for (const auto& track : state_->data->steps) {
+    for (const auto& track : state_->data->nativeChannels) {
         auto& joint = output.joints[track.joint];
         if (!track.translation.keys.empty()) joint.translation = sampleVec3Track(track.translation, time, joint.translation);
         if (!track.rotation.keys.empty()) joint.rotation = sampleQuatTrack(track.rotation, time, joint.rotation);

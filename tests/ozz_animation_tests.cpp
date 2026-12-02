@@ -88,6 +88,12 @@ bool checkRotationAndScaleLimits() {
         const auto error = rotate(native.joints[0].rotation, direction) - rotate(sampled.joints[0].rotation, direction);
         if (error.lengthSquared() > 0.000004F) return failure(__LINE__);
     }
+    constexpr float longScale = 24.243231F;
+    clip.tracks[0].scale.keys = {{0, {1, longScale, 1}}};
+    if (!packed.cook(skeleton, clip).valid()) return failure(__LINE__);
+    CompressedAnimationSampler scaled(packed);
+    LocalPose exact;
+    if (!scaled.sample(0, WrapMode::Clamp, exact) || exact.joints[0].scale.y != longScale) return failure(__LINE__);
     clip.tracks[0].scale.keys = {{0, {1, 2e-8F, 1}}};
     return !packed.cook(skeleton, clip).valid();
 }
