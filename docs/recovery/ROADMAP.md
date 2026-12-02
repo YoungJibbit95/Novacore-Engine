@@ -1,11 +1,12 @@
 # Recovery roadmap
 
-For Studio work, start with the owner's current plans in the project vault.
-Checkpoint 05 covers workspace input and character visibility. The next
-world-authoring slice is ordered selection with a single undoable group
-transaction. The Content Browser, modular construction tools and asset library
-share the existing placement path. The renderer work starts from a measured
-Nemisis scene and device baseline.
+The five-workspace native Studio shell is integrated in
+[engine #108](https://github.com/YoungJibbit95/Novacore-Engine/pull/108).
+The next World task is ordered multi-selection with one group undo. For the
+owner's Content Browser plan, the Nysa instrument already supports lookup
+and live inspection. The next visual step is a thumbnail grid built from
+real, bounded asset previews. The remaining five reference workspaces each
+have an authoring acceptance scenario in the vault.
 
 Current production priorities are on the shared [studio board](../../../Nemisis/docs/recovery/studio/BOARD.md). It admits measured rendering, character, network and KCC improvements alongside existing recovery milestones. Keep NovaCore APIs reusable and prove engine changes in the standalone suite and an actual consumer.
 

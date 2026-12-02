@@ -1,5 +1,25 @@
 # Recovery progress
 
+## Native reference shell and verified interaction
+
+[Studio shell #108](https://github.com/YoungJibbit95/Novacore-Engine/pull/108)
+merged as `1840b84df4c4dc142f5645c4b5833ca9e6eb7fd2`. World, Character,
+Skeleton & Animation, Engine Diagnostics and Content Browser now run in the
+native project shell. The visual comparison enlarged the default Animation
+timeline and restored readable bounds and identifiers in narrow inspectors.
+
+Two interaction regressions were reproduced during review. A cancelled mesh
+drag and a keyboard-confirmed numeric field could leave document shortcuts
+blocked by the navigation highlight. The unchanged native placement suite
+passed after the routing fix. The X11 focus-order test now sends a discrete
+Tab stroke because holding Tab advances through multiple fields. It verifies
+the edited Y value, keyboard save and undo after reopen.
+[Nemisis native gate 46848505400](https://github.com/YoungJibbit95/Nemisis/actions/runs/46848505400)
+tested engine `02205e10` and game `ac065ce2`. The two production pins and
+reference captures are in [Nemisis #106](https://github.com/YoungJibbit95/Nemisis/pull/106).
+The shared vault tracks owner review, the remaining workspaces and physical
+HiDPI coverage.
+
 ## 2026-12-02 · Studio checkpoint 05
 
 The original consumer #93 timed out after loading the A1 operator. The
