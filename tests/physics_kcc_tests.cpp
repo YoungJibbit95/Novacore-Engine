@@ -93,6 +93,57 @@ void traceSweep(std::string_view name, const novacore::physics::CharacterSweepRe
               << result.resolve.groundColliderId << ' ' << result.hit << ' ' << result.stepped << '\n';
 }
 
+void testColliderRelativeSweptFootprint() {
+    using namespace novacore::physics;
+    PhysicsWorld world;
+    world.setImplicitBoundaryCollision(false);
+    CharacterSweepQuery query;
+    query.startPosition = {0, 0.5F, -1};
+    query.desiredDisplacement = {0, 0, 0.01F};
+    query.enableStepUp = false;
+    query.enableGroundSnap = false;
+    query.deltaSeconds = 0.10F;
+
+    StaticCollider wall{"moving-wall", SurfaceKind::Wall, {3, 1, 0}, {0.1F, 1, 2}};
+    wall.velocity = {-40, 0, 0};
+    world.addStaticCollider(wall);
+    auto hit = world.sweepCharacter(query);
+    traceSweep("approaching-wall", hit);
+    expect(hit.hitColliderId == wall.id && hit.hitNormal.x < -0.99F &&
+        near(hit.firstHitFraction, (2.9F - query.radius - query.skinWidth) / 4.0F),
+        "wall approaching from outside the player's own footprint contacts at relative time of impact");
+
+    world.clearStaticColliders();
+    wall.id = "rotated-wall";
+    wall.center = {0, 1, 0};
+    wall.halfExtents = {0.1F, 1, 3};
+    wall.velocity = {};
+    wall.yawDegrees = 90;
+    world.addStaticCollider(wall);
+    query.startPosition = {2.3F, 0.5F, -2};
+    query.desiredDisplacement = {0, 0, 4};
+    hit = world.sweepCharacter(query);
+    traceSweep("rotated-long-edge", hit);
+    expect(hit.hitColliderId == wall.id && hit.hitNormal.z < -0.99F &&
+        near(hit.firstHitFraction, (1.9F - query.radius - query.skinWidth) / 4.0F),
+        "sweep intersects the rotated wall between two clear endpoints near its long end");
+
+    for (const auto kind : {SurfaceKind::Cover, SurfaceKind::Slide}) {
+        world.clearStaticColliders();
+        StaticCollider platform{"platform", kind, {2.5F, 0.5F, 0}, {1.5F, 0.5F, 2}};
+        if (kind == SurfaceKind::Slide) {
+            platform.rampDirection = RampDirection::PositiveX;
+        }
+        world.addStaticCollider(platform);
+        query.startPosition = {-1, 3, 0};
+        query.desiredDisplacement = {5, -3, 0};
+        hit = world.sweepCharacter(query);
+        traceSweep(kind == SurfaceKind::Cover ? "over-edge" : "slide-edge", hit);
+        expect(hit.hitColliderId == platform.id && hit.hitNormal.y > 0.9F,
+            "crossing above the side edge preserves the later top contact");
+    }
+}
+
 void testRoundedCornerSweep() {
     using namespace novacore::physics;
     PhysicsWorld world;
@@ -453,6 +504,7 @@ void testAuthoredOnlyCollision() {
 
 int main() {
     testDeterministicCornerManifold();
+    testColliderRelativeSweptFootprint();
     testRoundedCornerSweep();
     testStepClearanceAndTelemetry();
     testUnwalkableSlopeBlocksClimb();
