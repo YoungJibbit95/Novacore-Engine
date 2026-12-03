@@ -257,3 +257,20 @@ Meshes sharing one catalog ID share one renderer resource. Collision remains
 explicit WorldBox geometry; no automatic collision is inferred from a mesh.
 Missing/unsupported assets report diagnostics; Studio needs the project manifest.
 Legacy primitive-only documents retain their exact schema and JSON.
+
+## Posing a character in Studio
+
+Open Character or Skeleton & Animation with a project manifest. Studio loads a
+character from the catalog. Click another character in Character Assets to switch
+models. With Skeleton overlay enabled, click a joint in the viewport or select
+it in the hierarchy. Drag its visible point with the left mouse button to translate
+it in the camera plane. The mesh and attached joints follow the edited pose.
+For coincident controls, select a specific joint in the hierarchy before dragging.
+
+Release the mouse to keep the preview pose. Press Escape during a drag to return
+to the position at the start of that gesture. Choose Bind pose in the clip
+selector to restore the imported pose. Selecting or playing a clip evaluates
+the animation again. These edits are transient and preserve the source asset.
+
+To check viewport picking, deformation and restoration on a Vulkan device, run
+`novacore_world_editor --pose-test <project-root> <manifest> <asset-id> <joint-name>`.

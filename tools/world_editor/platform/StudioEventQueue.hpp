@@ -16,7 +16,7 @@ public:
     StudioEventQueue(const StudioEventQueue&)=delete;
     StudioEventQueue& operator=(const StudioEventQueue&)=delete;
     [[nodiscard]] bool installed() const { return installed_; }
-    [[nodiscard]] bool drain(bool acceptInput);
+    [[nodiscard]] bool drain(bool acceptInput,std::vector<SDL_MouseButtonEvent>* leftButtons=nullptr);
     void discard();
 private:
     struct Entry {
