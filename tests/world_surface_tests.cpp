@@ -55,6 +55,9 @@ int main() {
     require(gpu && gpu->occlusion[3] == 3 && boxMat.metallicFactor == 0 &&
             p.texcoords[2].x == 1.0F && p.texcoords[2].y == 0.0F, "tile only base color at sample time");
 
+    require(!applyWorldSurfaceTexture(box,image,3) && box.images.size() == 1 && box.textures.size() == 1,
+            "reapplying a shared texture reuses its image and REPEAT sampler reference");
+
     auto mesh = box;
     auto& material = mesh.materials[0];
     auto& geometry = mesh.primitives[0];

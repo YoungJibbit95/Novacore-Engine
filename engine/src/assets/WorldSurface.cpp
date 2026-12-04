@@ -121,10 +121,14 @@ std::optional<std::string> applyWorldSurfaceTexture(GltfMeshData& mesh, const Gl
         }
     }
 
-    const int imageIndex = static_cast<int>(mesh.images.size());
-    const int textureIndex = static_cast<int>(mesh.textures.size());
-    mesh.images.push_back(texture);
-    mesh.textures.push_back({imageIndex, -1}); // Default glTF sampler uses REPEAT on both axes.
+    const auto image = std::ranges::find(mesh.images, texture.encodedBytes, &GltfImageData::encodedBytes);
+    const auto imageIndex = static_cast<int>(image - mesh.images.begin());
+    if (image == mesh.images.end()) mesh.images.push_back(texture);
+    const auto repeated = std::ranges::find_if(mesh.textures, [imageIndex](const GltfTextureData& entry) {
+        return entry.imageIndex == imageIndex && entry.samplerIndex == -1;
+    });
+    const auto textureIndex = static_cast<int>(repeated - mesh.textures.begin());
+    if (repeated == mesh.textures.end()) mesh.textures.push_back({imageIndex, -1}); // Default sampler is REPEAT.
     const int defaultMaterial = static_cast<int>(mesh.materials.size());
     if (needsMaterial) {
         auto& material = mesh.materials.emplace_back();
