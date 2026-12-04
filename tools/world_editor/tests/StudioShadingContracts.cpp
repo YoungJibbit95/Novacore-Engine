@@ -15,6 +15,8 @@ bool studioShadingContract() {
     shading.sunYawDegrees = 90;
     shading.ambientScale = 0.5F;
     shading.fillScale = 2;
+    shading.rimScale = 3;
+    shading.specularScale = 0;
     shading.keyRadianceScale = 3;
     shading.materialMaps = false;
     shading.shadows.enabled = true;
@@ -27,6 +29,7 @@ bool studioShadingContract() {
         preview.lighting.sunDirection.y != 0.7F ||
         preview.lighting.ambientIntensity != scene.lighting.ambientIntensity * 0.5F ||
         preview.lighting.fillIntensity != scene.lighting.fillIntensity * 2 ||
+        preview.lighting.rimIntensity != scene.lighting.rimIntensity * 3 || preview.lighting.specularIntensity != 0 ||
         preview.lighting.keyRadiance.x != 3 || preview.lighting.keyRadiance.y != 1.5F ||
         preview.lighting.keyRadiance.z != 0.75F || preview.materialTexturesEnabled ||
         !preview.directionalShadows.enabled || preview.directionalShadows.resolution != 512 ||

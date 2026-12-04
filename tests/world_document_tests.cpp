@@ -75,6 +75,8 @@ int main() {
     doc.schemaVersion=kWorldMeshSchemaVersion;
     require(!validateWorldDocument(doc),"schema 2 static mesh");
     auto& mesh=std::get<WorldMeshInstance>(doc.objects.back().data);
+    mesh.scale={250,250,250};
+    require(!validateWorldDocument(doc),"skybox scale beyond 100 accepted");
     mesh.scale.x=0;
     require(validateWorldDocument(doc).has_value(),"zero scale rejected");
     mesh.scale.x=-1;

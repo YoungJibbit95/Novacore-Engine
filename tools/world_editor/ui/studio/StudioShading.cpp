@@ -22,6 +22,11 @@ void drawStudioShading(StudioPanelState& panels) {
     ImGui::SliderFloat("Sun azimuth offset", &preview.sunYawDegrees, -180, 180, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Ambient light", &preview.ambientScale, 0, 2, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Fill light", &preview.fillScale, 0, 2, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::BeginMenu("Highlights")) {
+        ImGui::SliderFloat("Rim light", &preview.rimScale, 0, 4, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Specular intensity", &preview.specularScale, 0, 4, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::EndMenu();
+    }
     ImGui::SeparatorText("Materials");
     ImGui::Checkbox("Material maps", &preview.materialMaps);
     ImGui::BeginDisabled(!preview.materialMaps);

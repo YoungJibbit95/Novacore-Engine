@@ -15,6 +15,8 @@ struct StudioShading {
     float ambientScale = 1;
     float fillScale = 1;
     float keyRadianceScale = 1;
+    float rimScale = 1;
+    float specularScale = 1;
     bool materialMaps = true;
     render::RenderDirectionalShadows shadows{};
 
@@ -28,6 +30,8 @@ struct StudioShading {
         light.sunDirection = {c * sun.x + s * sun.z, sun.y, -s * sun.x + c * sun.z};
         light.ambientIntensity *= ambientScale;
         light.fillIntensity *= fillScale;
+        light.rimIntensity *= rimScale;
+        light.specularIntensity *= specularScale;
         light.keyRadiance = light.keyRadiance * keyRadianceScale;
         frame.materialTexturesEnabled = frame.materialTexturesEnabled && materialMaps;
         frame.directionalShadows = shadows;

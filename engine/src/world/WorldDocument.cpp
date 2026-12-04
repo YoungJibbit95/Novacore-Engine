@@ -72,7 +72,7 @@ std::optional<std::string> validateWorldDocument(const WorldDocument& document) 
                 if (!std::isfinite(angle)||std::abs(angle)>360.0)
                     return "Invalid mesh rotation: " + object.id;
             for (const auto scale:components(mesh->scale))
-                if (!std::isfinite(scale)||scale<0.001||scale>100.0)
+                if (!std::isfinite(scale)||scale<0.001)
                     return "Invalid positive mesh scale: " + object.id;
         } else if (const auto* marker = std::get_if<WorldMarker>(&object.data)) {
             if (!validId(marker->type)) return "Invalid marker type: " + object.id;
