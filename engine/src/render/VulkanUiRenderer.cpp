@@ -2,9 +2,9 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "novacore/core/Log.hpp"
 #include "DynamicMeshUpdates.hpp"
+#include "UiScissor.hpp"
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -293,16 +293,13 @@ std::size_t VulkanUiRenderer::record(VkCommandBuffer command, const UiDrawData& 
     struct View { float width, height; std::int32_t srgb; };
     const View view{data.width, data.height, p.srgb};
     vkCmdPushConstants(command, p.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(view), &view);
-    const float sx = viewport.width / data.width, sy = viewport.height / data.height;
     std::size_t draws = 0;
     for (std::size_t i = 0; i < data.commands.size(); ++i) {
         const auto& draw = data.commands[i];
-        const auto left = static_cast<std::int32_t>(std::clamp(std::floor(draw.clip[0]*sx),0.0F,viewport.width));
-        const auto top = static_cast<std::int32_t>(std::clamp(std::floor(draw.clip[1]*sy),0.0F,viewport.height));
-        const auto right = static_cast<std::int32_t>(std::clamp(std::ceil((draw.clip[0]+draw.clip[2])*sx),0.0F,viewport.width));
-        const auto bottom = static_cast<std::int32_t>(std::clamp(std::ceil((draw.clip[1]+draw.clip[3])*sy),0.0F,viewport.height));
-        if (!draw.indexCount || right <= left || bottom <= top) continue;
-        VkRect2D scissor{{left,top},{static_cast<std::uint32_t>(right-left),static_cast<std::uint32_t>(bottom-top)}};
+        if (!draw.indexCount) continue;
+        const auto pixels = detail::projectUiScissor(draw.clip, data.width, data.height, extent.width, extent.height);
+        if (!pixels) continue;
+        VkRect2D scissor{{pixels->x, pixels->y}, {pixels->width, pixels->height}};
         vkCmdSetScissor(command, 0, 1, &scissor);
         const auto set = p.textures.at(frame.retained[i].get()).set;
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &set, 0, nullptr);
