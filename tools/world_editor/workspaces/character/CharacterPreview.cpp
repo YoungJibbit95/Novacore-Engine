@@ -81,7 +81,7 @@ std::optional<PreviewBounds> meshBounds(const assets::GltfMeshData& mesh) {
     return PreviewBounds{(low+high)*0.5F,(high-low)*0.5F};
 }
 }
-CharacterPreview::CharacterPreview(render::Renderer& renderer):renderer_(renderer) {}
+CharacterPreview::CharacterPreview(render::Renderer& renderer):grip(renderer),renderer_(renderer) {}
 CharacterPreview::~CharacterPreview() { close(); }
 bool CharacterPreview::active() const { return session_&&session_->handle.isValid(); }
 bool CharacterPreview::drawable() const { return active()&&poseReady_; }
@@ -174,10 +174,12 @@ void CharacterPreview::endJointDrag(bool cancel) {
     }
 }
 void CharacterPreview::close() {
+    grip.suspend();
     if (session_) renderer_.releaseMeshResource(session_->handle);
     session_.reset(); id_.clear(); error_.clear(); clip_=-1; time_=0; playing_=false; poseReady_=false; selectedJoint=-1;
 }
 void CharacterPreview::suspend() {
+    grip.suspend();
     endJointDrag(true);
     playing_=false;
     if (session_&&session_->handle.isValid()) {
@@ -329,6 +331,7 @@ render::RenderFrameInfo CharacterPreview::frame(unsigned width,unsigned height,c
     render::RenderMesh3D draw;
     draw.mesh=session_->handle; draw.assetId="studio-character:"+id_; draw.color={1,1,1,1};
     frame.worldMeshes.push_back(draw);
+    if (auto weapon=grip.draw(*this)) frame.worldMeshes.push_back(std::move(*weapon));
     if (skeletonOverlay) {
         const auto& joints=session_->asset.skeleton.joints;
         const auto handles=projectJoints(globalPose(),frame.camera3D,width,height,region);

@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/AssetPreview.hpp"
+#include "workspaces/character/CharacterGrip.hpp"
 #include "novacore/assets/GltfAnimationBridge.hpp"
 #include <memory>
 #include <string>
@@ -53,6 +54,7 @@ public:
     int selectedJoint=-1;
     bool skeletonOverlay=false,showStage=true,autoOrbit=false;
     float yaw=154,pitch=-10,zoom=0.76F;
+    CharacterGrip grip;
 private:
     struct Session;
     bool updateMesh();

@@ -15,6 +15,7 @@ namespace novacore::world {
 inline constexpr unsigned kWorldSchemaVersion = 1;
 inline constexpr unsigned kWorldMeshSchemaVersion = 2;
 inline constexpr unsigned kWorldSurfaceSchemaVersion = 3;
+inline constexpr unsigned kWorldMeshCollisionSchemaVersion = 4;
 inline constexpr float kWorldTextureTilingMin = 0.0625F;
 inline constexpr float kWorldTextureTilingMax = 64.0F;
 inline constexpr std::size_t kWorldObjectLimit = 100000;
@@ -30,12 +31,13 @@ struct WorldAssetReference final { std::string assetId; };
 struct WorldMarker final { std::string type; };
 // Schema 2 adds static render-only instances. Rotation is in degrees,
 // X=pitch, Y=yaw, Z=roll, using the renderer's existing model convention.
-// Collision is authored separately as explicit WorldBox objects. No hidden
-// proxy, automatic mesh collider, or silently ignored blocking flag.
+// Project catalogs can opt scenery into a simple bounding-box collider.
+// Schema 4 adds a per-instance override for the catalog default.
 struct WorldMeshInstance final {
     std::string assetId;
     math::Vec3 rotationDegrees{};
     math::Vec3 scale{1,1,1};
+    std::optional<bool> blocksMovement{}; // unset inherits the asset's collision-box tag
 };
 using WorldObjectData = std::variant<WorldBox, WorldAssetReference, WorldMarker, WorldMeshInstance>;
 

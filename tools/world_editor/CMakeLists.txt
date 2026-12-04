@@ -61,6 +61,8 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioShading.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/WorkspaceTabs.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterPreview.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterGrip.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterGripInspector.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterWorkspace.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterTimeline.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/diagnostics/DiagnosticsWorkspace.cpp"
