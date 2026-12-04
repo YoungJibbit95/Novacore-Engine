@@ -120,16 +120,25 @@ bool confirm(SDL_Window* window,const char* message,const char* accept) {
     int chosen=0;
     return SDL_ShowMessageBox(&data,&chosen) && chosen==1;
 }
-void startDialog(FileRequest request,SDL_Window* window) {
+void startDialog(FileRequest request,SDL_Window* window,bool projectMap) {
     auto& box=mailbox();
     {
         std::lock_guard lock(box.mutex);
         if (box.kind!=FileRequest::None) return;
         box.kind=request; box.complete=false; box.path.clear(); box.error.clear();
     }
-    static const SDL_DialogFileFilter filters[]={{"World JSON","json"}};
-    if (request==FileRequest::Open) SDL_ShowOpenFileDialog(fileChosen,nullptr,window,filters,1,nullptr,false);
-    else SDL_ShowSaveFileDialog(fileChosen,nullptr,window,filters,1,nullptr);
+    static const SDL_DialogFileFilter json{"World JSON","json"};
+#ifdef NOVACORE_EDITOR_PROJECT_MAP
+    static const SDL_DialogFileFilter open{"World and project maps","json;map"};
+    static const SDL_DialogFileFilter project{"Project map","map"};
+    const auto* save=projectMap?&project:&json;
+#else
+    (void)projectMap;
+    static const auto open=json;
+    const auto* save=&json;
+#endif
+    if (request==FileRequest::Open) SDL_ShowOpenFileDialog(fileChosen,nullptr,window,&open,1,nullptr,false);
+    else SDL_ShowSaveFileDialog(fileChosen,nullptr,window,save,1,nullptr);
 }
 bool pumpDialog(EditorSession& editor,SDL_Window* window) {
     FileRequest kind;
@@ -147,9 +156,11 @@ bool pumpDialog(EditorSession& editor,SDL_Window* window) {
     try {
         auto chosen=std::filesystem::path(std::u8string(path.begin(),path.end()));
         if (kind==FileRequest::Open) {
-            if (editor.load(chosen)) editor.output.clear();
+            if (editor.load(chosen)) editor.output=editor.projectMapSource?chosen:std::filesystem::path{};
         } else {
-            if (chosen.extension()!=".json") chosen += ".world.json";
+            if (editor.projectMapSource) {
+                if (chosen.extension()!=".map") chosen += ".map";
+            } else if (chosen.extension()!=".json") chosen += ".world.json";
             std::error_code ec;
             const bool exists=std::filesystem::exists(chosen,ec);
             if (ec) { editor.status="CANNOT INSPECT SAVE DESTINATION"; return true; }
@@ -175,7 +186,7 @@ void processRequest(EditorSession& editor,SDL_Window* window,SDL_Process*& game)
             !confirm(window,"This map has unsaved edits. Discard them and open another map?","Discard")) {
             editor.status="OPEN CANCELLED"; return;
         }
-        startDialog(request,window); return;
+        startDialog(request,window,editor.projectMapSource.has_value()); return;
     }
     if (game) { editor.status="PLAYTEST ALREADY RUNNING"; return; }
     std::string error;

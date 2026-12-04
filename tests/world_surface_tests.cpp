@@ -26,11 +26,16 @@ int main() {
     const auto originalBytes = image.encodedBytes;
     require(originalBytes && !originalBytes->empty() && image.mimeType == "image/png", "retain encoded PNG");
     for (const fs::path& path : {fs::path("../materials/checker.png"), root / "checker.png",
-                                 fs::path("solid.jpg"), fs::path("missing.png")}) {
+                                 fs::path("solid.gif"), fs::path("missing.png")}) {
         auto wrong = png; wrong.cookedPath = path;
         require(loadWorldSurfaceTexture(wrong, root, image).has_value() &&
                 image.encodedBytes == originalBytes, "reject invalid path without changing image");
     }
+    auto jpeg = png; jpeg.cookedPath = "solid.jpg";
+    GltfImageData photo;
+    require(!loadWorldSurfaceTexture(jpeg, root, photo) && photo.mimeType == "image/jpeg", "load catalog JPEG");
+    auto jpegBox = makeWorldUnitBox();
+    require(!applyWorldSurfaceTexture(jpegBox, photo, 2), "apply JPEG to box");
     auto wrongKind = png; wrongKind.kind = AssetKind::Mesh;
     require(loadWorldSurfaceTexture(wrongKind, root, image).has_value(), "reject a mesh record");
 

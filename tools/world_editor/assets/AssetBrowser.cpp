@@ -98,10 +98,13 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
     const auto loaded=assets::loadAssetManifestFromJson(*path,candidate);
     if (!loaded.ok()) return loaded.errors.front();
     if (candidate.recordCount()>recordLimit) return "Editor asset catalog exceeds 20000 records";
-    std::vector<std::string> searchable,tags;
+    std::vector<std::string> searchable,tags,folders;
     searchable.reserve(candidate.recordCount());
     for (const auto& record:candidate.records()) {
         auto label=lower(record.id)+" "+std::string(assets::assetKindName(record.kind));
+        const auto cooked=record.cookedPath.generic_string();
+        label+=" "+lower(cooked);
+        folders.push_back(record.cookedPath.parent_path().generic_string());
         for (const auto& tag:record.tags) {
             label+=" "+lower(tag);
             tags.push_back(tag);
@@ -110,22 +113,42 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
     }
     std::sort(tags.begin(),tags.end());
     tags.erase(std::unique(tags.begin(),tags.end()),tags.end());
+    auto sidecar=*path;
+    sidecar.replace_extension(".thumbnails");
+    const auto thumbPath=regularUnderRoot(root,sidecar,5U*1024U*1024U,error);
+    thumbnails_=thumbPath?CatalogThumbnails::load(*thumbPath):CatalogThumbnails{};
     manifest_=std::move(candidate); root_=std::move(root);
+    folders_=std::move(folders);
     searchable_=std::move(searchable); tags_=std::move(tags);
     ++revision_;
     return {};
 }
 std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
-    std::optional<assets::AssetKind> kind,std::string_view tag) const {
+    std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder) const {
     const auto needle=lower(query);
     std::vector<std::size_t> result;
     const auto& list=manifest_.records();
     for (std::size_t i=0;i<list.size();++i) {
         const auto& record=list[i];
+        const std::string_view directory=folders_[i];
+        if (!folder.empty()&&directory!=folder&&
+            !(directory.starts_with(folder)&&directory.size()>folder.size()&&directory[folder.size()]=='/')) continue;
         if (kind&&record.kind!=*kind) continue;
         if (!tag.empty()&&std::find(record.tags.begin(),record.tags.end(),tag)==record.tags.end()) continue;
         if (searchable_[i].find(needle)!=std::string::npos) result.push_back(i);
     }
+    return result;
+}
+std::vector<std::string> AssetBrowser::childFolders(std::string_view folder,std::optional<assets::AssetKind> kind) const {
+    std::unordered_set<std::string> children;
+    const auto prefix=folder.empty()?std::string{}:std::string(folder)+"/";
+    for (std::size_t i=0;i<folders_.size();++i) {
+        const std::string_view directory=folders_[i];
+        if ((kind&&manifest_.records()[i].kind!=*kind)||directory.size()<=prefix.size()||!directory.starts_with(prefix)) continue;
+        children.emplace(directory.substr(0,directory.find('/',prefix.size())));
+    }
+    std::vector<std::string> result(children.begin(),children.end());
+    std::ranges::sort(result);
     return result;
 }
 std::optional<std::string> AssetBrowser::loadStaticPreview(std::string_view id,

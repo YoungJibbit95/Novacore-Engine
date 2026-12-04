@@ -260,7 +260,7 @@ Legacy primitive-only documents retain their exact schema and JSON.
 
 ## Surface textures (schema 3)
 
-Select a box or a static mesh in Map & World. Choose a catalog PNG under
+Select a box or a static mesh in Map & World. Choose a catalog PNG or JPEG under
 **Inspector → Base color texture**, or select a texture in the Asset Browser
 and click **Apply to selection**. Set **UV tiling** to 1 for the original
 UV scale, or 4 for four repeats along each UV axis. Press Enter to apply.
@@ -269,9 +269,17 @@ Texture edits support Undo and Redo. Save the map to keep the selection
 and tiling for the next Studio session and for Play Map.
 
 Use the **Shading** menu in Map & World to compare the lit surface, base
-color and world-space normals. In Lit mode, **Ambient light** changes the
-viewport's fill level. **Reset preview** restores the starting light and view.
-These controls apply for the Studio session.
+color and world-space normals. In Lit mode, rotate the sun around the vertical
+axis or adjust ambient and fill light independently. **PBR key light** scales
+sun radiance on textured PBR meshes. Switch **Material maps** off to inspect
+the renderer's fallback shading. **Directional shadow map** enables rasterized
+sun shadows on world geometry. Its resolution and receiver distance control
+detail and coverage around the camera. **Reset preview** restores the starting
+view, lighting, materials and shadow settings for the Studio session.
+
+In **Engine Diagnostics → Project & device**, the selected adapter reports its
+Vulkan acceleration-structure and ray-tracing-pipeline feature bits. The active
+Studio shading path uses rasterization.
 
 ## Posing a character in Studio
 

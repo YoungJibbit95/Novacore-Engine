@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 #include "ui/EditorPanels.hpp"
-#include "novacore/render/Renderer.hpp"
+#include "ui/studio/StudioShading.hpp"
 namespace novacore::editor {
 struct EditorSession;
 class EditorKeymap;
@@ -17,13 +17,13 @@ struct StudioPanelState {
     std::array<char,256> search{};
     bool resetLayout=false;
     bool help=false;
-    render::RenderDebugView shaderView=render::RenderDebugView::Lit;
-    float ambientScale=1.0F;
+    StudioShading shading;
     bool probe=false;
     std::vector<StudioWidgetProbe> probes;
 };
 
 void probeStudioWidget(StudioPanelState& state,std::string id);
+void drawStudioShading(StudioPanelState& state);
 void drawWorldMenus(EditorSession& editor,const EditorKeymap& keys,
                     StudioPanelState& state,bool enabled,AssetPreview* preview=nullptr);
 void drawStudioPanels(EditorSession& editor,const EditorKeymap& keys,

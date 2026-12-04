@@ -1,5 +1,8 @@
 #include "document/EditorSession.hpp"
 #include "novacore/world/WorldJson.hpp"
+#ifdef NOVACORE_EDITOR_PROJECT_MAP
+#include "novacore/editor/ProjectMapFormat.hpp"
+#endif
 #include <array>
 #include <chrono>
 #include <fstream>
@@ -21,7 +24,21 @@ bool EditorSession::load(const std::filesystem::path& path) {
         data.append(buffer.data(), n);
     }
     if (!file.eof() || file.bad()) { status = "MAP READ FAILED"; return false; }
-    if (auto error = deserializeWorldJson(data, doc)) { status = *error; return false; }
+    WorldDocument candidate;
+    std::optional<std::string> original;
+    std::optional<std::string> error;
+    if (path.extension()==".map") {
+#ifdef NOVACORE_EDITOR_PROJECT_MAP
+        error=decodeProjectMap(data,candidate);
+        if (!error) error=validateWorldDocument(candidate);
+        original=std::move(data);
+#else
+        error="Open this map in the game's Studio build";
+#endif
+    } else error=deserializeWorldJson(data,candidate);
+    if (error) { status=*error; return false; }
+    doc=std::move(candidate);
+    projectMapSource=std::move(original);
     source=path; select({}); firstRow=0; history.clear(); cursor=0;
     pendingMesh.reset(); wall.cancel(); ++documentGeneration;
     revision=savedRevision=0; nextRevision=1; refreshDirty(); status="MAP LOADED"; return true;
@@ -30,7 +47,15 @@ bool EditorSession::load(const std::filesystem::path& path) {
 bool EditorSession::save() {
     if (output.empty()) { status="CHOOSE SAVE AS"; return false; }
     std::string data;
-    if (auto error = serializeWorldJson(doc, data)) { status = *error; return false; }
+    if (projectMapSource.has_value()!=(output.extension()==".map")) {
+        status="Choose a destination with the same map format"; return false;
+    }
+#ifdef NOVACORE_EDITOR_PROJECT_MAP
+    const auto error=projectMapSource?encodeProjectMap(*projectMapSource,doc,data):serializeWorldJson(doc,data);
+#else
+    const auto error=serializeWorldJson(doc,data);
+#endif
+    if (error) { status=*error; return false; }
     // Create a private sibling staging directory without clobbering any
     // existing temporary file. Rename only a fully written, closed file.
     std::error_code ec;

@@ -35,7 +35,8 @@ std::shared_ptr<const render::UiTexture> createStudioFontAtlas(ImFontAtlas& font
     return texture;
 }
 bool convertStudioDrawData(const ImDrawData& input,
-    const std::shared_ptr<const render::UiTexture>& font,render::UiDrawData& output,std::string& error) {
+    const std::shared_ptr<const render::UiTexture>& font,render::UiDrawData& output,std::string& error,
+    const std::shared_ptr<const render::UiTexture>& thumbnails) {
     const auto fail=[&](const char* reason){error=reason; return false;};
     if (!input.Valid||!font||!font->valid()||input.TotalVtxCount<0||
         input.TotalIdxCount<0||input.TotalVtxCount>1000000||input.TotalIdxCount>3000000||
@@ -59,7 +60,9 @@ bool convertStudioDrawData(const ImDrawData& input,
         for (const auto& cmd:list->CmdBuffer) {
             if (cmd.UserCallback) return fail("Unsupported Studio draw callback");
             if (!cmd.ElemCount) continue;
-            if (cmd.GetTexID()!=studioFontTextureId) return fail("Unknown Studio texture ID");
+            const auto& texture=cmd.GetTexID()==studioThumbnailTextureId?thumbnails:font;
+            if ((cmd.GetTexID()!=studioFontTextureId&&cmd.GetTexID()!=studioThumbnailTextureId)||!texture||!texture->valid())
+                return fail("Unknown Studio texture ID");
             if (!finite(cmd.ClipRect)||cmd.IdxOffset>static_cast<unsigned>(list->IdxBuffer.Size)||
                 cmd.ElemCount>static_cast<unsigned>(list->IdxBuffer.Size)-cmd.IdxOffset||
                 cmd.ElemCount%3U||cmd.ElemCount>3000000-candidate.indices.size()||
@@ -75,7 +78,7 @@ bool convertStudioDrawData(const ImDrawData& input,
                 if (local>=static_cast<std::uint64_t>(list->VtxBuffer.Size)) return fail("Studio index outside draw list");
                 candidate.indices.push_back(base+static_cast<std::uint32_t>(local));
             }
-            candidate.commands.push_back({first,cmd.ElemCount,{x,y,right-x,bottom-y},font});
+            candidate.commands.push_back({first,cmd.ElemCount,{x,y,right-x,bottom-y},texture});
         }
     }
     if (!candidate.valid()) return fail("Invalid converted Studio geometry");

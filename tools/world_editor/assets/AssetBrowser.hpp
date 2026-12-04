@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets/CatalogThumbnails.hpp"
 #include "novacore/assets/AssetManifest.hpp"
 #include "novacore/assets/StaticWorldMesh.hpp"
 #include "novacore/math/Types.hpp"
@@ -27,7 +28,9 @@ public:
     [[nodiscard]] const std::vector<assets::AssetRecord>& records() const { return manifest_.records(); }
     [[nodiscard]] const std::vector<std::string>& tags() const { return tags_; }
     [[nodiscard]] std::vector<std::size_t> filter(std::string_view query,
-        std::optional<assets::AssetKind> kind,std::string_view tag) const;
+        std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder={}) const;
+    [[nodiscard]] std::vector<std::string> childFolders(std::string_view folder,std::optional<assets::AssetKind> kind) const;
+    [[nodiscard]] const CatalogThumbnails& thumbnails() const { return thumbnails_; }
     [[nodiscard]] std::optional<std::string> loadStaticPreview(std::string_view id,
         assets::GltfMeshData& mesh,PreviewBounds& bounds) const;
     [[nodiscard]] std::optional<std::string> loadSurfaceTexture(std::string_view id,assets::GltfImageData& image) const;
@@ -35,7 +38,8 @@ public:
 private:
     assets::AssetManifest manifest_;
     std::filesystem::path root_;
-    std::vector<std::string> searchable_;
+    CatalogThumbnails thumbnails_;
+    std::vector<std::string> searchable_,folders_;
     std::vector<std::string> tags_;
     std::size_t revision_=0;
 };

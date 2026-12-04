@@ -1,6 +1,9 @@
 #include "viewport/EditorViewport.hpp"
 #include "viewport/gizmos/TransformGizmo.hpp"
 #include "assets/WorldMeshResources.hpp"
+#ifdef NOVACORE_EDITOR_PROJECT_MAP
+#include "novacore/editor/ProjectMapFormat.hpp"
+#endif
 #include "document/EditorSession.hpp"
 #include "ui/EditorPanels.hpp"
 #include "novacore/render/CameraProjection.hpp"
@@ -68,6 +71,12 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
     for (const auto& o:e.doc.objects) {
         const bool selected=o.id==e.selected;
         if (const auto* b=std::get_if<WorldBox>(&o.data)) {
+#ifdef NOVACORE_EDITOR_PROJECT_MAP
+            if (e.projectMapSource&&isProjectCollisionProxy(o)) {
+                if (selected) drawSelectionBounds(f,o,{},b->halfExtents);
+                continue;
+            }
+#endif
             const auto color=legacyPanels?(selected?Color{0.66F,0.45F,0.94F,1}:Color{0.56F,0.62F,0.68F,1}):slate;
             if (!meshes||!meshes->appendTexturedBox(o,f)) f.worldBoxes.push_back({o.position,b->halfExtents,color});
             if (selected&&!legacyPanels) drawSelectionBounds(f,o,{},b->halfExtents);

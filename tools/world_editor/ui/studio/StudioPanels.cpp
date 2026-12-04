@@ -266,19 +266,7 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Shading")) {
-        using View=render::RenderDebugView;
-        if (ImGui::MenuItem("Lit",nullptr,state.shaderView==View::Lit)) state.shaderView=View::Lit;
-        if (ImGui::MenuItem("Base color",nullptr,state.shaderView==View::BaseColor)) state.shaderView=View::BaseColor;
-        if (ImGui::MenuItem("World normals",nullptr,state.shaderView==View::WorldNormals)) state.shaderView=View::WorldNormals;
-        ImGui::Separator();
-        ImGui::BeginDisabled(state.shaderView!=View::Lit);
-        ImGui::SetNextItemWidth(130);
-        ImGui::SliderFloat("Ambient light",&state.ambientScale,0,2,"%.2fx");
-        ImGui::EndDisabled();
-        if (ImGui::MenuItem("Reset preview")) { state.shaderView=View::Lit; state.ambientScale=1; }
-        ImGui::EndMenu();
-    }
+    drawStudioShading(state);
     const bool constructionMenu=ImGui::BeginMenu("Construction");
     if (!constructionMenu) probeStudioWidget(state,"construction-menu");
     if (constructionMenu) {

@@ -231,10 +231,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             character.advance(dt);
             if (character.active()) frame=character.frame(n.pixelWidth,n.pixelHeight,l.viewport());
         }
-        if (studio&&worldWorkspace) {
-            frame.debugView=studioFrame.shaderView;
-            frame.lighting.ambientIntensity*=studioFrame.ambientScale;
-        }
+        if (studio&&worldWorkspace) studioFrame.shading.apply(frame);
         if (studio) frame.ui=std::move(studioFrame.geometry);
 #endif
         if (!options.enabled) drawInputHints(frame,l,bindings,controls.navigating(),controls.helpVisible());

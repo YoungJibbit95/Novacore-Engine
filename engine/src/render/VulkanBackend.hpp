@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <string>
 #include <string_view>
 
 namespace novacore::render {
@@ -35,6 +36,7 @@ public:
 
     [[nodiscard]] bool ready() const;
     [[nodiscard]] std::string_view deviceName() const;
+    [[nodiscard]] std::string deviceFeatureSummary() const;
     [[nodiscard]] MeshResourceStats meshResourceStats() const;
     [[nodiscard]] RenderBackendFrameStats frameStats() const;
 
