@@ -38,8 +38,8 @@ void drawFilters(const AssetBrowser& browser,AssetBrowserState& state) {
     }
 }
 
-void drawFolders(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes) {
-    ImGui::SetNextItemWidth(-1);
+void drawFolders(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes,float width) {
+    ImGui::SetNextItemWidth(width);
     const auto* label=state.folder.empty()?"All folders":state.folder.c_str();
     const bool open=ImGui::BeginCombo("##asset-folders",label);
     probeStudioWidget(probes,"asset-folders");
@@ -222,7 +222,8 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         const float buttonPadding=2*ImGui::GetStyle().FramePadding.x;
         const auto* filterLabel=state.kind||!state.tag.empty()?"Filters *":"Filters";
         const bool expanded=width>=ImGui::GetFontSize()*41;
-        const float filters=expanded?212+gap:ImGui::CalcTextSize(filterLabel).x+buttonPadding;
+        const float folderWidth=ImGui::GetFontSize()*6.5F;
+        const float filters=(expanded?212+gap:ImGui::CalcTextSize(filterLabel).x+buttonPadding)+gap+folderWidth;
         const auto* selected=browser.find(state.selected);
         const bool texture=selected&&selected->kind==assets::AssetKind::Texture;
         const char* placeLabel=catalogWorkspace?"Place in World":"Place";
@@ -238,6 +239,8 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
             if (ImGui::Button(filterLabel)) ImGui::OpenPopup("Asset filters");
             if (ImGui::BeginPopup("Asset filters")) { drawFilters(browser,state); ImGui::EndPopup(); }
         }
+        ImGui::SameLine();
+        drawFolders(browser,state,probes,folderWidth);
         if (!wrap) ImGui::SameLine();
         if (texture) {
             const auto* target=editor.object();
@@ -267,7 +270,6 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Choose a surface in World to place this mesh. Esc cancels.");
         ImGui::EndDisabled();
         }
-        drawFolders(browser,state,probes);
         updateMatches(browser,state);
         if (ImGui::BeginChild("##asset-list",{(width-gap)*0.51F,0},ImGuiChildFlags_Borders))
             drawCatalogRows(browser,state,probes,enabled&&!catalogWorkspace,catalogWorkspace,dragAsset);
