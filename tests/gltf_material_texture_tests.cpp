@@ -438,6 +438,37 @@ void testImport(const fs::path& directory, const std::vector<std::uint8_t>& png)
                !novacore::render::detail::materialTextureUniforms(mesh.materials[0]),
            "optional texture transforms survive CPU import with exact metadata and explicit renderer fallback");
     changed = json;
+    replace(changed, R"("materials":[)", R"("materials":[
+      {"pbrMetallicRoughness":{
+        "baseColorTexture":{"extensions":{"KHR_texture_transform":{"unknown":{"nested":""}}}},
+        "metallicRoughnessTexture":{"extensions":{"KHR_texture_transform":{}}}},
+       "normalTexture":{"extensions":{"KHR_texture_transform":{"offset":[0.25,0.5]}}},
+       "emissiveTexture":{"extensions":{"KHR_texture_transform_extra":{"rotation":1}}},
+       "occlusionTexture":{"extensions.KHR_texture_transform":{"extra":0}}},
+      {"pbrMetallicRoughness":{
+        "baseColorTexture":{"extensions":{"KHR_texture_transform":null}},
+        "metallicRoughnessTexture":{"extensions":{"KHR_texture_transform":{"scale":[2,3]}}}},
+       "normalTexture":{"extras":{"extensions":{"KHR_texture_transform":{"rotation":1}}}},
+       "emissiveTexture":{"extensions":{"KHR_texture_transform":{"texCoord":1}}},
+       "occlusionTextureExtra":{"extensions":{"KHR_texture_transform":{"rotation":1}}}},
+    )");
+    writeJson(path, changed);
+    const auto transformsResult = assets::loadGltfMeshData(path, mesh);
+    expect(transformsResult.ok() && mesh.materials.size() == 3, "import the transform-prefix fixture");
+    if (transformsResult.ok() && mesh.materials.size() == 3) {
+        constexpr std::array firstMaterial{true, false, true, false, true};
+        for (std::size_t slot = 0; slot < firstMaterial.size(); ++slot) {
+            expect(mesh.materials[0].textureTransforms[slot].enabled == firstMaterial[slot] &&
+                       mesh.materials[1].textureTransforms[slot].enabled != firstMaterial[slot] &&
+                       !mesh.materials[2].textureTransforms[slot].enabled,
+                   "only descendants of a material's exact texture transform path enable its slot");
+        }
+        expect(mesh.materials[0].textureTransforms[2].offset.y == 0.5F &&
+                   mesh.materials[1].textureTransforms[1].scale.y == 3.0F &&
+                   mesh.materials[1].textureTransforms[3].texCoord == 1,
+               "transform properties stay with their original material and texture slot");
+    }
+    changed = json;
     replace(changed, "\"alphaMode\":\"OPAQUE\"", "\"alphaMode\":\"BLEND\"");
     writeJson(path, changed);
     expect(assets::loadGltfMeshData(path, mesh).ok() && mesh.materials[0].alphaMode == "BLEND",

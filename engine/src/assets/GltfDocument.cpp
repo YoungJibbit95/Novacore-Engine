@@ -59,6 +59,22 @@ struct MeshNodeInstance final {
     const core::ConfigDocument& document) {
     std::vector<GltfMaterialData> materials;
     const auto indices = collectArrayIndices(document, "materials");
+    if (indices.empty()) {
+        return materials;
+    }
+
+    constexpr char transformExtension[] = ".extensions.KHR_texture_transform.";
+    // These keys belong to the immutable document for the duration of this import.
+    std::unordered_set<std::string_view> texturesWithTransforms;
+    for (const std::string_view key : std::views::keys(document.values())) {
+        if (key.starts_with("materials.")) {
+            const auto extension = key.find(transformExtension);
+            if (extension != std::string_view::npos) {
+                texturesWithTransforms.insert(key.substr(0, extension));
+            }
+        }
+    }
+
     materials.reserve(indices.size());
     for (const auto index : indices) {
         const std::string prefix = "materials." + std::to_string(index);
@@ -100,11 +116,9 @@ struct MeshNodeInstance final {
         const std::array texturePaths{pbr + ".baseColorTexture", pbr + ".metallicRoughnessTexture",
                                       prefix + ".normalTexture", prefix + ".emissiveTexture", prefix + ".occlusionTexture"};
         for (std::size_t slot = 0; slot < texturePaths.size(); ++slot) {
-            const auto transformPath = texturePaths[slot] + ".extensions.KHR_texture_transform.";
+            const auto transformPath = texturePaths[slot] + transformExtension;
             auto& transform = material.textureTransforms[slot];
-            transform.enabled = std::ranges::any_of(document.values(), [&](const auto& value) {
-                return value.first.starts_with(transformPath);
-            });
+            transform.enabled = texturesWithTransforms.contains(texturePaths[slot]);
             transform.offset = {static_cast<float>(document.numberOr(transformPath + "offset.0", 0)),
                                 static_cast<float>(document.numberOr(transformPath + "offset.1", 0))};
             transform.scale = {static_cast<float>(document.numberOr(transformPath + "scale.0", 1)),
