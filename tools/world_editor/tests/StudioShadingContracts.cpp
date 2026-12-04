@@ -1,5 +1,7 @@
-#include "ui/studio/StudioShading.hpp"
+#include "ui/studio/StudioPanels.hpp"
+#include "imgui.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace novacore::editor {
@@ -50,6 +52,39 @@ bool studioShadingContract() {
             preview.lighting.fillIntensity != scene.lighting.fillIntensity) return false;
     }
     return true;
+}
+
+bool studioShadingMenuContract() {
+    StudioPanelState panels;
+    panels.probe = true;
+    auto& io = ImGui::GetIO();
+    const auto frame = [&] {
+        ImGui::NewFrame();
+        panels.probes.clear();
+        if (ImGui::BeginMainMenuBar()) {
+            drawStudioShading(panels);
+            ImGui::EndMainMenuBar();
+        }
+        ImGui::Render();
+    };
+    const auto click = [&](const char* id) {
+        const auto item = std::ranges::find(panels.probes, id, &StudioWidgetProbe::id);
+        if (item == panels.probes.end()) return false;
+        const auto rect = item->logicalRect;
+        io.AddMousePosEvent(rect.x + rect.w / 2, rect.y + rect.h / 2);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+        return true;
+    };
+    frame();
+    frame();
+    if (!click("shading-menu") || !click("shading-shadows") || !panels.shading.shadows.enabled) return false;
+    panels.shading.sunYawDegrees = 35;
+    return click("shading-reset") && !panels.shading.shadows.enabled && panels.shading.sunYawDegrees == 0;
 }
 
 } // namespace novacore::editor

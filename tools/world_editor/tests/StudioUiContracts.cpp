@@ -24,6 +24,7 @@
 namespace novacore::editor {
 
 bool studioShadingContract();
+bool studioShadingMenuContract();
 
 namespace {
 bool workspaceTabPressContract() {
@@ -378,6 +379,10 @@ int studioUiTest() {
     if (!toolbarHistoryContract()) {
         std::cerr<<"Workspace toolbar lost document history or accepted an unavailable command\n";
         return 12;
+    }
+    if (!studioShadingMenuContract()) {
+        std::cerr << "World shading menu did not toggle shadows and restore its defaults\n";
+        return 17;
     }
     if (!assetInspectorContract()) {
         std::cerr<<"Asset browser selection, dependency navigation or dock sizing failed\n";

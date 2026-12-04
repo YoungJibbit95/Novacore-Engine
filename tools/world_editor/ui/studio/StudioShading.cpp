@@ -6,8 +6,10 @@ namespace novacore::editor {
 
 void drawStudioShading(StudioPanelState& panels) {
     const bool open = ImGui::BeginMenu("Shading");
-    probeStudioWidget(panels, "shading-menu");
-    if (!open) return;
+    if (!open) {
+        probeStudioWidget(panels, "shading-menu");
+        return;
+    }
     auto& preview = panels.shading;
     using View = render::RenderDebugView;
     if (ImGui::MenuItem("Lit", nullptr, preview.view == View::Lit)) preview.view = View::Lit;

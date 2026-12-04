@@ -7,7 +7,6 @@
 #include "novacore/core/Log.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <utility>
 
 namespace novacore::render::detail {
