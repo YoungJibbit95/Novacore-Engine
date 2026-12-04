@@ -1,6 +1,6 @@
 # Recovery progress
 
-## glTF accessor decoding · 4 December 2026
+## glTF accessor decoding - 4 December 2026
 
 Runtime commit `a20cf8152498edf8a33cda89867d2a9ceed0f1ee` moves the shared
 buffer-view and typed accessor readers into `engine/src/assets/import/gltf/`.
