@@ -106,6 +106,14 @@ Separate: geometry/collision, collision queries, character controller, rigid bod
 
 Separate glTF/GLB parsing into: container parsing, JSON interpretation, buffer resolution, buffer views, accessors, vertex/index decoding, node hierarchies, transforms, mesh primitives, materials/textures, skin data, animation data, metadata, validation/diagnostics.
 
+### Replaying a glTF importer extraction
+
+Keep typed accessor decoding private under `engine/src/assets/import/gltf/`. Register extracted implementation files in the [asset target source list](../../../engine/src/assets/CMakeLists.txt).
+
+For a behavior-preserving change, run the [matched import replay](../../../.github/workflows/gltf-import-replay.yml). Include `[gltf-import-parity]` in the PR body when the changed paths match the workflow, or dispatch it on the candidate ref with a compatible `baseline_ref`. The replay builds `novacore_gltf_animation_import_tests` and `novacore_gltf_material_texture_tests` on both revisions using the candidate animation fixture on both sides. Require both executables to pass and the ordered `GLTF_TRACE` lines to match exactly, with at least three lines per revision. Check the [engine test registrations](../../../cmake/Tests.cmake) when renaming a target.
+
+Build Nemisis against that exact engine revision. For an installed SDK, verify that CMake resolved the candidate package because a sibling source checkout takes precedence. Run `nemisis_player_skeletal_animator_tests` for the cooked operator and arms, then the full non-GPU CTest suite. Record both Git SHAs, the build configuration and test results. Rendering changes also need a device run.
+
 ## Networking
 
 Separate: datagram transport, platform sockets, loopback, packet framing, bitstream encoding, protocol validation, sequence tracking, snapshot encoding/decoding, delta generation, baseline storage, replication, prediction, reconciliation, interpolation.
