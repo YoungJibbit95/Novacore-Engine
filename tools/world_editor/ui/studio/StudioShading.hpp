@@ -2,6 +2,7 @@
 
 #include "novacore/render/Renderer.hpp"
 
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -17,6 +18,7 @@ struct StudioShading {
     float keyRadianceScale = 1;
     float rimScale = 1;
     float specularScale = 1;
+    std::array<float,3> sunTint{1,1,1};
     bool materialMaps = true;
     render::RenderDirectionalShadows shadows{};
 
@@ -33,6 +35,9 @@ struct StudioShading {
         light.rimIntensity *= rimScale;
         light.specularIntensity *= specularScale;
         light.keyRadiance = light.keyRadiance * keyRadianceScale;
+        light.keyRadiance.x *= sunTint[0];
+        light.keyRadiance.y *= sunTint[1];
+        light.keyRadiance.z *= sunTint[2];
         frame.materialTexturesEnabled = frame.materialTexturesEnabled && materialMaps;
         frame.directionalShadows = shadows;
     }

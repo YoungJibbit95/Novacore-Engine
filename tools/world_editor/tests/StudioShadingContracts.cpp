@@ -18,6 +18,7 @@ bool studioShadingContract() {
     shading.rimScale = 3;
     shading.specularScale = 0;
     shading.keyRadianceScale = 3;
+    shading.sunTint = {1,0.5F,0};
     shading.materialMaps = false;
     shading.shadows.enabled = true;
     shading.shadows.resolution = 512;
@@ -30,8 +31,8 @@ bool studioShadingContract() {
         preview.lighting.ambientIntensity != scene.lighting.ambientIntensity * 0.5F ||
         preview.lighting.fillIntensity != scene.lighting.fillIntensity * 2 ||
         preview.lighting.rimIntensity != scene.lighting.rimIntensity * 3 || preview.lighting.specularIntensity != 0 ||
-        preview.lighting.keyRadiance.x != 3 || preview.lighting.keyRadiance.y != 1.5F ||
-        preview.lighting.keyRadiance.z != 0.75F || preview.materialTexturesEnabled ||
+        preview.lighting.keyRadiance.x != 3 || preview.lighting.keyRadiance.y != 0.75F ||
+        preview.lighting.keyRadiance.z != 0 || preview.materialTexturesEnabled ||
         !preview.directionalShadows.enabled || preview.directionalShadows.resolution != 512 ||
         preview.directionalShadows.distance != 70) return false;
 
