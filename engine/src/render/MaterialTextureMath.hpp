@@ -99,8 +99,8 @@ struct MaterialTextureUniforms final {
     std::array<float, 4> mapEnabled{}; // base color, metallic/roughness, normal, emissive
     std::array<float, 4> emissiveNormalScale{};
     std::array<std::uint32_t, 4> uvSets{};
-    // Strength, sampling mode, UV set, padding; see material_textures.glsl.
-    std::array<float, 4> occlusion{};
+    // AO strength, AO mode, AO UV set and base-color UV tiling; see material_textures.glsl.
+    std::array<float, 4> occlusion{0, 0, 0, 1};
 };
 static_assert(sizeof(MaterialTextureUniforms) == 64);
 static_assert(offsetof(MaterialTextureUniforms, emissiveNormalScale) == 16);
@@ -124,7 +124,8 @@ materialTextureUniforms(const assets::GltfMaterialData& material) {
                                  material.normalTexCoord, material.emissiveTexCoord};
     const std::array indices{material.baseColorTextureIndex, material.metallicRoughnessTextureIndex,
                              material.normalTextureIndex, material.emissiveTextureIndex};
-    if (material.alphaMode != "OPAQUE" || !std::isfinite(material.normalScale) ||
+    if (material.alphaMode != "OPAQUE" || !std::isfinite(material.baseColorTiling) ||
+        material.baseColorTiling <= 0.0F || !std::isfinite(material.normalScale) ||
         !std::isfinite(material.emissiveStrength) || material.emissiveStrength < 0 ||
         !std::isfinite(material.metallicFactor) || material.metallicFactor < 0 || material.metallicFactor > 1 ||
         !std::isfinite(material.roughnessFactor) || material.roughnessFactor < 0 || material.roughnessFactor > 1) {
@@ -144,7 +145,8 @@ materialTextureUniforms(const assets::GltfMaterialData& material) {
     if (!finiteVec3(emissive) || emissive.x < 0 || emissive.y < 0 || emissive.z < 0) {
         return std::nullopt;
     }
-    return MaterialTextureUniforms{{}, {emissive.x, emissive.y, emissive.z, material.normalScale}, coordinates};
+    return MaterialTextureUniforms{{}, {emissive.x, emissive.y, emissive.z, material.normalScale}, coordinates,
+                                   {0, 0, 0, material.baseColorTiling}};
 }
 
 inline constexpr std::size_t materialOcclusionSlot = 4;

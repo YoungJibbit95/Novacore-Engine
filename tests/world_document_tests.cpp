@@ -29,7 +29,7 @@ int main() {
     auto doc = original;
     doc.objects[0].id = "near";
     require(validateWorldDocument(doc).has_value(), "duplicate ID");
-    doc = original; doc.schemaVersion = 3;
+    doc = original; doc.schemaVersion = kWorldSurfaceSchemaVersion + 1;
     require(validateWorldDocument(doc).has_value(), "unknown version");
     doc = original; doc.id = "../bad";
     require(validateWorldDocument(doc).has_value(), "unsafe map ID");

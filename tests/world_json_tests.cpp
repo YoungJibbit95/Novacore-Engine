@@ -46,7 +46,7 @@ int main() {
         require(deserializeWorldJson(text, decoded).has_value(), "reject malformed document");
         require(decoded.id == "map" && decoded.objects.size() == 1 && decoded.objects[0].id == "box", "transactional load failure");
     };
-    for (const auto* bad : {"", "[]", "{}", "null", R"({"schemaVersion":3,"id":"map","objects":[]})",
+    for (const auto* bad : {"", "[]", "{}", "null", R"({"schemaVersion":4,"id":"map","objects":[]})",
         R"({"schemaVersion":"1","id":"map","objects":[]})", R"({"schemaVersion":1,"id":"map","objects":[],"id":"other"})",
         R"({"schemaVersion":1,"id":"map","objects":[],"extra":{}})", R"({"schemaVersion":1,"id":"map","objects":{},})",
         R"({"schemaVersion":1,"id":"map","objects":[]}) trailing", R"({"schemaVersion":1,"id":"map","objects":[] ,})",
@@ -92,5 +92,33 @@ int main() {
     require(deserializeWorldJson(R"({"schemaVersion":2,"id":"map","objects":[{"id":"a","name":"A","position":[0,0,0],"kind":"mesh","assetId":"prop","rotationDegrees":[0,0,0],"scale":[1,1,1],"blocksMovement":true}]})",decoded).has_value(),"unsupported mesh blocking rejected");
     require(!deserializeWorldJson(version1,decoded)&&decoded.schemaVersion==1&&
         !serializeWorldJson(decoded,again)&&again==version1,"legacy exact byte round-trip preserved");
+    auto surfaced = version2;
+    surfaced.schemaVersion = kWorldSurfaceSchemaVersion;
+    surfaced.objects.front().textureAssetId = "tex_wall";
+    surfaced.objects.front().textureTiling = 4;
+    surfaced.objects.back().textureAssetId = "tex_trim";
+    require(!serializeWorldJson(surfaced,json) && !deserializeWorldJson(json,decoded) &&
+            decoded.objects.front().textureAssetId == "tex_wall" && decoded.objects.front().textureTiling == 4 &&
+            decoded.objects.back().textureAssetId == "tex_trim" && decoded.objects.back().textureTiling == 1,
+            "surface overrides round-trip for boxes and meshes");
+    require(!serializeWorldJson(decoded,again) && again==json, "deterministic schema 3");
+    auto older = json;
+    older.replace(older.find("\"schemaVersion\":3"),17,"\"schemaVersion\":2");
+    require(deserializeWorldJson(older,decoded).has_value() && decoded.schemaVersion==3,
+            "legacy schema rejects new surface fields transactionally");
+    for (const float invalidTiling : {0.0F, 65.0F, std::numeric_limits<float>::quiet_NaN()}) {
+        auto wrong = surfaced;
+        wrong.objects.front().textureTiling = invalidTiling;
+        require(serializeWorldJson(wrong,again).has_value(), "reject out-of-range or non-finite UV tiling");
+    }
+    auto wrong = surfaced;
+    wrong.objects.front().textureAssetId.clear();
+    require(serializeWorldJson(wrong,again).has_value(), "tiling needs a surface texture");
+    wrong = surfaced;
+    wrong.objects[2].textureAssetId = "tex_wall";
+    require(serializeWorldJson(wrong,again).has_value(), "markers cannot carry a surface");
+    wrong = surfaced;
+    wrong.objects.front().textureAssetId = "../private";
+    require(serializeWorldJson(wrong,again).has_value(), "world surface stores a catalog ID");
     std::cout << "World JSON: " << checks << " checks passed\n";
 }

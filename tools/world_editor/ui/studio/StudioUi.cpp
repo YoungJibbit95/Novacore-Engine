@@ -153,7 +153,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;
     if (frame.workspace==Workspace::World) {
-        drawStudioPanels(e,keys,p.panels,mapEditing&&!frame.workspaceChanged,navigating);
+        drawStudioPanels(e,keys,p.panels,mapEditing&&!frame.workspaceChanged,navigating,browser,resources);
         if (browser&&preview&&resources)
             drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
                 accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset);
@@ -191,6 +191,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     }
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
+    frame.shaderView=p.panels.shaderView;
+    frame.ambientScale=p.panels.ambientScale;
     // Unlike WantCaptureMouse, this allows the source row to retain its
     // active ID while the pointer is over the transparent central dock node.
     // Floating/overlapping windows and popups remain invalid drop targets.

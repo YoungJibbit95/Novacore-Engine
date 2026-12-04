@@ -17,6 +17,19 @@ using namespace world;
 using math::Vec3;
 
 int selfTest() {
+    EditorSession surfaces;
+    surfaces.select("floor");
+    if (!surfaces.setTexture("stone",4)||surfaces.doc.schemaVersion!=kWorldSurfaceSchemaVersion) return 80;
+    if (!surfaces.addMesh("fixture",{})||surfaces.doc.schemaVersion!=kWorldSurfaceSchemaVersion) return 81;
+    surfaces.undo();
+    if (!surfaces.object()||surfaces.object()->textureTiling!=4) return 82;
+    if (!surfaces.setTexture({},1)||!surfaces.object()->textureAssetId.empty()) return 83;
+    surfaces.undo();
+    if (surfaces.object()->textureAssetId!="stone") return 84;
+    surfaces.undo();
+    if (surfaces.dirty||surfaces.doc.schemaVersion!=kWorldSchemaVersion) return 85;
+    surfaces.select("spawn");
+    if (surfaces.setTexture("stone",1)||surfaces.dirty) return 86;
     EditorSession e;
     if (validateWorldDocument(e.doc)) return 1;
     const Layout l(1280,720);

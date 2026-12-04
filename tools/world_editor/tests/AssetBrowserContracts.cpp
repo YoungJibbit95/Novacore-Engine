@@ -82,6 +82,54 @@ bool characterVisibilityContract(const std::filesystem::path& root) {
     std::ofstream(root/"character.metadata.json")<<R"({"collision":"physical capsule"})";
     return !browser.loadCharacterPreview("actor",mesh)&&mesh.primitives.size()==3;
 }
+
+bool surfaceOverrideContract(const std::filesystem::path& root) {
+    // Opaque 1x1 PNG. The editor loads the same catalog record as the game.
+    constexpr unsigned char png[]{
+        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,4,0,0,0,181,28,12,2,
+        0,0,0,11,73,68,65,84,120,218,99,252,255,31,0,3,3,2,0,239,162,167,91,0,0,0,0,73,69,78,68,174,66,96,130};
+    std::ofstream(root/"surface.png",std::ios::binary).write(reinterpret_cast<const char*>(png),sizeof(png));
+    std::ofstream(root/"surfaces.json")
+        <<R"({"assets":[{"id":"model","kind":"mesh","cooked":"triangle.glb"},{"id":"paint","kind":"texture","cooked":"surface.png"}]})";
+    AssetBrowser browser;
+    if (browser.load("surfaces.json",root)) return false;
+    EditorSession editor;
+    editor.doc={world::kWorldMeshSchemaVersion,"surface",{
+        {"box","Box",{2,3,4},world::WorldBox{{2,1,0.5F},true}},
+        {"box2","Box 2",{},world::WorldBox{}},
+        {"model","Model",{},world::WorldMeshInstance{"model"}}}};
+    render::Renderer renderer;
+    WorldMeshResources resources(renderer);
+    for (const auto* id:{"box","box2","model"}) {
+        editor.select(id);
+        if (!resources.applyTexture(browser,editor,"paint",2)) return false;
+    }
+    resources.refresh(browser,editor);
+    auto frame=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
+    resources.append(editor,frame);
+    if (!frame.worldBoxes.empty()||frame.worldMeshes.size()!=3||resources.count()!=2||
+        frame.worldMeshes[0].mesh!=frame.worldMeshes[1].mesh||frame.worldMeshes[0].mesh==frame.worldMeshes[2].mesh||
+        frame.worldMeshes[0].scale.x!=4||frame.worldMeshes[0].scale.y!=2||frame.worldMeshes[0].scale.z!=1||
+        frame.worldMeshes[0].position.x!=2||!frame.materialTexturesEnabled) return false;
+    const auto old=frame.worldMeshes[2].mesh;
+    const auto revision=editor.revision;
+    if (resources.applyTexture(browser,editor,"model",2)||editor.revision!=revision||
+        !resources.applyTexture(browser,editor,"paint",3)) return false;
+    resources.refresh(browser,editor);
+    frame={};
+    resources.append(editor,frame);
+    if (frame.worldMeshes.size()!=1||frame.worldMeshes.front().mesh==old||renderer.staticMeshData(old)) return false;
+    const auto hit=resources.pickMesh(editor.doc,{0,1,-5},{0,0,1},10);
+    if (!hit||hit->objectId!="model") return false;
+    // Simulate reopening after the cooked texture becomes unavailable.
+    std::filesystem::remove(root/"surface.png");
+    if (browser.load("surfaces.json",root)) return false;
+    resources.refresh(browser,editor);
+    frame=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
+    resources.append(editor,frame);
+    return !resources.error().empty()&&frame.worldBoxes.size()==2&&frame.worldMeshes.size()==1&&
+           resources.count()==1&&renderer.meshResourceStats().registeredResources==1;
+}
 }
 int assetBrowserTest() {
     namespace fs=std::filesystem;
@@ -94,6 +142,10 @@ int assetBrowserTest() {
         return 38;
     }
     fixture(root/"triangle.glb");
+    if (!surfaceOverrideContract(root)) {
+        std::cerr<<"World surface override draw/cache/fallback contract failed\n";
+        return 42;
+    }
     {std::ofstream f(root/"catalog.json"); f<<R"({"manifest":{"name":"test","root":"."},"assets":[{"id":"test_mesh","kind":"mesh","cooked":"triangle.glb","tags":["Environment","Wall"]},{"id":"test_material","kind":"material","tags":["Wall"]},{"id":"missing","kind":"mesh","cooked":"missing.glb"},{"id":"escape","kind":"mesh","cooked":"../triangle.glb"}]})";}
     AssetBrowser browser;
     if (browser.load("catalog.json",root)||browser.records().size()!=4) return 2;

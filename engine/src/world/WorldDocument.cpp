@@ -40,7 +40,7 @@ bool validBox(math::Vec3 center, math::Vec3 halfExtents) {
 } // namespace
 
 std::optional<std::string> validateWorldDocument(const WorldDocument& document) {
-    if (document.schemaVersion != kWorldSchemaVersion && document.schemaVersion != kWorldMeshSchemaVersion) return "Unsupported world schema version";
+    if (document.schemaVersion < kWorldSchemaVersion || document.schemaVersion > kWorldSurfaceSchemaVersion) return "Unsupported world schema version";
     if (!validId(document.id)) return "Invalid world ID";
     if (document.objects.size() > kWorldObjectLimit) return "World object limit exceeded";
     std::unordered_set<std::string_view> ids;
@@ -50,12 +50,22 @@ std::optional<std::string> validateWorldDocument(const WorldDocument& document) 
         if (!ids.insert(object.id).second) return "Duplicate object ID: " + object.id;
         if (!validName(object.name)) return "Invalid name: " + object.id;
         if (!inBounds(object.position)) return "Invalid position: " + object.id;
+        if (!object.textureAssetId.empty()) {
+            if (document.schemaVersion < kWorldSurfaceSchemaVersion ||
+                !(std::holds_alternative<WorldBox>(object.data) || std::holds_alternative<WorldMeshInstance>(object.data)))
+                return "Surface texture requires a schema 3 box or mesh: " + object.id;
+            if (!validId(object.textureAssetId)) return "Invalid texture asset ID: " + object.id;
+            if (!std::isfinite(object.textureTiling) || object.textureTiling < kWorldTextureTilingMin ||
+                object.textureTiling > kWorldTextureTilingMax) return "Invalid texture tiling: " + object.id;
+        } else if (object.textureTiling != 1.0F) {
+            return "Texture tiling requires a texture asset: " + object.id;
+        }
         if (const auto* box = std::get_if<WorldBox>(&object.data)) {
             if (!validBox(object.position, box->halfExtents)) return "Invalid box bounds: " + object.id;
         } else if (const auto* asset = std::get_if<WorldAssetReference>(&object.data)) {
             if (!validId(asset->assetId)) return "Invalid asset ID: " + object.id;
         } else if (const auto* mesh = std::get_if<WorldMeshInstance>(&object.data)) {
-            if (document.schemaVersion != kWorldMeshSchemaVersion)
+            if (document.schemaVersion < kWorldMeshSchemaVersion)
                 return "Mesh instance requires world schema 2: " + object.id;
             if (!validId(mesh->assetId)) return "Invalid mesh asset ID: " + object.id;
             for (const auto angle:components(mesh->rotationDegrees))

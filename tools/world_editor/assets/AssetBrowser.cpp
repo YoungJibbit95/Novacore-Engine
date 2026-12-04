@@ -1,6 +1,7 @@
 #include "assets/AssetBrowser.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/assets/GltfMetadata.hpp"
+#include "novacore/assets/WorldSurface.hpp"
 #include "novacore/io/FileSystem.hpp"
 #include <algorithm>
 #include <cmath>
@@ -132,6 +133,11 @@ std::optional<std::string> AssetBrowser::loadStaticPreview(std::string_view id,
     const auto* record=find(id);
     if (!record) return "Unknown asset ID";
     return assets::loadStaticWorldMesh(*record,root_,mesh,bounds);
+}
+std::optional<std::string> AssetBrowser::loadSurfaceTexture(std::string_view id,assets::GltfImageData& image) const {
+    const auto* record=find(id);
+    if (!record) return "Unknown texture asset ID";
+    return assets::loadWorldSurfaceTexture(*record,root_,image);
 }
 std::optional<std::string> AssetBrowser::loadCharacterPreview(std::string_view id,assets::GltfMeshData& mesh) const {
     const auto* record=find(id);

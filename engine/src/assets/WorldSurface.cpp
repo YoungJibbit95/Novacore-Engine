@@ -1,0 +1,184 @@
+#include "novacore/assets/WorldSurface.hpp"
+
+#include "ImageDecoder.hpp"
+#include "ProjectAssetPath.hpp"
+#include "novacore/world/WorldDocument.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <fstream>
+#include <limits>
+
+namespace novacore::assets {
+namespace {
+
+constexpr std::size_t maxPngBytes = 16U * 1024U * 1024U;
+
+bool validTiling(float value) {
+    return std::isfinite(value) && value >= world::kWorldTextureTilingMin && value <= world::kWorldTextureTilingMax;
+}
+
+math::Vec2 projectUv(math::Vec3 p, math::Vec3 normal) {
+    const auto x = std::abs(normal.x), y = std::abs(normal.y), z = std::abs(normal.z);
+    if (x > y && x >= z) return {normal.x > 0 ? -p.z : p.z, -p.y};
+    if (z > y) return {normal.z > 0 ? p.x : -p.x, -p.y};
+    return {p.x, normal.y < 0 ? -p.z : p.z};
+}
+
+// With no authored normals, use the plane with the two largest extents.
+math::Vec3 projectionNormal(const std::vector<math::Vec3>& positions) {
+    auto lo = positions.front(), hi = lo;
+    for (const auto p : positions) {
+        lo = {std::min(lo.x,p.x), std::min(lo.y,p.y), std::min(lo.z,p.z)};
+        hi = {std::max(hi.x,p.x), std::max(hi.y,p.y), std::max(hi.z,p.z)};
+    }
+    const auto extent = hi - lo;
+    if (extent.x < extent.y && extent.x <= extent.z) return {1,0,0};
+    if (extent.z < extent.y) return {0,0,1};
+    return {0,1,0};
+}
+
+} // namespace
+
+std::optional<std::string> loadWorldSurfaceTexture(
+    const AssetRecord& record, const std::filesystem::path& projectRoot, GltfImageData& out) {
+    if (record.kind != AssetKind::Texture) return "Select a catalog texture";
+    const auto& file = record.cookedPath;
+    auto extension = file.extension().string();
+    for (char& ch : extension) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    if (file.empty() || file.has_root_path() || extension != ".png" ||
+        std::find(file.begin(), file.end(), "..") != file.end()) return "Texture requires a cooked project PNG";
+
+    std::error_code ec;
+    const auto root = std::filesystem::canonical(projectRoot, ec);
+    if (ec || !std::filesystem::is_directory(root, ec) || ec) return "Invalid project asset root";
+    std::string error;
+    const auto path = detail::regularUnderRoot(root, root / file, maxPngBytes, error);
+    if (!path) return error;
+    std::ifstream input(*path, std::ios::binary | std::ios::ate);
+    const auto size = input.tellg();
+    if (size <= 0 || size > static_cast<std::streamoff>(maxPngBytes)) return "Surface PNG is unreadable or exceeds 16 MiB";
+    auto bytes = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(size));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes->data()), static_cast<std::streamsize>(bytes->size())))
+        return "Cannot read surface PNG";
+    const auto decoded = detail::decodeGltfImage(*bytes, "image/png");
+    if (!decoded.ok()) return decoded.error;
+    out = {record.id, "image/png", file.generic_string(), -1, std::move(bytes)};
+    return {};
+}
+
+std::optional<std::string> applyWorldSurfaceTexture(GltfMeshData& mesh, const GltfImageData& texture, float tiling) {
+    if (!validTiling(tiling)) return "Invalid surface texture tiling";
+    if (texture.mimeType != "image/png" || !texture.encodedBytes || texture.encodedBytes->empty() ||
+        texture.encodedBytes->size() > maxPngBytes) return "Missing or invalid surface PNG";
+    if (mesh.primitives.empty()) return "Cannot texture an empty mesh";
+    constexpr auto maxIndex = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    if (mesh.images.size() >= maxIndex || mesh.textures.size() >= maxIndex || mesh.materials.size() >= maxIndex)
+        return "Mesh material resource limit exceeded";
+    bool needsMaterial = false;
+    for (const auto& primitive : mesh.primitives) {
+        if (primitive.materialIndex < -1 ||
+            (primitive.materialIndex >= 0 && static_cast<std::size_t>(primitive.materialIndex) >= mesh.materials.size()))
+            return "Invalid surface material reference";
+        needsMaterial |= primitive.materialIndex == -1;
+        if (primitive.materialIndex >= 0) {
+            const auto& material = mesh.materials[static_cast<std::size_t>(primitive.materialIndex)];
+            if (material.alphaMode != "OPAQUE")
+                return "Surface override requires an opaque material: " + material.name;
+            // The Vulkan material path treats an unsupported MR/normal/emissive slot
+            // as a factor-only fallback for the whole material. Keep authored maps intact.
+            const std::array indices{material.metallicRoughnessTextureIndex, material.normalTextureIndex,
+                                     material.emissiveTextureIndex};
+            const std::array uvSets{material.metallicRoughnessTexCoord, material.normalTexCoord,
+                                    material.emissiveTexCoord};
+            for (std::size_t slot = 0; slot < indices.size(); ++slot) {
+                if (indices[slot] < 0) continue;
+                if (material.textureTransforms[slot + 1].enabled || uvSets[slot] > 1 ||
+                    (uvSets[slot] == 1 ? primitive.texcoords1.empty() : primitive.texcoords.empty()))
+                    return "Surface override cannot preserve the material's texture coordinates: " + material.name;
+            }
+            if (material.normalTextureIndex >= 0 && primitive.normals.empty())
+                return "Surface override cannot preserve the normal map without vertex normals: " + material.name;
+        }
+        const auto count = primitive.positions.size();
+        if (!count || (!primitive.texcoords.empty() && primitive.texcoords.size() != count) ||
+            (!primitive.texcoords1.empty() && primitive.texcoords1.size() != count) ||
+            (!primitive.normals.empty() && primitive.normals.size() != count)) return "Invalid surface vertex attributes";
+        const auto usableUv = [](math::Vec2 uv) {
+            return std::isfinite(uv.x) && std::isfinite(uv.y) &&
+                   std::abs(uv.x) <= 65536 && std::abs(uv.y) <= 65536;
+        };
+        if (!std::ranges::all_of(primitive.texcoords, usableUv) || !std::ranges::all_of(primitive.texcoords1, usableUv))
+            return "Surface UV exceeds supported coordinates";
+        if (primitive.texcoords.empty()) {
+            for (const auto p : primitive.positions)
+                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+                    std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}) > world::kWorldCoordinateLimit)
+                    return "Invalid vertex position for surface UV projection";
+        }
+    }
+
+    const int imageIndex = static_cast<int>(mesh.images.size());
+    const int textureIndex = static_cast<int>(mesh.textures.size());
+    mesh.images.push_back(texture);
+    mesh.textures.push_back({imageIndex, -1}); // Default glTF sampler uses REPEAT on both axes.
+    const int defaultMaterial = static_cast<int>(mesh.materials.size());
+    if (needsMaterial) {
+        auto& material = mesh.materials.emplace_back();
+        material.materialIndex = static_cast<std::size_t>(defaultMaterial);
+        material.metallicFactor = 0.0F;
+    }
+    for (auto& material : mesh.materials) {
+        material.baseColorTextureIndex = textureIndex;
+        material.baseColorFactor = {1,1,1,1};
+        material.textureTransforms[0] = {};
+        material.baseColorTiling = tiling;
+        if (material.baseColorTexCoord > 1) material.baseColorTexCoord = 0;
+    }
+    for (auto& primitive : mesh.primitives) {
+        if (primitive.materialIndex == -1) primitive.materialIndex = defaultMaterial;
+        auto& material = mesh.materials[static_cast<std::size_t>(primitive.materialIndex)];
+        if (primitive.texcoords1.empty()) material.baseColorTexCoord = 0;
+        if (primitive.texcoords.empty()) {
+            const auto fallback = projectionNormal(primitive.positions);
+            primitive.texcoords.reserve(primitive.positions.size());
+            for (std::size_t i = 0; i < primitive.positions.size(); ++i)
+                primitive.texcoords.push_back(projectUv(primitive.positions[i], primitive.normals.empty() ? fallback : primitive.normals[i]));
+        }
+    }
+    mesh.sceneInfo.imageCount = mesh.images.size();
+    mesh.sceneInfo.materialCount = mesh.materials.size();
+    return {};
+}
+
+GltfMeshData makeWorldUnitBox() {
+    GltfMeshData mesh;
+    auto& primitive = mesh.primitives.emplace_back();
+    auto face = [&](math::Vec3 p, math::Vec3 right, math::Vec3 up, math::Vec3 normal) {
+        const auto first = static_cast<std::uint32_t>(primitive.positions.size());
+        primitive.positions.insert(primitive.positions.end(), {p, p + right, p + right + up, p + up});
+        primitive.normals.insert(primitive.normals.end(), 4, normal);
+        primitive.texcoords.insert(primitive.texcoords.end(), {{0,1},{1,1},{1,0},{0,0}});
+        primitive.indices.insert(primitive.indices.end(), {first,first+1,first+2,first,first+2,first+3});
+    };
+    face({.5F,-.5F,.5F}, {0,0,-1}, {0,1,0}, {1,0,0});
+    face({-.5F,-.5F,-.5F}, {0,0,1}, {0,1,0}, {-1,0,0});
+    face({-.5F,.5F,.5F}, {1,0,0}, {0,0,-1}, {0,1,0});
+    face({-.5F,-.5F,-.5F}, {1,0,0}, {0,0,1}, {0,-1,0});
+    face({-.5F,-.5F,.5F}, {1,0,0}, {0,1,0}, {0,0,1});
+    face({.5F,-.5F,-.5F}, {-1,0,0}, {0,1,0}, {0,0,-1});
+    mesh.sceneInfo.meshCount = 1;
+    return mesh;
+}
+
+std::string worldSurfaceResourceKey(std::string_view geometryId, std::string_view textureAssetId, float tiling) {
+    if (textureAssetId.empty()) return std::string(geometryId);
+    return "world-surface:" + std::to_string(geometryId.size()) + ":" + std::string(geometryId) +
+        ":" + std::to_string(textureAssetId.size()) + ":" + std::string(textureAssetId) +
+        ":" + std::to_string(std::bit_cast<std::uint32_t>(tiling));
+}
+} // namespace novacore::assets
+

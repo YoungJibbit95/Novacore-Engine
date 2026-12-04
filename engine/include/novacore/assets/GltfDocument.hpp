@@ -132,6 +132,8 @@ struct GltfMaterialData final {
     // Base color, metallic/roughness, normal, emissive, occlusion. Retained even when the
     // current renderer explicitly falls back for KHR_texture_transform.
     std::array<GltfTextureTransformData, 5> textureTransforms{};
+    // Authored world surface repeat. Imported glTF materials use their original UV scale.
+    float baseColorTiling = 1.0F;
 };
 
 struct GltfImageData final {

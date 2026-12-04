@@ -2,7 +2,7 @@ layout(set = 1, binding = 1, std140) uniform MaterialTextures {
     vec4 enabled_maps;
     vec4 emissive_normal_scale;
     uvec4 uv_sets;
-    vec4 occlusion; // strength, sampling mode (0 disabled, 1 ORM, 2 separate), UV set, padding
+    vec4 occlusion; // strength, sampling mode (0 disabled, 1 ORM, 2 separate), AO UV set, base-color UV tiling
 } material;
 layout(set = 1, binding = 2) uniform sampler2D base_color_map;
 layout(set = 1, binding = 3) uniform sampler2D metallic_roughness_map;

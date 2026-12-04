@@ -14,6 +14,9 @@ namespace novacore::world {
 // Keep schema 1 as the default for existing primitive-only documents.
 inline constexpr unsigned kWorldSchemaVersion = 1;
 inline constexpr unsigned kWorldMeshSchemaVersion = 2;
+inline constexpr unsigned kWorldSurfaceSchemaVersion = 3;
+inline constexpr float kWorldTextureTilingMin = 0.0625F;
+inline constexpr float kWorldTextureTilingMax = 64.0F;
 inline constexpr std::size_t kWorldObjectLimit = 100000;
 inline constexpr float kWorldCoordinateLimit = 10000.0F;
 
@@ -41,6 +44,9 @@ struct WorldObject final {
     std::string name;
     math::Vec3 position{};
     WorldObjectData data{WorldBox{}};
+    // Schema 3 boxes and meshes can select a project texture for their base color.
+    std::string textureAssetId{};
+    float textureTiling = 1.0F;
 };
 struct WorldDocument final {
     unsigned schemaVersion = kWorldSchemaVersion;

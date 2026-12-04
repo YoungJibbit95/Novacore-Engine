@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/AssetBrowser.hpp"
+#include "novacore/assets/GltfDocument.hpp"
 #include "viewport/MeshPicking.hpp"
 #include "novacore/render/Renderer.hpp"
 #include "novacore/world/WorldDocument.hpp"
@@ -9,7 +10,7 @@
 namespace novacore::editor {
 struct EditorSession;
 
-// Owns only map mesh handles, shared by all instances of one catalog ID.
+// Shares static geometry and texture variants across authored instances.
 // The renderer still owns actual GPU lifetime/synchronization.
 class WorldMeshResources final {
 public:
@@ -18,8 +19,10 @@ public:
     WorldMeshResources(const WorldMeshResources&)=delete;
     WorldMeshResources& operator=(const WorldMeshResources&)=delete;
     bool arm(const AssetBrowser& browser,EditorSession& editor,std::string_view id);
+    bool applyTexture(const AssetBrowser& browser,EditorSession& editor,std::string_view id,float tiling);
     void refresh(const AssetBrowser& browser,EditorSession& editor);
     void append(const EditorSession& editor,render::RenderFrameInfo& frame) const;
+    [[nodiscard]] bool appendTexturedBox(const world::WorldObject& object,render::RenderFrameInfo& frame) const;
     [[nodiscard]] bool appendPlacementPreview(const EditorSession& editor,math::Vec3 position,
         render::RenderFrameInfo& frame) const;
     [[nodiscard]] std::optional<WorldSurfaceHit> pickMeshSurface(const world::WorldDocument& doc,
@@ -34,9 +37,19 @@ private:
         PreviewBounds bounds;
         std::shared_ptr<const assets::GltfMeshData> geometry;
     };
-    bool ensure(const AssetBrowser& browser,std::string_view id);
+    struct Source {
+        std::shared_ptr<const assets::GltfMeshData> mesh;
+        PreviewBounds bounds;
+    };
+    void resetForCatalog(const AssetBrowser& browser);
+    bool ensure(const AssetBrowser& browser,const std::string& geometry,const std::string& texture={},float tiling=1);
+    [[nodiscard]] const Entry* findMesh(const world::WorldObject& object) const;
     render::Renderer& renderer_;
     std::unordered_map<std::string,Entry> entries_;
+    std::unordered_map<std::string,const Entry*> texturedObjects_;
+    std::unordered_map<std::string,Source> sources_;
+    std::unordered_map<std::string,assets::GltfImageData> textures_;
+    std::size_t catalogRevision_=~std::size_t{};
     std::uint64_t generation_=~std::uint64_t{},revision_=~std::uint64_t{};
     std::string pending_,error_;
 };

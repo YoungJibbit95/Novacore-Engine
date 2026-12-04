@@ -7,6 +7,14 @@ namespace novacore::editor {
 using namespace world;
 using math::Vec3;
 
+namespace {
+unsigned schemaFor(const WorldObject& object,unsigned current) {
+    if (!object.textureAssetId.empty()) return std::max(current,kWorldSurfaceSchemaVersion);
+    if (std::holds_alternative<WorldMeshInstance>(object.data)) return std::max(current,kWorldMeshSchemaVersion);
+    return current;
+}
+}
+
 WorldDocument example() {
     return {kWorldSchemaVersion, "editor-room", {
         {"floor", "Floor", {0,-0.15F,1}, WorldBox{{5,0.15F,5},true}},
@@ -50,7 +58,7 @@ void EditorSession::apply(const Edit& edit,bool forward) {
 
 void EditorSession::commit(std::size_t index,std::optional<WorldObject> before,
                 std::optional<WorldObject> after,std::string selection,std::string message) {
-    const unsigned version=after&&std::holds_alternative<WorldMeshInstance>(after->data)?kWorldMeshSchemaVersion:doc.schemaVersion;
+    const unsigned version=after?schemaFor(*after,doc.schemaVersion):doc.schemaVersion;
     std::vector<ObjectDelta> changes;
     changes.push_back({index,std::move(before),std::move(after)});
     commitChanges(std::move(changes),std::move(selection),std::move(message),version);
@@ -72,7 +80,7 @@ bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string m
     unsigned version=doc.schemaVersion;
     for (auto& object:objects) {
         object.id=newId();
-        if (std::holds_alternative<WorldMeshInstance>(object.data)) version=kWorldMeshSchemaVersion;
+        version=schemaFor(object,version);
     }
     if (auto error=validateWorldDocument({version,doc.id,objects})) {
         nextId=previousId; status=*error; return false;
@@ -113,7 +121,7 @@ float* EditorSession::component(WorldObject& object,unsigned row) {
 }
 
 bool EditorSession::valid(const WorldObject& changed) {
-    const auto version=std::holds_alternative<WorldMeshInstance>(changed.data)?kWorldMeshSchemaVersion:doc.schemaVersion;
+    const auto version=schemaFor(changed,doc.schemaVersion);
     if (auto error=validateWorldDocument({version,doc.id,{changed}})) {
         status=*error; return false;
     }
@@ -143,6 +151,21 @@ void EditorSession::toggleCollision() {
             commit(static_cast<std::size_t>(current-doc.objects.data()),*current,changed,selected,"COLLISION FLAG CHANGED");
         }
     }
+}
+
+bool EditorSession::setTexture(std::string assetId,float tiling) {
+    auto* current=object();
+    if (!current||(!std::holds_alternative<WorldBox>(current->data)&&
+                   !std::holds_alternative<WorldMeshInstance>(current->data))) return false;
+    if (assetId.empty()) tiling=1.0F;
+    if (current->textureAssetId==assetId&&current->textureTiling==tiling) return true;
+    auto changed=*current;
+    changed.textureAssetId=std::move(assetId);
+    changed.textureTiling=tiling;
+    if (!valid(changed)) return false;
+    const auto message=changed.textureAssetId.empty()?"ORIGINAL SURFACE RESTORED":"TEXTURE APPLIED";
+    commit(static_cast<std::size_t>(current-doc.objects.data()),*current,std::move(changed),selected,message);
+    return true;
 }
 
 std::string EditorSession::newId() {

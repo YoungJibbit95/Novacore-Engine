@@ -46,7 +46,8 @@ bool hitAxis(EditorSession& e,const render::RenderCamera3D& c,const Layout& l,fl
     return hitGizmo(e,c,l,x,y);
 }
 
-render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l,bool legacyPanels,float mouseX,float mouseY) {
+render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l,
+                                 bool legacyPanels,float mouseX,float mouseY,const WorldMeshResources* meshes) {
     render::RenderFrameInfo f;
     f.clearColor=legacyPanels?Color{0.12F,0.15F,0.20F,1}:Color{0.023F,0.026F,0.036F,1};
     f.camera3D=camera;
@@ -68,7 +69,7 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
         const bool selected=o.id==e.selected;
         if (const auto* b=std::get_if<WorldBox>(&o.data)) {
             const auto color=legacyPanels?(selected?Color{0.66F,0.45F,0.94F,1}:Color{0.56F,0.62F,0.68F,1}):slate;
-            f.worldBoxes.push_back({o.position,b->halfExtents,color});
+            if (!meshes||!meshes->appendTexturedBox(o,f)) f.worldBoxes.push_back({o.position,b->halfExtents,color});
             if (selected&&!legacyPanels) drawSelectionBounds(f,o,{},b->halfExtents);
         } else if (std::holds_alternative<WorldMarker>(o.data)) {
             const Color c=legacyPanels&&selected?Color{0.66F,0.45F,0.94F,1}:Color{0.29F,0.85F,0.54F,1};

@@ -3,7 +3,7 @@
 // The sampler performs the sRGB decode. An absent texture contributes white.
 vec3 materialBaseColor(vec3 factor, vec2 uv) {
     if (material.enabled_maps.x > 0.5) {
-        return factor * texture(base_color_map, uv).rgb;
+        return factor * texture(base_color_map, uv * material.occlusion.w).rgb;
     }
     return factor;
 }

@@ -182,8 +182,11 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         const auto* filterLabel=state.kind||!state.tag.empty()?"Filters *":"Filters";
         const bool expanded=width>=ImGui::GetFontSize()*41;
         const float filters=expanded?212+gap:ImGui::CalcTextSize(filterLabel).x+buttonPadding;
+        const auto* selected=browser.find(state.selected);
+        const bool texture=selected&&selected->kind==assets::AssetKind::Texture;
         const char* placeLabel=catalogWorkspace?"Place in World":"Place";
-        const float commands=ImGui::CalcTextSize("Preview").x+ImGui::CalcTextSize(placeLabel).x+2*buttonPadding+gap;
+        const float commands=texture?ImGui::CalcTextSize("Apply to selection").x+buttonPadding:
+            ImGui::CalcTextSize("Preview").x+ImGui::CalcTextSize(placeLabel).x+2*buttonPadding+gap;
         const bool wrap=width-filters-commands-2*gap<96;
         ImGui::SetNextItemWidth(wrap?std::max(72.0F,width-filters-gap):width-filters-commands-2*gap);
         ImGui::InputTextWithHint("##asset-search","Search assets or tags",state.search.data(),state.search.size());
@@ -195,7 +198,22 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
             if (ImGui::BeginPopup("Asset filters")) { drawFilters(browser,state); ImGui::EndPopup(); }
         }
         if (!wrap) ImGui::SameLine();
-        const auto* selected=browser.find(state.selected);
+        if (texture) {
+            const auto* target=editor.object();
+            const bool canApply=target&&(std::holds_alternative<world::WorldBox>(target->data)||
+                                        std::holds_alternative<world::WorldMeshInstance>(target->data));
+            ImGui::BeginDisabled(!canApply||selected->cookedPath.empty());
+            if (ImGui::Button("Apply to selection")) {
+                if (resources.applyTexture(browser,editor,selected->id,target->textureTiling)) {
+                    preview.close();
+                    placed=catalogWorkspace;
+                }
+            }
+            probeStudioWidget(probes,"asset-apply-texture");
+            ImGui::EndDisabled();
+            if (!canApply&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Select a box or mesh in Map & World first.");
+        } else {
         ImGui::BeginDisabled(!selected||selected->kind!=assets::AssetKind::Mesh||selected->cookedPath.empty());
         if (ImGui::Button("Preview")&&selected) (void)preview.open(browser,selected->id);
         probeStudioWidget(probes,"asset-preview");
@@ -207,6 +225,7 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         probeStudioWidget(probes,"asset-place");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Choose a surface in World to place this mesh. Esc cancels.");
         ImGui::EndDisabled();
+        }
         updateMatches(browser,state);
         if (ImGui::BeginChild("##asset-list",{(width-gap)*0.51F,0},ImGuiChildFlags_Borders))
             drawCatalogRows(browser,state,probes,enabled&&!catalogWorkspace,catalogWorkspace,dragAsset);

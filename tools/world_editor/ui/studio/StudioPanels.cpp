@@ -1,6 +1,7 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "ui/studio/StudioNumericField.hpp"
 #include "assets/AssetPreview.hpp"
+#include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorCommands.hpp"
 #include "input/EditorKeymap.hpp"
@@ -90,7 +91,27 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
     }
     ImGui::End();
 }
-void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
+void surfaceControls(EditorSession& e,const AssetBrowser& browser,WorldMeshResources& resources,StudioPanelState& state) {
+    const auto& object=*e.object();
+    if (!std::holds_alternative<WorldBox>(object.data)&&!std::holds_alternative<WorldMeshInstance>(object.data)) return;
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##base-color-texture",object.textureAssetId.empty()?"Original surface":object.textureAssetId.c_str())) {
+        if (ImGui::Selectable("Original surface",object.textureAssetId.empty())) e.setTexture({},1.0F);
+        for (const auto& record:browser.records()) {
+            if (record.kind!=assets::AssetKind::Texture||record.cookedPath.empty()) continue;
+            if (ImGui::Selectable(record.id.c_str(),record.id==object.textureAssetId))
+                resources.applyTexture(browser,e,record.id,object.textureTiling);
+        }
+        ImGui::EndCombo();
+    }
+    if (!object.textureAssetId.empty()) {
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.46F);
+        if (const auto value=studioNumericField("UV tiling",object.textureTiling))
+            resources.applyTexture(browser,e,object.textureAssetId,*value);
+        probeStudioWidget(state,"texture-tiling");
+    }
+}
+void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const AssetBrowser* browser,WorldMeshResources* resources) {
     if (ImGui::Begin("Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
         if (const auto* object=e.object()) {
@@ -100,6 +121,11 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled) {
             labelValue("Persistent ID",object->id);
             probeStudioWidget(state,"inspector-id");
             ImGui::Separator();
+            if (browser&&resources&&(std::holds_alternative<WorldBox>(object->data)||
+                std::holds_alternative<WorldMeshInstance>(object->data))) {
+                ImGui::TextDisabled("Base color texture");
+                surfaceControls(e,*browser,*resources,state);
+            }
             if (ImGui::CollapsingHeader("Transform",ImGuiTreeNodeFlags_DefaultOpen)) {
                 constexpr std::array<const char*,6> boxLabels{"Position X","Position Y","Position Z","Half size X","Half size Y","Half size Z"};
                 constexpr std::array<const char*,9> meshLabels{"Position X","Position Y","Position Z","Pitch X","Yaw Y","Roll Z","Scale X","Scale Y","Scale Z"};
@@ -240,6 +266,19 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         }
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Shading")) {
+        using View=render::RenderDebugView;
+        if (ImGui::MenuItem("Lit",nullptr,state.shaderView==View::Lit)) state.shaderView=View::Lit;
+        if (ImGui::MenuItem("Base color",nullptr,state.shaderView==View::BaseColor)) state.shaderView=View::BaseColor;
+        if (ImGui::MenuItem("World normals",nullptr,state.shaderView==View::WorldNormals)) state.shaderView=View::WorldNormals;
+        ImGui::Separator();
+        ImGui::BeginDisabled(state.shaderView!=View::Lit);
+        ImGui::SetNextItemWidth(130);
+        ImGui::SliderFloat("Ambient light",&state.ambientScale,0,2,"%.2fx");
+        ImGui::EndDisabled();
+        if (ImGui::MenuItem("Reset preview")) { state.shaderView=View::Lit; state.ambientScale=1; }
+        ImGui::EndMenu();
+    }
     const bool constructionMenu=ImGui::BeginMenu("Construction");
     if (!constructionMenu) probeStudioWidget(state,"construction-menu");
     if (constructionMenu) {
@@ -326,10 +365,11 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
     }
     ImGui::EndDisabled();
 }
-void drawStudioPanels(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,bool navigating) {
+void drawStudioPanels(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,bool navigating,
+                      const AssetBrowser* browser,WorldMeshResources* resources) {
     const bool edit=enabled&&!state.help;
     hierarchy(e,state,edit);
-    inspector(e,state,edit);
+    inspector(e,state,edit,browser,resources);
     project(e,keys,state,edit,navigating);
     shortcuts(keys,state);
 }
