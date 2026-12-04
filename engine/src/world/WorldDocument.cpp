@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <unordered_set>
 
 namespace novacore::world {
@@ -72,8 +73,13 @@ std::optional<std::string> validateWorldDocument(const WorldDocument& document) 
                 if (!std::isfinite(angle)||std::abs(angle)>360.0)
                     return "Invalid mesh rotation: " + object.id;
             for (const auto scale:components(mesh->scale))
-                if (!std::isfinite(scale)||scale<0.001||scale>100.0)
+                if (!std::isfinite(scale)||scale<0.001)
                     return "Invalid positive mesh scale: " + object.id;
+            // Frustum culling uses the squared radius of the scaled mesh in float.
+            const auto s=mesh->scale;
+            const double boundSquared=(double(s.x)*s.x+double(s.y)*s.y+double(s.z)*s.z)
+                * kWorldCoordinateLimit * kWorldCoordinateLimit;
+            if (boundSquared>std::numeric_limits<float>::max()) return "Mesh scale overflows render bounds: "+object.id;
         } else if (const auto* marker = std::get_if<WorldMarker>(&object.data)) {
             if (!validId(marker->type)) return "Invalid marker type: " + object.id;
         } else {
