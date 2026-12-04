@@ -10,7 +10,7 @@
 
 namespace novacore::assets {
 
-// Resolve a cooked catalog PNG beneath projectRoot. Successful results retain immutable
+// Resolve a cooked catalog PNG or JPEG beneath projectRoot. Successful results retain immutable
 // encoded bytes; callers can cache one image per catalog entry and share it across meshes.
 [[nodiscard]] std::optional<std::string> loadWorldSurfaceTexture(
     const AssetRecord& record, const std::filesystem::path& projectRoot, GltfImageData& out);

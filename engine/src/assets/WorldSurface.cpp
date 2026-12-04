@@ -14,7 +14,7 @@
 namespace novacore::assets {
 namespace {
 
-constexpr std::size_t maxPngBytes = 16U * 1024U * 1024U;
+constexpr std::size_t maxSurfaceBytes = 16U * 1024U * 1024U;
 
 bool validTiling(float value) {
     return std::isfinite(value) && value >= world::kWorldTextureTilingMin && value <= world::kWorldTextureTilingMax;
@@ -48,32 +48,34 @@ std::optional<std::string> loadWorldSurfaceTexture(
     const auto& file = record.cookedPath;
     auto extension = file.extension().string();
     for (char& ch : extension) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-    if (file.empty() || file.has_root_path() || extension != ".png" ||
-        std::find(file.begin(), file.end(), "..") != file.end()) return "Texture requires a cooked project PNG";
+    const bool jpeg = extension == ".jpg" || extension == ".jpeg";
+    if (file.empty() || file.has_root_path() || (!jpeg && extension != ".png") ||
+        std::find(file.begin(), file.end(), "..") != file.end()) return "Texture requires a project PNG or JPEG";
 
     std::error_code ec;
     const auto root = std::filesystem::canonical(projectRoot, ec);
     if (ec || !std::filesystem::is_directory(root, ec) || ec) return "Invalid project asset root";
     std::string error;
-    const auto path = detail::regularUnderRoot(root, root / file, maxPngBytes, error);
+    const auto path = detail::regularUnderRoot(root, root / file, maxSurfaceBytes, error);
     if (!path) return error;
     std::ifstream input(*path, std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
-    if (size <= 0 || size > static_cast<std::streamoff>(maxPngBytes)) return "Surface PNG is unreadable or exceeds 16 MiB";
+    if (size <= 0 || size > static_cast<std::streamoff>(maxSurfaceBytes)) return "Surface image is unreadable or exceeds 16 MiB";
     auto bytes = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(size));
     input.seekg(0);
     if (!input.read(reinterpret_cast<char*>(bytes->data()), static_cast<std::streamsize>(bytes->size())))
-        return "Cannot read surface PNG";
-    const auto decoded = detail::decodeGltfImage(*bytes, "image/png");
+        return "Cannot read surface image";
+    const char* mime = jpeg ? "image/jpeg" : "image/png";
+    const auto decoded = detail::decodeGltfImage(*bytes, mime);
     if (!decoded.ok()) return decoded.error;
-    out = {record.id, "image/png", file.generic_string(), -1, std::move(bytes)};
+    out = {record.id, mime, file.generic_string(), -1, std::move(bytes)};
     return {};
 }
 
 std::optional<std::string> applyWorldSurfaceTexture(GltfMeshData& mesh, const GltfImageData& texture, float tiling) {
     if (!validTiling(tiling)) return "Invalid surface texture tiling";
-    if (texture.mimeType != "image/png" || !texture.encodedBytes || texture.encodedBytes->empty() ||
-        texture.encodedBytes->size() > maxPngBytes) return "Missing or invalid surface PNG";
+    if ((texture.mimeType != "image/png" && texture.mimeType != "image/jpeg") || !texture.encodedBytes || texture.encodedBytes->empty() ||
+        texture.encodedBytes->size() > maxSurfaceBytes) return "Missing or invalid surface image";
     if (mesh.primitives.empty()) return "Cannot texture an empty mesh";
     constexpr auto maxIndex = static_cast<std::size_t>(std::numeric_limits<int>::max());
     if (mesh.images.size() >= maxIndex || mesh.textures.size() >= maxIndex || mesh.materials.size() >= maxIndex)

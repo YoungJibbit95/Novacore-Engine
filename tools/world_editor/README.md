@@ -260,7 +260,7 @@ Legacy primitive-only documents retain their exact schema and JSON.
 
 ## Surface textures (schema 3)
 
-Select a box or a static mesh in Map & World. Choose a catalog PNG under
+Select a box or a static mesh in Map & World. Choose a catalog PNG or JPEG under
 **Inspector → Base color texture**, or select a texture in the Asset Browser
 and click **Apply to selection**. Set **UV tiling** to 1 for the original
 UV scale, or 4 for four repeats along each UV axis. Press Enter to apply.
