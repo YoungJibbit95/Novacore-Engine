@@ -49,6 +49,7 @@ struct EditorSession {
     std::string selected;
     std::string status = "READY - GREYBOX CANDIDATE";
     std::filesystem::path source, output, game;
+    std::optional<std::string> projectMapSource;
     FileRequest request=FileRequest::None;
     std::size_t firstRow = 0;
     unsigned nextId = 1;

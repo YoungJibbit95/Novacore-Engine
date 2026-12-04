@@ -4,6 +4,7 @@
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "ui/studio/StudioPanels.hpp"
+#include "ui/studio/StudioDrawData.hpp"
 #include "imgui.h"
 #include <algorithm>
 #include <array>
@@ -17,9 +18,14 @@ constexpr auto labels=std::array{"Mesh","Material","Texture","Scene","Animation"
 void drawFilters(const AssetBrowser& browser,AssetBrowserState& state) {
     ImGui::SetNextItemWidth(100);
     if (ImGui::BeginCombo("##asset-type",state.kind==0?"All types":labels[state.kind-1])) {
-        if (ImGui::Selectable("All types",state.kind==0)) state.kind=0;
-        for (std::size_t i=0;i<kinds.size();++i)
-            if (ImGui::Selectable(labels[i],state.kind==static_cast<int>(i+1))) state.kind=static_cast<int>(i+1);
+        if (ImGui::Selectable("All types",state.kind==0)) { state.kind=0; state.folder.clear(); }
+        for (std::size_t i=0;i<kinds.size();++i) {
+            if (std::ranges::none_of(browser.records(),[&](const auto& record){return record.kind==kinds[i];})) continue;
+            if (ImGui::Selectable(labels[i],state.kind==static_cast<int>(i+1))) {
+                state.kind=static_cast<int>(i+1);
+                state.folder.clear();
+            }
+        }
         ImGui::EndCombo();
     }
     ImGui::SameLine();
@@ -32,17 +38,39 @@ void drawFilters(const AssetBrowser& browser,AssetBrowserState& state) {
     }
 }
 
+void drawFolders(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes) {
+    ImGui::SetNextItemWidth(-1);
+    const auto* label=state.folder.empty()?"All folders":state.folder.c_str();
+    const bool open=ImGui::BeginCombo("##asset-folders",label);
+    probeStudioWidget(probes,"asset-folders");
+    if (!open) return;
+    if (!state.folder.empty()) {
+        if (ImGui::Selectable("All folders")) state.folder.clear();
+        if (ImGui::Selectable("..")) state.folder=std::filesystem::path(state.folder).parent_path().generic_string();
+        ImGui::Separator();
+    }
+    const auto kind=state.kind==0?std::optional<assets::AssetKind>{}:kinds[state.kind-1];
+    for (const auto& child:browser.childFolders(state.folder,kind)) {
+        const auto name=std::filesystem::path(child).filename().string();
+        if (ImGui::Selectable(name.c_str())) state.folder=child;
+        if (probes.probe) probeStudioWidget(probes,"asset-folder."+child);
+    }
+    ImGui::EndCombo();
+}
+
 void clearFilters(AssetBrowserState& state) {
     state.search[0]='\0';
     state.kind=0;
     state.tag.clear();
+    state.folder.clear();
 }
 
 void updateMatches(const AssetBrowser& browser,AssetBrowserState& state) {
     if (state.revisionUsed==browser.catalogRevision()&&state.kindUsed==state.kind&&
-        state.queryUsed==state.search.data()&&state.tagUsed==state.tag) return;
+        state.queryUsed==state.search.data()&&state.tagUsed==state.tag&&state.folderUsed==state.folder) return;
     const auto kind=state.kind==0?std::optional<assets::AssetKind>{}:kinds[state.kind-1];
-    state.matches=browser.filter(state.search.data(),kind,state.tag);
+    state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder);
+    state.folderUsed=state.folder;
     state.revisionUsed=browser.catalogRevision();
     state.kindUsed=state.kind;
     state.queryUsed=state.search.data();
@@ -74,7 +102,7 @@ void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,Studio
         const auto pos=ImGui::GetCursorScreenPos();
         const float width=ImGui::GetContentRegionAvail().x;
         const float font=ImGui::GetFontSize();
-        const float rowHeight=showFile?2*font+8:font+2;
+        const float rowHeight=showFile?2*font+8:font+8;
         if (ImGui::Selectable("##record",selected,0,{0,rowHeight})) state.selected=item.id;
         if (probes.probe) probeStudioWidget(probes,"asset."+item.id);
         // Keep ownership after a genuine row drag leaves the clipped list.
@@ -88,6 +116,13 @@ void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,Studio
         auto* draw=ImGui::GetWindowDrawList();
         const bool showKind=width>=font*12;
         float start=pos.x+3;
+        const auto tile=browser.thumbnails().uv.find(item.id);
+        if (tile!=browser.thumbnails().uv.end()) {
+            const auto& uv=tile->second;
+            const auto side=rowHeight-2;
+            draw->AddImage(studioThumbnailTextureId,{start,pos.y+1},{start+side,pos.y+1+side},{uv[0],uv[1]},{uv[2],uv[3]});
+            start+=side+5;
+        }
         if (showKind) {
             const auto kind=assets::assetKindName(item.kind);
             draw->AddText({start,pos.y+1},ImGui::GetColorU32(ImGuiCol_TextDisabled),kind.data(),kind.data()+kind.size());
@@ -117,6 +152,12 @@ void drawFile(const char* label,const std::filesystem::path& path) {
 }
 
 void drawRecord(const AssetBrowser& browser,const assets::AssetRecord& item,AssetBrowserState& state,StudioPanelState& probes) {
+    if (const auto tile=browser.thumbnails().uv.find(item.id);tile!=browser.thumbnails().uv.end()) {
+        const auto& uv=tile->second;
+        const float side=std::min(80.0F,ImGui::GetContentRegionAvail().x);
+        ImGui::Image(studioThumbnailTextureId,{side,side},{uv[0],uv[1]},{uv[2],uv[3]});
+        if (probes.probe) probeStudioWidget(probes,"asset-thumbnail."+item.id);
+    }
     ImGui::TextWrapped("%s",item.id.c_str());
     const auto kind=assets::assetKindName(item.kind);
     ImGui::TextDisabled("%.*s",static_cast<int>(kind.size()),kind.data());
@@ -189,7 +230,7 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
             ImGui::CalcTextSize("Preview").x+ImGui::CalcTextSize(placeLabel).x+2*buttonPadding+gap;
         const bool wrap=width-filters-commands-2*gap<96;
         ImGui::SetNextItemWidth(wrap?std::max(72.0F,width-filters-gap):width-filters-commands-2*gap);
-        ImGui::InputTextWithHint("##asset-search","Search assets or tags",state.search.data(),state.search.size());
+        ImGui::InputTextWithHint("##asset-search","Search assets, paths or tags",state.search.data(),state.search.size());
         probeStudioWidget(probes,"asset-search");
         ImGui::SameLine();
         if (expanded) drawFilters(browser,state);
@@ -226,6 +267,7 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Choose a surface in World to place this mesh. Esc cancels.");
         ImGui::EndDisabled();
         }
+        drawFolders(browser,state,probes);
         updateMatches(browser,state);
         if (ImGui::BeginChild("##asset-list",{(width-gap)*0.51F,0},ImGuiChildFlags_Borders))
             drawCatalogRows(browser,state,probes,enabled&&!catalogWorkspace,catalogWorkspace,dragAsset);

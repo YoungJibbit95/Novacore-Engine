@@ -368,6 +368,8 @@ bool Renderer::create(platform::Window& window, const RendererCreateInfo& info) 
             }
             ready_ = true;
             vulkanCapable_ = true;
+            vulkanSummary_ += "\nSelected adapter: " + std::string(vulkanBackend_->deviceName()) +
+                "\nActive shading: rasterization\n" + vulkanBackend_->deviceFeatureSummary();
             core::logInfo("render", "Vulkan backend active: " + std::string(vulkanBackend_->deviceName()));
             return true;
         }

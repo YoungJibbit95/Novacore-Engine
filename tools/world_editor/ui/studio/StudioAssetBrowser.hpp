@@ -12,9 +12,9 @@ struct EditorSession;
 struct StudioPanelState;
 struct AssetBrowserState {
     std::array<char,256> search{};
-    std::string tag,selected,inspected;
+    std::string tag,folder,selected,inspected;
     int kind=0;
-    std::string queryUsed,tagUsed;
+    std::string queryUsed,tagUsed,folderUsed;
     int kindUsed=-1;
     std::size_t revisionUsed=0;
     std::vector<std::size_t> matches;

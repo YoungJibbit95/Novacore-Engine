@@ -80,22 +80,43 @@ struct QueueFamilySelection final {
     return selection;
 }
 
-[[nodiscard]] bool hasRequiredDeviceExtensions(VkPhysicalDevice device) {
-    const auto extensions = enumerateChecked<VkExtensionProperties>("vkEnumerateDeviceExtensionProperties",
+[[nodiscard]] auto deviceExtensions(VkPhysicalDevice device) {
+    return enumerateChecked<VkExtensionProperties>("vkEnumerateDeviceExtensionProperties",
         [device](std::uint32_t* count, VkExtensionProperties* items) {
             return vkEnumerateDeviceExtensionProperties(device, nullptr, count, items);
         });
-    if (!extensions) return false;
+}
 
-    for (const auto& extension : *extensions) {
-        if (std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
-            return true;
-        }
-    }
-    return false;
+[[nodiscard]] bool advertises(const std::vector<VkExtensionProperties>& extensions, std::string_view name) {
+    return std::ranges::any_of(extensions, [name](const auto& extension) { return name == extension.extensionName; });
+}
+
+[[nodiscard]] bool hasRequiredDeviceExtensions(VkPhysicalDevice device) {
+    const auto extensions = deviceExtensions(device);
+    return extensions && advertises(*extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 }
 
 } // namespace
+
+std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
+    const auto extensions = deviceExtensions(device);
+    if (!extensions) return "Ray tracing device features: query unavailable";
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{};
+    acceleration.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    VkPhysicalDeviceRayTracingPipelineFeaturesKHR pipeline{};
+    pipeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+    if (advertises(*extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)) features.pNext = &acceleration;
+    if (advertises(*extensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME)) {
+        pipeline.pNext = features.pNext;
+        features.pNext = &pipeline;
+    }
+    if (features.pNext) vkGetPhysicalDeviceFeatures2(device, &features);
+    const auto status = [](VkBool32 supported) { return supported ? "supported" : "unavailable"; };
+    return std::string("KHR acceleration structure: ") + status(acceleration.accelerationStructure) +
+           "\nKHR ray tracing pipeline: " + status(pipeline.rayTracingPipeline);
+}
 
 [[nodiscard]] bool hasInstanceExtension(std::string_view name) {
     const auto extensions = enumerateChecked<VkExtensionProperties>("vkEnumerateInstanceExtensionProperties",

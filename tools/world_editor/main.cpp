@@ -90,5 +90,6 @@ int main(int argc,char** argv) {
         }
     }
     if (!map.empty() && !editor.load(map)) { std::cerr<<editor.status<<'\n'; return 3; }
+    if (editor.projectMapSource&&editor.output.empty()) editor.output=editor.source;
     return run(editor,bindings,studioSmoke,studio);
 }

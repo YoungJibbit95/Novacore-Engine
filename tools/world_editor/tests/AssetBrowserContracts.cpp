@@ -83,6 +83,30 @@ bool characterVisibilityContract(const std::filesystem::path& root) {
     return !browser.loadCharacterPreview("actor",mesh)&&mesh.primitives.size()==3;
 }
 
+bool catalogNavigationContract(const std::filesystem::path& root) {
+    std::ofstream(root/"tree.json")
+        <<R"({"assets":[{"id":"crate","kind":"mesh","cooked":"props/urban/crate.glb"},)"
+        <<R"({"id":"wall","kind":"texture","cooked":"props/urban/wall.png"},)"
+        <<R"({"id":"outside","kind":"mesh","cooked":"props/urbanized/outside.glb"}]})";
+    auto file=std::ofstream(root/"tree.thumbnails",std::ios::binary);
+    file<<"NCTH1\ncrate\n";
+    const std::string pixels(40*40*3,'x');
+    file.write(pixels.data(),pixels.size());
+    file.close();
+    AssetBrowser browser;
+    if (browser.load("tree.json",root)) return false;
+    using Kind=assets::AssetKind;
+    if (browser.childFolders("props",Kind::Texture)!=std::vector<std::string>{"props/urban"}||
+        browser.childFolders("props",Kind::Mesh)!=std::vector<std::string>{"props/urban","props/urbanized"}||
+        browser.filter("WALL.PNG",Kind::Texture,"","props").size()!=1||
+        browser.filter("",Kind::Mesh,"","props/urban").size()!=1) return false;
+    const auto& thumbs=browser.thumbnails();
+    if (!thumbs.atlas||!thumbs.atlas->valid()||thumbs.atlas->rgba[0]!='x'||thumbs.atlas->rgba[3]!=255||
+        !thumbs.uv.contains("crate")||thumbs.uv.contains("wall")) return false;
+    std::ofstream(root/"tree.thumbnails",std::ios::binary)<<"NCTH1\ncrate\nshort";
+    return !browser.load("tree.json",root)&&!browser.thumbnails().atlas&&browser.records().size()==3;
+}
+
 bool surfaceOverrideContract(const std::filesystem::path& root) {
     // Opaque 1x1 PNG. The editor loads the same catalog record as the game.
     constexpr unsigned char png[]{
@@ -137,6 +161,7 @@ int assetBrowserTest() {
     const auto root=fs::temp_directory_path(ec)/("novacore-asset-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (ec||!fs::create_directory(root,ec)) return 1;
     struct Cleanup { fs::path root; ~Cleanup(){std::error_code e; fs::remove_all(root,e);} } cleanup{root};
+    if (!catalogNavigationContract(root)) { std::cerr<<"Asset folder/thumbnail contract failed\n"; return 43; }
     if (!characterVisibilityContract(root)) {
         std::cerr<<"Character preview visibility contract failed\n";
         return 38;

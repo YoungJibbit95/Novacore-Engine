@@ -9,7 +9,8 @@
 namespace novacore::assets {
 namespace {
 constexpr std::uintmax_t previewLimit=64U*1024U*1024U;
-constexpr std::size_t vertexLimit=500000;
+// Large cooked world layers can span a whole play space (Nysa core: 545595 vertices).
+constexpr std::size_t vertexLimit=600000;
 constexpr std::size_t indexLimit=1500000;
 std::string lower(std::string_view s) {
     std::string result(s);

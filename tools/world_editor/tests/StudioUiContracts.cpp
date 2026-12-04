@@ -23,6 +23,8 @@
 
 namespace novacore::editor {
 
+bool studioShadingContract();
+
 namespace {
 bool workspaceTabPressContract() {
     auto& io=ImGui::GetIO();
@@ -278,6 +280,10 @@ bool assetInspectorContract() {
 }
 
 int studioUiTest() {
+    if (!studioShadingContract()) {
+        std::cerr << "World shading preview or reset did not produce the expected render frame\n";
+        return 16;
+    }
     IMGUI_CHECKVERSION();
     auto* context=ImGui::CreateContext();
     struct Cleanup {
@@ -320,6 +326,11 @@ int studioUiTest() {
     const auto vertexCount=out.vertices.size();
     if (convertStudioDrawData(*data,font,out,error)||error.empty()||
         out.vertices.size()!=vertexCount) return 6;
+    command.TextureId=studioThumbnailTextureId;
+    if (convertStudioDrawData(*data,font,out,error)) return 17;
+    auto thumb=std::make_shared<render::UiTexture>();
+    thumb->width=thumb->height=1; thumb->rgba={200,100,50,255};
+    if (!convertStudioDrawData(*data,font,out,error,thumb)||out.commands.front().texture!=thumb) return 18;
     command.TextureId=original;
     if (parseStudioNumber("-2.75")!=-2.75F||parseStudioNumber("+1.25e1")!=12.5F||
         parseStudioNumber("nan")||parseStudioNumber("1e99")||parseStudioNumber("1.0x")||

@@ -1282,4 +1282,11 @@ std::string_view VulkanBackend::deviceName() const {
 #endif
 }
 
+std::string VulkanBackend::deviceFeatureSummary() const {
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    if (ready()) return detail::rayTracingFeatureSummary(impl_->deviceContext.physicalDevice());
+#endif
+    return "Ray tracing device features: query unavailable";
+}
+
 } // namespace novacore::render

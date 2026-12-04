@@ -1,6 +1,7 @@
 #include "ui/studio/StudioUi.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
 #include "ui/studio/StudioChrome.hpp"
+#include "assets/AssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
 #include "ui/studio/StudioDockLayout.hpp"
 #include "ui/studio/StudioDrawData.hpp"
@@ -191,8 +192,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     }
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
-    frame.shaderView=p.panels.shaderView;
-    frame.ambientScale=p.panels.ambientScale;
+    frame.shading=p.panels.shading;
     // Unlike WantCaptureMouse, this allows the source row to retain its
     // active ID while the pointer is over the transparent central dock node.
     // Floating/overlapping windows and popups remain invalid drop targets.
@@ -251,7 +251,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     ImGui::Render();
     const auto* draw=ImGui::GetDrawData();
     if (!draw) { error="Missing Studio draw data"; return false; }
-    return convertStudioDrawData(*draw,p.font,frame.geometry,error);
+    return convertStudioDrawData(*draw,p.font,frame.geometry,error,browser?browser->thumbnails().atlas:nullptr);
 }
 
 } // namespace novacore::editor
