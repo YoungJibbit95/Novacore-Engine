@@ -181,7 +181,7 @@ Test targets are organized by subsystem under `tests/`.
 | World | `engine/src/world`, `engine/include/novacore/world` | WorldDocument, WorldJson | WorldDocument.cpp, WorldJson.cpp |
 | Animation | `engine/src/animation`, `engine/include/novacore/animation` | AnimationClip, AnimationTypes, AnimationRuntime, Skeleton | AnimationClip.cpp, AnimationTypes.cpp, AnimationRuntime.cpp, Skeleton.cpp |
 | Render | `engine/src/render`, `engine/include/novacore/render` | Renderer, Mesh, UiDrawData, VulkanRuntime | Renderer.cpp, VulkanBackend.cpp, VulkanRuntime.cpp, Mesh.cpp, UiDrawData.cpp, VulkanUiRenderer.cpp, VulkanMaterialTextures.cpp, VulkanDirectionalShadowMap.cpp, SkyEnvironment.cpp, VulkanBloom.cpp |
-| Physics | `engine/src/physics`, `engine/include/novacore/physics` | PhysicsSystem, RigidBodyWorld, CharacterController, MovementSimulation | PhysicsSystem.cpp, RigidBodyWorld.cpp, CharacterController.cpp, MovementSimulation.cpp |
+| Physics | `engine/src/physics`, `engine/include/novacore/physics` | PhysicsSystem, RigidBodyWorld, CharacterController, MovementSimulation | `character/` handles sweeps, probes and contacts. `authoring/` converts authored collision. `replay/` runs fixed-tick motor commands and builds the sandbox scenario. |
 | Net | `engine/src/net`, `engine/include/novacore/net` | Client, Server, BitStream, Protocol, LocalDatagram, Loopback, SequenceBuffer, SnapshotReplication, Reconciliation, InterpolationBuffer, Types | Client.cpp, Server.cpp, BitStream.cpp, Protocol.cpp, LocalDatagram.cpp, Loopback.cpp, SnapshotReplication.cpp |
 | Sandbox | `engine/src/sandbox`, `engine/include/novacore/sandbox` | EngineSandbox | EngineSandbox.cpp |
 
