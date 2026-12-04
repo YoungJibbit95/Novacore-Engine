@@ -81,8 +81,9 @@ bool submitAtExtent(platform::Window& window, platform::InputSystem& input, rend
             (!requireRecreate || now.swapchainRecreateCount > before.swapchainRecreateCount)) {
             std::cout << "Extent accepted " << width << 'x' << height
                       << " recreations=" << now.swapchainRecreateCount
-                      << " frames=" << now.submittedFrames << '\n';
-            return now.pipelineCreateFailureCount == 0;
+                      << " frames=" << now.submittedFrames
+                      << " UI draws=" << now.lastUiGeometryDrawCount << " (expected 1)\n";
+            return now.pipelineCreateFailureCount == 0 && now.lastUiGeometryDrawCount == 1;
         }
         SDL_Delay(10);
     }
@@ -107,6 +108,14 @@ int main() {
     frame.bloomStrength = 0.15F;
     frame.worldBoxes.push_back({{0, 0, 3}, {0.5F, 0.5F, 0.5F}, {1, 1, 1, 1}});
     frame.debugRects.push_back({10, 10, 40, 20, {1, 0, 1, 1}});
+    frame.ui.width = 640;
+    frame.ui.height = 360;
+    frame.ui.vertices = {{{0, 0}}, {{160, 0}}, {{0, 160}}};
+    frame.ui.indices = {0, 1, 2};
+    // Fractional zero-area clips must stay empty after scaling to every swapchain.
+    frame.ui.commands = {{0, 3, {12.25F, 16, 0, 40}, {}},
+                         {0, 3, {16, 12.25F, 40, 0}, {}},
+                         {0, 3, {64, 16, 8, 8}, {}}};
     if (!submitAtExtent(window, input, renderer, frame, 640, 360, false)) return 2;
     for (const auto [width, height] : std::array{std::pair{800, 450}, std::pair{400, 300},
                                                  std::pair{960, 540}, std::pair{640, 360}}) {

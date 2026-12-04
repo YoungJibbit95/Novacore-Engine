@@ -8,11 +8,13 @@ static_assert(std::is_same_v<novacore::render::SkyRayBasis, novacore::render::de
 #include "../engine/src/render/CameraCulling.hpp"
 #include "../engine/src/render/MaterialTextureMath.hpp"
 #include "../engine/src/render/SpatialIndexRanges.hpp"
+#include "../engine/src/render/UiScissor.hpp"
 
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string_view>
 
 namespace {
@@ -29,6 +31,27 @@ void expect(bool condition, std::string_view message) {
 }
 
 float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+void testUiFramebufferScissors() {
+    using novacore::render::detail::projectUiScissor;
+    expect(!projectUiScissor({12.25F, 4, 0, 9}, 100, 100, 125, 150),
+           "fractional zero-width clip remains empty");
+    expect(!projectUiScissor({4, 12.25F, 9, 0}, 100, 100, 125, 150),
+           "fractional zero-height clip remains empty");
+    expect(!projectUiScissor({-4, 10, 4, 8}, 100, 100, 125, 150),
+           "clip touching the outside edge stays empty");
+    const auto cropped = projectUiScissor({-2, 98.5F, 5, 6}, 100, 100, 125, 150);
+    expect(cropped && cropped->x == 0 && cropped->y == 147 &&
+           cropped->width == 4 && cropped->height == 3,
+           "partially visible clip rounds outward and clamps to the framebuffer");
+    const auto narrow = projectUiScissor({10.25F, 2.25F, 0.125F, 0.125F}, 100, 100, 100, 100);
+    expect(narrow && narrow->x == 10 && narrow->y == 2 && narrow->width == 1 && narrow->height == 1,
+           "positive subpixel clip retains the intersecting pixel");
+    const float tiny = std::numeric_limits<float>::min();
+    const auto full = projectUiScissor({0, 0, tiny, tiny}, tiny, tiny, 640, 360);
+    expect(full && full->x == 0 && full->y == 0 && full->width == 640 && full->height == 360,
+           "finite positive canvas projects its entire logical clip");
+}
 Vec3 unit(Vec3 a) { return a * (1.0F / std::sqrt(dot(a, a))); }
 bool near(float a, float b) { return std::abs(a - b) < 0.00005F; }
 bool near(Vec3 a, Vec3 b) { return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z); }
@@ -387,6 +410,7 @@ void testAnatomicalHandAndFingerChiralityAgainstGltfCamera() {
 } // namespace
 
 int main() {
+    testUiFramebufferScissors();
     testCameraFrustumBounds();
     testSpatialIndexRanges();
     testViewModelMaterialProjection();
