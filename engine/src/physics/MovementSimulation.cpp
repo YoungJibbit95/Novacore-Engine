@@ -126,39 +126,42 @@ std::vector<CharacterMotorCommand> makeSandboxMovementScript(std::uint32_t tickC
     const std::uint32_t jumpTicks = std::max(12U, totalTicks / 8U);
     const std::uint32_t crouchTicks = std::max(12U, totalTicks / 5U);
     const std::uint32_t turnTicks = std::max(12U, totalTicks / 4U);
-    const std::uint32_t consumed = std::min(totalTicks, sprintTicks + jumpTicks + crouchTicks + turnTicks);
-    const std::uint32_t settleTicks = totalTicks - consumed;
-
     std::vector<CharacterMotorCommand> script;
     script.reserve(5U);
+    auto remaining = totalTicks;
+    const auto appendPhase = [&](const CharacterMotorInput& input, std::uint32_t duration, const char* label) {
+        const auto ticks = std::min(remaining, duration);
+        if (ticks > 0U) {
+            script.push_back({input, ticks, label});
+            remaining -= ticks;
+        }
+    };
     CharacterMotorInput sprint{};
     sprint.forward = {0.0F, 0.0F, 1.0F};
     sprint.move = {0.0F, 0.0F, 1.0F};
     sprint.sprintHeld = true;
-    script.push_back({sprint, sprintTicks, "sprint_forward"});
+    appendPhase(sprint, sprintTicks, "sprint_forward");
 
     CharacterMotorInput jump = sprint;
     jump.jumpPressed = true;
-    script.push_back({jump, jumpTicks, "jump_arc"});
+    appendPhase(jump, jumpTicks, "jump_arc");
 
     CharacterMotorInput crouch{};
     crouch.forward = {0.0F, 0.0F, 1.0F};
     crouch.move = {0.0F, 0.0F, 1.0F};
     crouch.crouchHeld = true;
-    script.push_back({crouch, crouchTicks, "crouch_slide_probe"});
+    appendPhase(crouch, crouchTicks, "crouch_slide_probe");
 
     CharacterMotorInput turn{};
     turn.forward = {-1.0F, 0.0F, 0.35F};
     turn.move = {0.0F, 0.0F, 1.0F};
     turn.sprintHeld = true;
-    script.push_back({turn, turnTicks, "wall_probe_turn"});
+    appendPhase(turn, turnTicks, "wall_probe_turn");
 
-    if (settleTicks > 0U) {
-        CharacterMotorInput settle{};
-        settle.forward = {-1.0F, 0.0F, 0.35F};
-        settle.move = {0.0F, 0.0F, 1.0F};
-        script.push_back({settle, settleTicks, "settle"});
-    }
+    CharacterMotorInput settle{};
+    settle.forward = {-1.0F, 0.0F, 0.35F};
+    settle.move = {0.0F, 0.0F, 1.0F};
+    appendPhase(settle, remaining, "settle");
     return script;
 }
 

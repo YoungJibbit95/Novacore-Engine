@@ -502,7 +502,22 @@ void testAuthoredOnlyCollision() {
 }
 } // namespace
 
+namespace {
+void testSandboxReplayDuration() {
+    using namespace novacore::physics;
+    PhysicsWorld world;
+    for (const auto requested : {0U, 1U, 12U, 13U, 32U, 48U, 53U, 96U, 720U, 721U}) {
+        const auto script = makeSandboxMovementScript(requested);
+        const auto expected = std::clamp(requested, 1U, 720U);
+        const auto replay = runCharacterMotorReplay(world, {}, script);
+        expect(replay.simulatedTicks == expected && replay.frames.size() == expected,
+               "sandbox replay and telemetry respect the requested tick budget");
+    }
+}
+} // namespace
+
 int main() {
+    testSandboxReplayDuration();
     testDeterministicCornerManifold();
     testColliderRelativeSweptFootprint();
     testRoundedCornerSweep();
