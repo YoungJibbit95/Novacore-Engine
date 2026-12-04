@@ -1,5 +1,22 @@
 # Recovery progress
 
+## glTF accessor decoding · 4 December 2026
+
+Runtime commit `a20cf8152498edf8a33cda89867d2a9ceed0f1ee` moves the shared
+buffer-view and typed accessor readers into `engine/src/assets/import/gltf/`.
+The mesh, image, LOD, skin and animation importers still use the same readers.
+The public headers, fixture inputs, diagnostics and decoded layouts are unchanged.
+Scene hierarchy and material assembly remain in `GltfDocument.cpp` (1,422 lines).
+
+The dependency-light Windows Release baseline (GCC 13.1, tree identical to
+`b5ac8148a1fc7d7dc8e4014be1ab71a1562840df`) and candidate (MSVC 19.44)
+each passed all 17 CTests, including materials, skinning, animation and malformed
+input. The candidate SDK also installed successfully. Running
+`novacore_gltf_animation_import_tests` on both builds gave the same three
+`GLTF_TRACE` lines: `16334335841493916149` twice and `source-errors-preserved`.
+Use `[gltf-import-parity]` in the PR body to run the matched Linux replay.
+The next import boundary is scene-node hierarchy and matrix evaluation.
+
 ## Native reference shell and verified interaction
 
 [Studio shell #108](https://github.com/YoungJibbit95/Novacore-Engine/pull/108)
