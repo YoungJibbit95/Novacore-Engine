@@ -17,12 +17,15 @@ struct UiScissor final {
 // Vulkan extents, whose scissor endpoints must fit signed 32-bit coordinates.
 inline std::optional<UiScissor> projectUiScissor(const std::array<float, 4>& clip,
         float canvasWidth, float canvasHeight, std::uint32_t width, std::uint32_t height) {
-    const float sx = static_cast<float>(width) / canvasWidth;
-    const float sy = static_cast<float>(height) / canvasHeight;
-    const auto left = static_cast<std::int32_t>(std::clamp(std::floor(clip[0] * sx), 0.0F, static_cast<float>(width)));
-    const auto top = static_cast<std::int32_t>(std::clamp(std::floor(clip[1] * sy), 0.0F, static_cast<float>(height)));
-    const auto right = static_cast<std::int32_t>(std::clamp(std::ceil((clip[0] + clip[2]) * sx), 0.0F, static_cast<float>(width)));
-    const auto bottom = static_cast<std::int32_t>(std::clamp(std::ceil((clip[1] + clip[3]) * sy), 0.0F, static_cast<float>(height)));
+    if (clip[2] == 0 || clip[3] == 0) return std::nullopt;
+    const auto pixel = [](double logical, float canvasSize, std::uint32_t framebufferSize) {
+        return std::clamp(logical * framebufferSize / canvasSize, 0.0, static_cast<double>(framebufferSize));
+    };
+    const double x = clip[0], y = clip[1];
+    const auto left = static_cast<std::int32_t>(std::floor(pixel(x, canvasWidth, width)));
+    const auto top = static_cast<std::int32_t>(std::floor(pixel(y, canvasHeight, height)));
+    const auto right = static_cast<std::int32_t>(std::ceil(pixel(x + clip[2], canvasWidth, width)));
+    const auto bottom = static_cast<std::int32_t>(std::ceil(pixel(y + clip[3], canvasHeight, height)));
     if (right <= left || bottom <= top) return std::nullopt;
     return UiScissor{left, top, static_cast<std::uint32_t>(right - left),
                      static_cast<std::uint32_t>(bottom - top)};

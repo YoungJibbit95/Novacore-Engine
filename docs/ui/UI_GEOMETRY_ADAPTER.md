@@ -10,6 +10,8 @@
 Coordinates and scissor rectangles use UiDrawData's logical width/height; the
 backend maps both to the active swapchain extent. UiDrawData::valid rejects
 non-finite vertices, invalid ranges/indices and malformed RGBA8 textures.
+Clips with zero logical width or height submit no draw. Positive visible
+clips round outward to framebuffer pixel edges and clamp to the attachment.
 
 UiTexture is immutable after submission. The Vulkan backend owns all native
 resources; each in-flight slot keeps shared sources until its fence completes.
