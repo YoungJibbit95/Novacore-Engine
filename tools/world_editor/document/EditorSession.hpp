@@ -82,6 +82,7 @@ struct EditorSession {
     static float* component(WorldObject& object,unsigned row);
     bool valid(const WorldObject& changed);
     void setValue(unsigned row,float amount);
+    bool setTexture(std::string assetId,float tiling);
     void change(unsigned row,float amount);
     void toggleCollision();
     std::string newId();

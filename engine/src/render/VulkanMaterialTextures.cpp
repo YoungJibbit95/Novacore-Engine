@@ -973,7 +973,7 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
                         if (occlusionSource == detail::MaterialOcclusionMode::SharedSample) {
                             requested = true;
                             if (constants.mapEnabled[1] > 0.5F) {
-                                constants.occlusion = {source.occlusionStrength, static_cast<float>(occlusionSource), 0, 0};
+                                constants.occlusion = {source.occlusionStrength, static_cast<float>(occlusionSource), 0, source.baseColorTiling};
                             }
                             continue;
                         }
@@ -1004,7 +1004,7 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
                     samplers[slot] = sampler;
                     if (slot == detail::materialOcclusionSlot) {
                         constants.occlusion = {source.occlusionStrength, static_cast<float>(occlusionSource),
-                                               static_cast<float>(source.occlusionTexCoord), 0};
+                                               static_cast<float>(source.occlusionTexCoord), source.baseColorTiling};
                     } else {
                         constants.mapEnabled[slot] = 1;
                     }

@@ -1,5 +1,6 @@
 #include "novacore/assets/StaticWorldMesh.hpp"
 #include "novacore/assets/GltfDocument.hpp"
+#include "ProjectAssetPath.hpp"
 #include <algorithm>
 #include <cmath>
 #include <system_error>
@@ -14,22 +15,6 @@ std::string lower(std::string_view s) {
     std::string result(s);
     for (auto& c:result) if (c>='A'&&c<='Z') c=static_cast<char>(c-'A'+'a');
     return result;
-}
-bool inside(const std::filesystem::path& root,const std::filesystem::path& child) {
-    auto a=root.begin(),b=child.begin();
-    for (;a!=root.end();++a,++b) if (b==child.end()||*a!=*b) return false;
-    return b!=child.end();
-}
-std::optional<std::filesystem::path> regularUnderRoot(const std::filesystem::path& root,
-    const std::filesystem::path& path,std::uintmax_t limit,std::string& error) {
-    std::error_code ec;
-    const auto resolved=std::filesystem::canonical(path,ec);
-    if (ec||!inside(root,resolved)||!std::filesystem::is_regular_file(resolved,ec)||ec) {
-        error="Missing or outside project root: "+path.filename().string(); return {};
-    }
-    const auto size=std::filesystem::file_size(resolved,ec);
-    if (ec||size==0||size>limit) { error="File empty, unreadable or exceeds preview limit"; return {}; }
-    return resolved;
 }
 bool finite(math::Vec3 p) {
     return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&
@@ -47,7 +32,7 @@ std::optional<std::string> loadStaticWorldMesh(const AssetRecord& item,const std
         lower(record->cookedPath.extension().string())!=".glb") return "Preview requires a cooked project GLB";
     for (const auto& part:record->cookedPath) if (part=="..") return "Invalid cooked asset path";
     std::string error;
-    const auto path=regularUnderRoot(root_,root_/record->cookedPath,previewLimit,error);
+    const auto path=detail::regularUnderRoot(root_,root_/record->cookedPath,previewLimit,error);
     if (!path) return error;
     // Existing importer owns glTF semantics. This tool is for trusted
     // project manifests/assets, not an untrusted-file sandbox.

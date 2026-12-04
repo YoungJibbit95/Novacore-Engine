@@ -30,6 +30,8 @@ struct StudioFrame {
     bool dropBlocked=true;
     Workspace workspace=Workspace::World;
     bool workspaceChanged=false;
+    render::RenderDebugView shaderView=render::RenderDebugView::Lit;
+    float ambientScale=1.0F;
     std::optional<std::string> dragAsset;
     std::vector<StudioWidgetProbe> probes;
     void readKeyboardCapture(bool popup,bool navigating,bool dragging);

@@ -27,7 +27,7 @@ int main(int argc,char** argv) {
         std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE] [--keymap FILE] [--studio-ui] [--studio-smoke] [--studio-layout FILE] [--asset-manifest FILE] [--project-root DIR] [--workspace world|character|animation|diagnostics|content] [--engine-revision SHA] [--game-revision SHA] [--build-configuration NAME]\n"
             <<"SDL3/Vulkan required. Hold Space or RMB in viewport to fly; release to edit. F1 shows shortcuts.\n"
             <<"--save-as explicitly authorizes replacing that file on Save. --self-test is CPU-only.\n"
-            <<"Play Map needs --game and the project root as the current working directory.\n"
+            <<"Play Map starts --game in --project-root. Relative map, manifest and game paths use that root.\n"
             <<"--vulkan-smoke requires real Vulkan submission and exits after three rendered frames.\n"
             <<"--studio-smoke checks the World workspace, its UI and authored meshes. Relative map, manifest and game paths use --project-root.\n"
             <<"--studio-ui opts into the built-in docked candidate (if compiled); --studio-layout explicitly saves/loads a personal .ini.\n";
@@ -64,13 +64,25 @@ int main(int argc,char** argv) {
     if (!keymap.empty()) if (auto error=bindings.load(keymap)) {
         std::cerr<<*error<<'\n'; return 4;
     }
+    if (studio.enabled) {
+        // Preserve caller-relative personal files before establishing the working
+        // directory inherited by the Play Map child and its asset loaders.
+        std::error_code error;
+        for (auto* path:{&editor.output,&studio.layoutFile}) {
+            if (!path->empty()&&path->is_relative()) {
+                *path=std::filesystem::absolute(*path,error);
+                if (error) { std::cerr<<error.message()<<'\n'; return 3; }
+            }
+        }
+        std::filesystem::current_path(studio.projectRoot,error);
+        if (error) { std::cerr<<"Cannot open Studio project root: "<<studio.projectRoot<<": "<<error.message()<<'\n'; return 3; }
+        studio.projectRoot=".";
+    }
     if (studioSmoke) {
         if (studio.workspace!=novacore::editor::Workspace::World) {
             std::cerr<<"--studio-smoke requires the World workspace\n"; return 2;
         }
-        if (!map.empty()&&map.is_relative()) map=studio.projectRoot/map;
         if (!editor.game.empty()) {
-            if (editor.game.is_relative()) editor.game=studio.projectRoot/editor.game;
             std::error_code error;
             if (!std::filesystem::is_regular_file(editor.game,error)) {
                 std::cerr<<"Studio smoke game executable unavailable: "<<editor.game<<'\n'; return 3;

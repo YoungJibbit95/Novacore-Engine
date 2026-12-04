@@ -258,6 +258,21 @@ explicit WorldBox geometry; no automatic collision is inferred from a mesh.
 Missing/unsupported assets report diagnostics; Studio needs the project manifest.
 Legacy primitive-only documents retain their exact schema and JSON.
 
+## Surface textures (schema 3)
+
+Select a box or a static mesh in Map & World. Choose a catalog PNG under
+**Inspector → Base color texture**, or select a texture in the Asset Browser
+and click **Apply to selection**. Set **UV tiling** to 1 for the original
+UV scale, or 4 for four repeats along each UV axis. Press Enter to apply.
+Choose **Original surface** to restore the object's default appearance.
+Texture edits support Undo and Redo. Save the map to keep the selection
+and tiling for the next Studio session and for Play Map.
+
+Use the **Shading** menu in Map & World to compare the lit surface, base
+color and world-space normals. In Lit mode, **Ambient light** changes the
+viewport's fill level. **Reset preview** restores the starting light and view.
+These controls apply for the Studio session.
+
 ## Posing a character in Studio
 
 Open Character or Skeleton & Animation with a project manifest. Studio loads a

@@ -1,0 +1,100 @@
+#include "novacore/assets/WorldSurface.hpp"
+#include "../engine/src/render/MaterialTextureMath.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+
+namespace fs = std::filesystem;
+using namespace novacore::assets;
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok) { std::cerr << message << '\n'; std::exit(1); }
+}
+}
+
+int main() {
+    const auto root = fs::absolute(fs::path(__FILE__).parent_path() / "fixtures/materials");
+    AssetRecord png;
+    png.id = "test_checker";
+    png.kind = AssetKind::Texture;
+    png.cookedPath = "checker.png";
+    GltfImageData image;
+    require(!loadWorldSurfaceTexture(png, root, image), "load catalog PNG");
+    const auto originalBytes = image.encodedBytes;
+    require(originalBytes && !originalBytes->empty() && image.mimeType == "image/png", "retain encoded PNG");
+    for (const fs::path& path : {fs::path("../materials/checker.png"), root / "checker.png",
+                                 fs::path("solid.jpg"), fs::path("missing.png")}) {
+        auto wrong = png; wrong.cookedPath = path;
+        require(loadWorldSurfaceTexture(wrong, root, image).has_value() &&
+                image.encodedBytes == originalBytes, "reject invalid path without changing image");
+    }
+    auto wrongKind = png; wrongKind.kind = AssetKind::Mesh;
+    require(loadWorldSurfaceTexture(wrongKind, root, image).has_value(), "reject a mesh record");
+
+    auto box = makeWorldUnitBox();
+    auto& p = box.primitives.at(0);
+    require(p.positions.size() == 24 && p.indices.size() == 36 && p.normals.size() == 24 &&
+            p.texcoords.size() == 24, "six independent faces with normals and UVs");
+    for (std::size_t i = 0; i < p.indices.size(); i += 3) {
+        const auto first = p.indices[i];
+        const auto a = p.positions.at(p.indices[i+1]) - p.positions.at(first);
+        const auto b = p.positions.at(p.indices[i+2]) - p.positions.at(first);
+        const novacore::math::Vec3 cross{a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x};
+        const auto n = p.normals.at(first);
+        require(cross.x*n.x + cross.y*n.y + cross.z*n.z > .99F, "outward box triangle winding");
+    }
+    require(!applyWorldSurfaceTexture(box, image, 3.0F), "texture unit box");
+    const auto& boxMat = box.materials.at(p.materialIndex);
+    const auto& tex = box.textures.at(boxMat.baseColorTextureIndex);
+    require(box.images.at(tex.imageIndex).encodedBytes == originalBytes && tex.samplerIndex == -1,
+            "shared encoded bytes and default REPEAT sampler");
+    const auto gpu = novacore::render::detail::materialTextureUniforms(boxMat);
+    require(gpu && gpu->occlusion[3] == 3 && boxMat.metallicFactor == 0 &&
+            p.texcoords[2].x == 1.0F && p.texcoords[2].y == 0.0F, "tile only base color at sample time");
+
+    require(!applyWorldSurfaceTexture(box,image,3) && box.images.size() == 1 && box.textures.size() == 1,
+            "reapplying a shared texture reuses its image and REPEAT sampler reference");
+
+    auto mesh = box;
+    auto& material = mesh.materials[0];
+    auto& geometry = mesh.primitives[0];
+    geometry.texcoords1 = geometry.texcoords;
+    material.baseColorTexCoord = 1;
+    material.normalTextureIndex = 0;
+    material.normalTexCoord = 1;
+    material.baseColorFactor = {.1F,.2F,.3F,1};
+    material.textureTransforms[0].enabled = true;
+    mesh.materials.emplace_back().alphaMode = "BLEND"; // unused material cannot suppress a rendered primitive
+    require(!applyWorldSurfaceTexture(mesh,image,0.5F), "override authored textured material");
+    const auto& changed = mesh.materials.front();
+    require(changed.baseColorTexCoord == 1 && changed.normalTexCoord == 1 && changed.normalTextureIndex == 0 &&
+            !changed.textureTransforms[0].enabled && changed.baseColorFactor[0] == 1 &&
+            geometry.texcoords1[2].x == 1.0F && geometry.normals[0].x == 1.0F, "preserve non-base PBR and geometry");
+
+    const auto imageCount = mesh.images.size();
+    mesh.materials[0].textureTransforms[2].enabled = true;
+    require(applyWorldSurfaceTexture(mesh,image,2).has_value() && mesh.images.size() == imageCount &&
+            mesh.materials[0].baseColorTiling == .5F, "reject unsupported normal-map transform transactionally");
+    mesh.materials[0].textureTransforms[2].enabled = false;
+    mesh.materials[0].alphaMode = "MASK";
+    require(applyWorldSurfaceTexture(mesh,image,2).has_value() && mesh.images.size() == imageCount,
+            "reject referenced masked material before changing mesh");
+
+    auto projected = makeWorldUnitBox();
+    projected.primitives[0].texcoords.clear();
+    require(!applyWorldSurfaceTexture(projected,image,1) && projected.primitives[0].texcoords.size()==24 &&
+            projected.primitives[0].texcoords[0].x != projected.primitives[0].texcoords[1].x,
+            "project missing UVs on a vertical face");
+    require(applyWorldSurfaceTexture(projected,image,std::numeric_limits<float>::infinity()).has_value() &&
+            applyWorldSurfaceTexture(projected,image,0).has_value(), "reject invalid texture tiling");
+    require(worldSurfaceResourceKey("mesh","",1) == "mesh" &&
+            worldSurfaceResourceKey("mesh","tex",1) != worldSurfaceResourceKey("mesh","tex",1.00001F) &&
+            worldSurfaceResourceKey("","tex",1) != worldSurfaceResourceKey("box","tex",1) &&
+            worldSurfaceResourceKey("mesh","tex",1) != worldSurfaceResourceKey("mesh","alt",1),
+            "keep default geometry identity and distinguish authored variants");
+    return 0;
+}
+

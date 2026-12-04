@@ -183,8 +183,25 @@ void processRequest(EditorSession& editor,SDL_Window* window,SDL_Process*& game)
     if (!launch) { editor.status=std::move(error); return; }
     const auto exe=utf8Path(launch->executable), filename=utf8Path(launch->map);
     const char* args[]={exe.c_str(),"--map",filename.c_str(),nullptr};
-    game=SDL_CreateProcess(args,false);
+    const auto properties=SDL_CreateProperties();
+    if (properties&&SDL_SetPointerProperty(properties,SDL_PROP_PROCESS_CREATE_ARGS_POINTER,args)&&
+        SDL_SetNumberProperty(properties,SDL_PROP_PROCESS_CREATE_STDERR_NUMBER,SDL_PROCESS_STDIO_APP))
+        game=SDL_CreateProcessWithProperties(properties);
     editor.status=game?"PLAYTEST STARTED":std::string("PLAYTEST LAUNCH FAILED: ")+SDL_GetError();
+    SDL_DestroyProperties(properties);
+}
+void readPlaytestError(SDL_Process* game,std::string& tail) {
+    auto* stream=static_cast<SDL_IOStream*>(SDL_GetPointerProperty(
+        SDL_GetProcessProperties(game),SDL_PROP_PROCESS_STDERR_POINTER,nullptr));
+    if (!stream) return;
+    char bytes[1024];
+    for (unsigned i=0;i<16;++i) {
+        const auto count=SDL_ReadIO(stream,bytes,sizeof(bytes));
+        if (!count) break;
+        std::cerr.write(bytes,static_cast<std::streamsize>(count));
+        tail.append(bytes,count);
+        if (tail.size()>2048) tail.erase(0,tail.size()-2048);
+    }
 }
 #endif
 } // namespace
@@ -215,10 +232,20 @@ bool NativeServices::poll(EditorSession& editor) {
 #if NOVACORE_HAS_SDL3
     const bool blocked=pumpDialog(editor,static_cast<SDL_Window*>(window_.nativeHandle()));
     if (game_) {
+        readPlaytestError(game_,gameError_);
         int exitCode=0;
         if (SDL_WaitProcess(game_,false,&exitCode)) {
+            readPlaytestError(game_,gameError_);
             SDL_DestroyProcess(game_); game_=nullptr;
             editor.status="PLAYTEST EXIT CODE "+std::to_string(exitCode);
+            if (exitCode!=0) {
+                const auto end=gameError_.find_last_not_of("\r\n");
+                if (end!=std::string::npos) {
+                    gameError_.resize(end+1);
+                    editor.status+=" | "+gameError_.substr(gameError_.find_last_of("\r\n")+1);
+                }
+            }
+            gameError_.clear();
             std::cout<<"NOVACORE_PLAYTEST_EXIT code="<<exitCode<<'\n'<<std::flush;
         }
     }

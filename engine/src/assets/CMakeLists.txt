@@ -11,4 +11,5 @@ target_sources(novacore_engine PRIVATE
     engine/src/assets/AssetStreamer.cpp
     engine/src/assets/AssetTypes.cpp
     engine/src/assets/StaticWorldMesh.cpp
+    engine/src/assets/WorldSurface.cpp
 )

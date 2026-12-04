@@ -59,6 +59,7 @@ public:
                 const auto version=numberToken();
                 if (version=="1") doc.schemaVersion=kWorldSchemaVersion;
                 else if (version=="2") doc.schemaVersion=kWorldMeshSchemaVersion;
+                else if (version=="3") doc.schemaVersion=kWorldSurfaceSchemaVersion;
                 else fail("Unsupported schema version");
                 return 1;
             }
@@ -194,12 +195,17 @@ private:
             if (key == "markerType") { marker = string(); return 128; }
             if (key == "rotationDegrees") { mesh.rotationDegrees=vector(); return 256; }
             if (key == "scale") { mesh.scale=vector(); return 512; }
+            if (key == "textureAssetId") { obj.textureAssetId = string(); return 1024; }
+            if (key == "textureTiling") { obj.textureTiling = number(); return 2048; }
             fail("Unknown object field");
         });
-        if (kind == "box" && fields == 63) obj.data = box;
+        constexpr unsigned surfaceFields = 1024 | 2048;
+        if ((fields & surfaceFields) && obj.textureAssetId.empty()) fail("Surface requires a texture asset ID");
+        const auto shapeFields = fields & ~surfaceFields;
+        if (kind == "box" && shapeFields == 63) obj.data = box;
         else if (kind == "asset" && fields == 79) obj.data = WorldAssetReference{std::move(asset)};
         else if (kind == "marker" && fields == 143) obj.data = WorldMarker{std::move(marker)};
-        else if (kind == "mesh" && fields == (79|256|512)) {
+        else if (kind == "mesh" && shapeFields == (79|256|512)) {
             mesh.assetId=std::move(asset); obj.data=std::move(mesh);
         }
         else fail("Unknown object kind or incorrect fields");
@@ -252,6 +258,10 @@ std::optional<std::string> serializeWorldJson(const WorldDocument& doc, std::str
                 json += ",\"scale\":"; vector(json,mesh->scale);
             } else {
                 json += ",\"kind\":\"marker\",\"markerType\":"; quoted(json, std::get<WorldMarker>(obj.data).type);
+            }
+            if (!obj.textureAssetId.empty()) {
+                json += ",\"textureAssetId\":"; quoted(json, obj.textureAssetId);
+                json += ",\"textureTiling\":"; numeric(json, obj.textureTiling);
             }
             json += '}';
             if (json.size() > kWorldJsonByteLimit - 4) return "World JSON byte limit exceeded";

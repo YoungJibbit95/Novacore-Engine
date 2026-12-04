@@ -1,71 +1,157 @@
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
-#include "viewport/MeshPicking.hpp"
 #include "viewport/EditorViewport.hpp"
-#include "novacore/assets/GltfDocument.hpp"
+#include "novacore/assets/WorldSurface.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
 #include <unordered_set>
 #include <utility>
 
 namespace novacore::editor {
+namespace {
+const std::string unitBoxGeometry;
+const std::string& geometryId(const world::WorldObject& object) {
+    const auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);
+    return mesh?mesh->assetId:unitBoxGeometry;
+}
+}
+
 WorldMeshResources::~WorldMeshResources() {
     for (const auto& [id,entry]:entries_) renderer_.releaseMeshResource(entry.handle);
 }
-bool WorldMeshResources::ensure(const AssetBrowser& browser,std::string_view id) {
-    const std::string key(id);
+
+void WorldMeshResources::resetForCatalog(const AssetBrowser& browser) {
+    if (catalogRevision_==browser.catalogRevision()) return;
+    for (const auto& [id,entry]:entries_) renderer_.releaseMeshResource(entry.handle);
+    texturedObjects_.clear();
+    entries_.clear();
+    sources_.clear();
+    textures_.clear();
+    catalogRevision_=browser.catalogRevision();
+    generation_=~std::uint64_t{};
+}
+
+bool WorldMeshResources::ensure(const AssetBrowser& browser,const std::string& geometry,const std::string& texture,float tiling) {
+    const auto key=assets::worldSurfaceResourceKey(geometry,texture,tiling);
     if (entries_.contains(key)) return true;
-    if (entries_.size()>=256) { error_="Map preview exceeds 256 distinct mesh assets"; return false; }
-    assets::GltfMeshData mesh;
-    PreviewBounds bounds;
-    if (auto error=browser.loadStaticPreview(id,mesh,bounds)) { error_=key+": "+*error; return false; }
-    const auto handle=renderer_.registerMeshResource("authored:"+key,mesh);
-    if (!handle.isValid()) { error_=key+": renderer rejected mesh"; return false; }
-    auto geometry=renderer_.staticMeshData(handle);
-    if (!geometry) {
-        renderer_.releaseMeshResource(handle);
-        error_=key+": static CPU mesh resource unavailable"; return false;
+    if (entries_.size()>=256) { error_="Map preview exceeds 256 distinct mesh resources"; return false; }
+    auto source=sources_.find(geometry);
+    if (source==sources_.end()) {
+        auto mesh=std::make_shared<assets::GltfMeshData>();
+        PreviewBounds bounds{};
+        if (geometry.empty()) {
+            *mesh=assets::makeWorldUnitBox();
+            bounds.halfExtents={0.5F,0.5F,0.5F};
+        } else if (auto error=browser.loadStaticPreview(geometry,*mesh,bounds)) {
+            error_=geometry+": "+*error;
+            return false;
+        }
+        source=sources_.emplace(geometry,Source{std::move(mesh),bounds}).first;
     }
-    entries_.emplace(key,Entry{handle,bounds,std::move(geometry)});
+    auto renderMesh=source->second.mesh;
+    if (!texture.empty()) {
+        auto image=textures_.find(texture);
+        if (image==textures_.end()) {
+            assets::GltfImageData data;
+            if (auto error=browser.loadSurfaceTexture(texture,data)) { error_=texture+": "+*error; return false; }
+            image=textures_.emplace(texture,std::move(data)).first;
+        }
+        auto variant=std::make_shared<assets::GltfMeshData>(*renderMesh);
+        if (auto error=assets::applyWorldSurfaceTexture(*variant,image->second,tiling)) { error_=texture+": "+*error; return false; }
+        renderMesh=std::move(variant);
+    }
+    const auto handle=renderer_.registerSharedStaticMesh("authored:"+key,renderMesh);
+    if (!handle.isValid()) { error_=key+": renderer rejected mesh"; return false; }
+    entries_.emplace(key,Entry{handle,source->second.bounds,source->second.mesh});
     return true;
 }
+
 bool WorldMeshResources::arm(const AssetBrowser& browser,EditorSession& e,std::string_view id) {
+    resetForCatalog(browser);
     error_.clear();
-    if (!ensure(browser,id)) { e.status=error_; return false; }
-    const auto& b=entries_.at(std::string(id)).bounds;
+    const std::string geometry(id);
+    if (geometry.empty()||!ensure(browser,geometry)) { e.status=geometry.empty()?"Select a catalog mesh":error_; return false; }
+    const auto& b=entries_.at(geometry).bounds;
     e.wall.leave();
-    e.pendingMesh=PendingMesh{std::string(id),b.halfExtents.y-b.center.y};
+    e.pendingMesh=PendingMesh{geometry,b.halfExtents.y-b.center.y};
     e.status="CLICK GRID TO PLACE MESH / ESC CANCEL";
     return true;
 }
+
+bool WorldMeshResources::applyTexture(const AssetBrowser& browser,EditorSession& editor,std::string_view id,float tiling) {
+    const auto* object=editor.object();
+    if (!object||(!std::holds_alternative<world::WorldBox>(object->data)&&
+        !std::holds_alternative<world::WorldMeshInstance>(object->data))) {
+        editor.status="Select a box or mesh";
+        return false;
+    }
+    resetForCatalog(browser);
+    error_.clear();
+    const std::string texture(id);
+    if (!texture.empty()&&!ensure(browser,geometryId(*object),texture,tiling)) {
+        editor.status=error_;
+        generation_=~std::uint64_t{};
+        return false;
+    }
+    if (editor.setTexture(texture,tiling)) return true;
+    generation_=~std::uint64_t{};
+    editor.status="Invalid surface texture";
+    return false;
+}
+
 void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
+    resetForCatalog(browser);
     const auto pending=e.pendingMesh?e.pendingMesh->assetId:std::string{};
     if (generation_==e.documentGeneration&&revision_==e.revision&&pending_==pending) return;
     generation_=e.documentGeneration; revision_=e.revision; pending_=pending;
     error_.clear();
-    std::unordered_set<std::string> wanted;
-    if (!pending.empty()) wanted.insert(pending);
-    for (const auto& o:e.doc.objects) {
-        if (const auto* mesh=std::get_if<world::WorldMeshInstance>(&o.data)) wanted.insert(mesh->assetId);
+    texturedObjects_.clear();
+    std::unordered_map<std::string,const world::WorldObject*> wanted;
+    std::unordered_set<std::string> geometryIds,textureIds;
+    for (const auto& object:e.doc.objects) {
+        const auto& geometry=geometryId(object);
+        if (geometry.empty()&&(object.textureAssetId.empty()||!std::holds_alternative<world::WorldBox>(object.data))) continue;
+        wanted.try_emplace(assets::worldSurfaceResourceKey(geometry,object.textureAssetId,object.textureTiling),&object);
+        geometryIds.insert(geometry);
+        if (!object.textureAssetId.empty()) textureIds.insert(object.textureAssetId);
     }
+    if (!pending.empty()) geometryIds.insert(pending);
+    std::erase_if(sources_,[&](const auto& it){return !geometryIds.contains(it.first);});
+    std::erase_if(textures_,[&](const auto& it){return !textureIds.contains(it.first);});
     for (auto it=entries_.begin();it!=entries_.end();) {
-        if (!wanted.contains(it->first)) {
+        if (it->first!=pending&&!wanted.contains(it->first)) {
             renderer_.releaseMeshResource(it->second.handle); it=entries_.erase(it);
         } else ++it;
     }
-    for (const auto& id:wanted) {
-        if (!ensure(browser,id)) { e.status=error_; break; }
+    if (!pending.empty()) ensure(browser,pending);
+    for (const auto& [key,object]:wanted) {
+        const auto& geometry=geometryId(*object);
+        if (!ensure(browser,geometry,object->textureAssetId,object->textureTiling)&&
+            !geometry.empty()&&!object->textureAssetId.empty()) ensure(browser,geometry);
     }
+    for (const auto& object:e.doc.objects) {
+        if (object.textureAssetId.empty()) continue;
+        const auto key=assets::worldSurfaceResourceKey(geometryId(object),object.textureAssetId,object.textureTiling);
+        if (auto found=entries_.find(key);found!=entries_.end()) texturedObjects_.emplace(object.id,&found->second);
+    }
+    if (!error_.empty()) e.status=error_;
 }
+
+const WorldMeshResources::Entry* WorldMeshResources::findMesh(const world::WorldObject& object) const {
+    if (!object.textureAssetId.empty()) {
+        if (auto found=texturedObjects_.find(object.id);found!=texturedObjects_.end()) return found->second;
+    }
+    const auto found=entries_.find(geometryId(object));
+    return found==entries_.end()?nullptr:&found->second;
+}
+
 std::optional<WorldSurfaceHit> WorldMeshResources::pickMeshSurface(const world::WorldDocument& doc,
     math::Vec3 origin,math::Vec3 direction,double maxDistance) const {
     std::optional<WorldSurfaceHit> best;
     for (const auto& object:doc.objects) {
-        const auto* instance=std::get_if<world::WorldMeshInstance>(&object.data);
-        if (!instance) continue;
-        const auto found=entries_.find(instance->assetId);
-        if (found==entries_.end()) continue;
-        const auto& entry=found->second;
-        const auto hit=meshRayHit(object,*entry.geometry,entry.bounds,origin,direction,
+        if (!std::holds_alternative<world::WorldMeshInstance>(object.data)) continue;
+        const auto* entry=findMesh(object);
+        if (!entry) continue;
+        const auto hit=meshRayHit(object,*entry->geometry,entry->bounds,origin,direction,
             best?best->distance:maxDistance);
         if (hit&&(!best||hit->distance<best->distance||
             (hit->distance==best->distance&&object.id<best->objectId)))
@@ -80,15 +166,31 @@ std::optional<world::WorldBoxHit> WorldMeshResources::pickMesh(const world::Worl
     return {};
 }
 
+bool WorldMeshResources::appendTexturedBox(const world::WorldObject& object,render::RenderFrameInfo& frame) const {
+    if (object.textureAssetId.empty()) return false;
+    const auto* box=std::get_if<world::WorldBox>(&object.data);
+    const auto found=texturedObjects_.find(object.id);
+    if (!box||found==texturedObjects_.end()) return false;
+    render::RenderMesh3D draw;
+    draw.mesh=found->second->handle;
+    draw.assetId=object.textureAssetId;
+    draw.position=object.position;
+    draw.scale=box->halfExtents*2.0F;
+    draw.color={1,1,1,1};
+    draw.geometryLodFromBounds=true;
+    frame.worldMeshes.push_back(std::move(draw));
+    frame.materialTexturesEnabled=true;
+    return true;
+}
+
 void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& frame) const {
     for (const auto& o:e.doc.objects) {
-        const auto* mesh=std::get_if<world::WorldMeshInstance>(&o.data);
-        if (!mesh) continue;
-        const auto found=entries_.find(mesh->assetId);
-        if (found==entries_.end()) continue; // refresh reports unresolved assets explicitly
-        if (auto draw=render::worldMeshDraw(o,found->second.handle)) {
+        if (!std::holds_alternative<world::WorldMeshInstance>(o.data)) continue;
+        const auto* entry=findMesh(o);
+        if (!entry) continue;
+        if (auto draw=render::worldMeshDraw(o,entry->handle)) {
             frame.worldMeshes.push_back(std::move(*draw));
-            if (o.id==e.selected) drawSelectionBounds(frame,o,found->second.bounds.center,found->second.bounds.halfExtents);
+            if (o.id==e.selected) drawSelectionBounds(frame,o,entry->bounds.center,entry->bounds.halfExtents);
         }
     }
     if (!frame.worldMeshes.empty()) frame.materialTexturesEnabled=true;

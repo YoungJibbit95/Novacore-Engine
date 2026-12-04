@@ -34,9 +34,9 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     if (options.enabled) { std::cerr<<"Build with -DNOVACORE_EDITOR_IMGUI=ON to use Studio UI\n"; return 6; }
 #endif
     const auto authoredMeshes=static_cast<std::size_t>(std::ranges::count_if(editor.doc.objects,
-        [](const auto& object){ return std::holds_alternative<WorldMeshInstance>(object.data); }));
+        [](const auto& object){ return std::holds_alternative<WorldMeshInstance>(object.data)||!object.textureAssetId.empty(); }));
     if (!options.enabled && authoredMeshes!=0) {
-        std::cerr<<"Static mesh maps require Studio UI and the project asset manifest\n"; return 7;
+        std::cerr<<"Maps with meshes or textures require Studio UI and the project asset manifest\n"; return 7;
     }
     platform::Window window;
     render::Renderer renderer;
@@ -192,7 +192,10 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         const float hoverX=hoverGizmo&&n.width?n.mouseX*static_cast<float>(n.pixelWidth)/n.width:-1;
         const float hoverY=hoverGizmo&&n.height?n.mouseY*static_cast<float>(n.pixelHeight)/n.height:-1;
         render::RenderFrameInfo frame;
-        if (worldWorkspace) frame=frameFor(editor,camera,l,!options.enabled,hoverX,hoverY);
+#if NOVACORE_EDITOR_IMGUI
+        if (studio&&worldWorkspace) mapMeshes.refresh(assetBrowser,editor);
+#endif
+        if (worldWorkspace) frame=frameFor(editor,camera,l,!options.enabled,hoverX,hoverY,pickMeshes);
         else {
             frame.clearColor={0.10F,0.11F,0.14F,1};
             frame.cpuTimingEnabled=true;
@@ -207,7 +210,6 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 !studioFrame.pointerBlocked&&!studioFrame.keyboardBlocked&&l.viewport().contains(mx,my);
             if (clickPreview)
                 dragPoint=meshPlacementPosition(editor,&mapMeshes,shownCamera,shownW,shownH,mx,my);
-            mapMeshes.refresh(assetBrowser,editor);
             if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
             else {
                 mapMeshes.append(editor,frame);
@@ -228,6 +230,10 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         if (studio&&(studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)) {
             character.advance(dt);
             if (character.active()) frame=character.frame(n.pixelWidth,n.pixelHeight,l.viewport());
+        }
+        if (studio&&worldWorkspace) {
+            frame.debugView=studioFrame.shaderView;
+            frame.lighting.ambientIntensity*=studioFrame.ambientScale;
         }
         if (studio) frame.ui=std::move(studioFrame.geometry);
 #endif

@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 struct SDL_Process;
 namespace novacore::platform { class Window; class InputSnapshot; }
@@ -27,5 +28,6 @@ public:
 private:
     platform::Window& window_;
     SDL_Process* game_=nullptr;
+    std::string gameError_;
 };
 } // namespace novacore::editor

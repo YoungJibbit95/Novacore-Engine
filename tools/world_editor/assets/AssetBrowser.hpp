@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace novacore::assets { struct GltfMeshData; }
+namespace novacore::assets { struct GltfMeshData; struct GltfImageData; }
 namespace novacore::editor {
 
 using PreviewBounds=assets::StaticMeshBounds;
@@ -30,6 +30,7 @@ public:
         std::optional<assets::AssetKind> kind,std::string_view tag) const;
     [[nodiscard]] std::optional<std::string> loadStaticPreview(std::string_view id,
         assets::GltfMeshData& mesh,PreviewBounds& bounds) const;
+    [[nodiscard]] std::optional<std::string> loadSurfaceTexture(std::string_view id,assets::GltfImageData& image) const;
     [[nodiscard]] std::optional<std::string> loadCharacterPreview(std::string_view id,assets::GltfMeshData& mesh) const;
 private:
     assets::AssetManifest manifest_;
