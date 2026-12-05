@@ -60,6 +60,7 @@ public:
                 if (version=="1") doc.schemaVersion=kWorldSchemaVersion;
                 else if (version=="2") doc.schemaVersion=kWorldMeshSchemaVersion;
                 else if (version=="3") doc.schemaVersion=kWorldSurfaceSchemaVersion;
+                else if (version=="4") doc.schemaVersion=kWorldMeshCollisionSchemaVersion;
                 else fail("Unsupported schema version");
                 return 1;
             }
@@ -205,7 +206,8 @@ private:
         if (kind == "box" && shapeFields == 63) obj.data = box;
         else if (kind == "asset" && fields == 79) obj.data = WorldAssetReference{std::move(asset)};
         else if (kind == "marker" && fields == 143) obj.data = WorldMarker{std::move(marker)};
-        else if (kind == "mesh" && shapeFields == (79|256|512)) {
+        else if (kind == "mesh" && (shapeFields & ~32U) == (79|256|512)) {
+            if (shapeFields & 32U) mesh.blocksMovement=box.blocksMovement;
             mesh.assetId=std::move(asset); obj.data=std::move(mesh);
         }
         else fail("Unknown object kind or incorrect fields");
@@ -256,6 +258,7 @@ std::optional<std::string> serializeWorldJson(const WorldDocument& doc, std::str
                 json += ",\"kind\":\"mesh\",\"assetId\":"; quoted(json,mesh->assetId);
                 json += ",\"rotationDegrees\":"; vector(json,mesh->rotationDegrees);
                 json += ",\"scale\":"; vector(json,mesh->scale);
+                if (mesh->blocksMovement.has_value()) json += *mesh->blocksMovement ? ",\"blocksMovement\":true" : ",\"blocksMovement\":false";
             } else {
                 json += ",\"kind\":\"marker\",\"markerType\":"; quoted(json, std::get<WorldMarker>(obj.data).type);
             }

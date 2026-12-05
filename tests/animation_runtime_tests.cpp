@@ -1,9 +1,12 @@
 #include "novacore/animation/AnimationRuntime.hpp"
+#include "novacore/animation/GripProfile.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <chrono>
+#include <fstream>
 #include <limits>
 #include <string_view>
 #include <utility>
@@ -453,10 +456,46 @@ void testAnimationRuntime() {
     expectNear(runtime.localPose().joints[2].translation.x, 1.0F, "clearing layers restores base pose");
 }
 
+void testGripProfile() {
+    const auto temp = std::filesystem::temp_directory_path() /
+        ("novacore-grip-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    expect(std::filesystem::create_directory(temp), "create private profile test directory");
+    const auto file = temp / "grip.json";
+    GripProfile p{"operator","prop","hand","grip","walk", {0,2,0}, {90,90,0}};
+    expect(!saveGripProfile(file,p), "write new grip");
+    p.weaponAsset = "quoted\"asset";
+    expect(!saveGripProfile(file,p), "replace existing grip");
+    GripProfile loaded;
+    expect(!loadGripProfile(file,loaded) && loaded.weaponAsset == p.weaponAsset && loaded.clip == p.clip,
+           "load escaped name and clip");
+    const auto anchor = matrixFromTransform({{3,0,0},{},{2,2,2}});
+    const auto marker = matrixFromTransform({{0,0,1}});
+    const auto pose = gripAttachmentPose(anchor,marker,loaded);
+    expect(pose.has_value(),"attach prop to scaled animated hand");
+    if (pose) {
+        const auto origin = transformPoint(*pose,{0,0,1});
+        expectNear(origin.x,3,"grip marker aligns with hand X");
+        expectNear(origin.y,2,"hand scale does not multiply authored translation");
+        expectNear(origin.z,0,"grip marker aligns with hand Z");
+        expectNear(transformDirection(*pose,{0,1,0}).x,1,"rotate local X before Y");
+    }
+    expect(!gripAttachmentPose(matrixFromTransform({{}, {}, {1,0,1}}), marker, loaded),
+           "reject degenerate attachment frame");
+    p.translation.x = std::numeric_limits<float>::quiet_NaN();
+    expect(saveGripProfile(file,p).has_value(), "reject invalid edits");
+    expect(!loadGripProfile(file,loaded) && loaded.translation.y == 2, "previous file survives invalid edit");
+    std::ofstream(file) << "{}";
+    expect(loadGripProfile(file,loaded).has_value() && loaded.weaponAsset == p.weaponAsset,
+           "malformed profile leaves caller state intact");
+    std::filesystem::remove(file);
+    std::filesystem::remove(temp);
+}
+
 } // namespace
 
 int main() {
     testMathAndGlobalHierarchy();
+    testGripProfile();
     testPreparedGlobalPose();
     testSkeletonValidationAndSockets();
     testClipValidationAndSampling();

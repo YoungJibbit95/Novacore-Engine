@@ -148,7 +148,19 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
                 }
             } else if (const auto* mesh=std::get_if<WorldMeshInstance>(&object->data)) {
                 labelValue("Mesh asset",mesh->assetId);
-                ImGui::TextWrapped("Render only / nonblocking. Use explicit world boxes for collision.");
+                if (ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
+                    const auto* record=browser?browser->find(mesh->assetId):nullptr;
+                    const bool assetBlocks=record&&assets::hasWorldCollisionBox(*record);
+                    const auto setting=mesh->blocksMovement;
+                    const auto* inherited=assetBlocks?"Asset default (box)":"Asset default (off)";
+                    ImGui::TextDisabled("Upright box around mesh bounds");
+                    if (ImGui::BeginCombo("Movement",setting?(*setting?"Box collider":"Off"):inherited)) {
+                        if (ImGui::Selectable(inherited,!setting)) e.setMeshCollision({});
+                        if (ImGui::Selectable("Box collider",setting==true)) e.setMeshCollision(true);
+                        if (ImGui::Selectable("Off",setting==false)) e.setMeshCollision(false);
+                        ImGui::EndCombo();
+                    }
+                }
             } else if (const auto* asset=std::get_if<WorldAssetReference>(&object->data)) {
                 labelValue("Asset reference",asset->assetId);
                 ImGui::TextWrapped("Mesh placement is not supported yet.");

@@ -86,6 +86,7 @@ struct EditorSession {
     bool setTexture(std::string assetId,float tiling);
     void change(unsigned row,float amount);
     void toggleCollision();
+    void setMeshCollision(std::optional<bool> blocks);
     std::string newId();
     void addBox();
     bool addMesh(std::string assetId,math::Vec3 position,math::Vec3 rotationDegrees={});

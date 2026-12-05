@@ -9,6 +9,8 @@ using math::Vec3;
 
 namespace {
 unsigned schemaFor(const WorldObject& object,unsigned current) {
+    if (const auto* mesh=std::get_if<WorldMeshInstance>(&object.data);mesh&&mesh->blocksMovement.has_value())
+        return std::max(current,kWorldMeshCollisionSchemaVersion);
     if (!object.textureAssetId.empty()) return std::max(current,kWorldSurfaceSchemaVersion);
     if (std::holds_alternative<WorldMeshInstance>(object.data)) return std::max(current,kWorldMeshSchemaVersion);
     return current;
@@ -151,6 +153,16 @@ void EditorSession::toggleCollision() {
             commit(static_cast<std::size_t>(current-doc.objects.data()),*current,changed,selected,"COLLISION FLAG CHANGED");
         }
     }
+}
+
+void EditorSession::setMeshCollision(std::optional<bool> blocks) {
+    auto* current=object();
+    if (!current) return;
+    auto changed=*current;
+    auto* mesh=std::get_if<WorldMeshInstance>(&changed.data);
+    if (!mesh||mesh->blocksMovement==blocks) return;
+    mesh->blocksMovement=blocks;
+    if (valid(changed)) commit(static_cast<std::size_t>(current-doc.objects.data()),*current,std::move(changed),selected,"MESH COLLISION UPDATED");
 }
 
 bool EditorSession::setTexture(std::string assetId,float tiling) {

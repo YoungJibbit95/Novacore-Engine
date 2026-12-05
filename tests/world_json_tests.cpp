@@ -46,7 +46,7 @@ int main() {
         require(deserializeWorldJson(text, decoded).has_value(), "reject malformed document");
         require(decoded.id == "map" && decoded.objects.size() == 1 && decoded.objects[0].id == "box", "transactional load failure");
     };
-    for (const auto* bad : {"", "[]", "{}", "null", R"({"schemaVersion":4,"id":"map","objects":[]})",
+    for (const auto* bad : {"", "[]", "{}", "null", R"({"schemaVersion":5,"id":"map","objects":[]})",
         R"({"schemaVersion":"1","id":"map","objects":[]})", R"({"schemaVersion":1,"id":"map","objects":[],"id":"other"})",
         R"({"schemaVersion":1,"id":"map","objects":[],"extra":{}})", R"({"schemaVersion":1,"id":"map","objects":{},})",
         R"({"schemaVersion":1,"id":"map","objects":[]}) trailing", R"({"schemaVersion":1,"id":"map","objects":[] ,})",
@@ -86,6 +86,15 @@ int main() {
     const auto& instance=std::get<WorldMeshInstance>(decoded.objects.back().data);
     require(instance.assetId=="prop_table"&&instance.rotationDegrees.y==45&&instance.scale.z==0.5F,"mesh TRS fidelity");
     require(!serializeWorldJson(decoded,again)&&again==json,"version 2 deterministic");
+    auto withCollision=version2;
+    withCollision.schemaVersion=kWorldMeshCollisionSchemaVersion;
+    for (bool blocking : {false,true}) {
+        std::get<WorldMeshInstance>(withCollision.objects.back().data).blocksMovement=blocking;
+        std::string encoded;
+        WorldDocument roundtrip;
+        require(!serializeWorldJson(withCollision,encoded)&&!deserializeWorldJson(encoded,roundtrip)&&
+            std::get<WorldMeshInstance>(roundtrip.objects.back().data).blocksMovement==blocking,"mesh collision overrides round trip");
+    }
     auto invalidVersion=json; invalidVersion.replace(invalidVersion.find("\"schemaVersion\":2"),17,"\"schemaVersion\":1");
     require(deserializeWorldJson(invalidVersion,decoded).has_value()&&decoded.schemaVersion==2,"reject mesh in schema 1 transactionally");
     require(deserializeWorldJson(R"({"schemaVersion":2,"id":"map","objects":[{"id":"a","name":"A","position":[0,0,0],"kind":"mesh","assetId":"prop","rotationDegrees":[0,0,0]}]})",decoded).has_value(),"missing scale rejected");

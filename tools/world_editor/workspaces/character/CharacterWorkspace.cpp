@@ -15,6 +15,7 @@ void loadInitialCharacter(const AssetBrowser& browser,CharacterPreview& preview,
         state.nextCandidate=0;
         state.defaultCandidates=browser.filter({},assets::AssetKind::Mesh,"character");
         const auto rank=[&](std::size_t index) {
+            if (browser.records()[index].id==preview.grip.preferredCharacter()) return -1;
             const auto& tags=browser.records()[index].tags;
             if (std::ranges::find(tags,"third_person")==tags.end()) return 2;
             return std::ranges::find(tags,"operator")!=tags.end()?0:1;
@@ -171,9 +172,10 @@ void drawJoint(const animation::Skeleton& skeleton,CharacterPreview& preview,Stu
         }
     }
 }
-void drawInspector(Workspace workspace,CharacterPreview& preview,StudioPanelState& probes) {
+void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPreview& preview,StudioPanelState& probes) {
     const bool animationView=workspace==Workspace::Animation;
     if (ImGui::Begin(animationView?"Joint Inspector":"Character Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
+        if (browser) preview.grip.inspect(*browser,preview,probes);
         const auto* asset=preview.animationAsset();
         const auto* source=preview.source();
         const auto* runtime=preview.runtime();
@@ -240,10 +242,14 @@ void drawCharacterWorkspace(Workspace workspace,const AssetBrowser* browser,Char
         preview.skeletonOverlay=workspace==Workspace::Animation?state.animationOverlay:state.characterOverlay;
         state.previousView=workspace;
     }
-    if (browser) loadInitialCharacter(*browser,preview,state);
+    if (browser) {
+        preview.grip.discover(*browser);
+        loadInitialCharacter(*browser,preview,state);
+    }
     if (workspace==Workspace::Character) drawAssets(browser,preview,state,probes);
     else drawHierarchy(preview,state,probes);
-    drawInspector(workspace,preview,probes);
+    if (browser) preview.grip.prepare(*browser,preview.id());
+    drawInspector(workspace,browser,preview,probes);
     drawCharacterTimeline(workspace,preview,probes);
 }
 }

@@ -41,7 +41,7 @@ bool validBox(math::Vec3 center, math::Vec3 halfExtents) {
 } // namespace
 
 std::optional<std::string> validateWorldDocument(const WorldDocument& document) {
-    if (document.schemaVersion < kWorldSchemaVersion || document.schemaVersion > kWorldSurfaceSchemaVersion) return "Unsupported world schema version";
+    if (document.schemaVersion < kWorldSchemaVersion || document.schemaVersion > kWorldMeshCollisionSchemaVersion) return "Unsupported world schema version";
     if (!validId(document.id)) return "Invalid world ID";
     if (document.objects.size() > kWorldObjectLimit) return "World object limit exceeded";
     std::unordered_set<std::string_view> ids;
@@ -68,6 +68,8 @@ std::optional<std::string> validateWorldDocument(const WorldDocument& document) 
         } else if (const auto* mesh = std::get_if<WorldMeshInstance>(&object.data)) {
             if (document.schemaVersion < kWorldMeshSchemaVersion)
                 return "Mesh instance requires world schema 2: " + object.id;
+            if (mesh->blocksMovement.has_value() && document.schemaVersion < kWorldMeshCollisionSchemaVersion)
+                return "Mesh collision override requires world schema 4: " + object.id;
             if (!validId(mesh->assetId)) return "Invalid mesh asset ID: " + object.id;
             for (const auto angle:components(mesh->rotationDegrees))
                 if (!std::isfinite(angle)||std::abs(angle)>360.0)

@@ -307,7 +307,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         }
         if (frameReady&&studio&&options.probe&&
             (studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)&&character.drawable()&&
-            stats.lastWorldMeshCount==1&&stats.worldMeshVisibility.indexedDraws>0) {
+            stats.lastWorldMeshCount==frame.worldMeshes.size()&&stats.worldMeshVisibility.indexedDraws>0) {
             const auto resources=renderer.meshResourceStats();
             if (resources.failedResources==0&&resources.pendingUploadResources==0) {
                 std::ostringstream report;

@@ -24,6 +24,7 @@ public:
     [[nodiscard]] bool loaded() const { return manifest_.recordCount()!=0; }
     [[nodiscard]] std::string_view catalogName() const { return manifest_.name(); }
     [[nodiscard]] std::size_t catalogRevision() const { return revision_; }
+    [[nodiscard]] const std::filesystem::path& projectRoot() const { return root_; }
     [[nodiscard]] const assets::AssetRecord* find(std::string_view id) const { return manifest_.find(id); }
     [[nodiscard]] const std::vector<assets::AssetRecord>& records() const { return manifest_.records(); }
     [[nodiscard]] const std::vector<std::string>& tags() const { return tags_; }
