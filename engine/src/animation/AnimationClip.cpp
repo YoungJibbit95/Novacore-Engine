@@ -66,7 +66,9 @@ void validateQuatTrack(const QuatTrack& track, float duration, std::size_t maxKe
             continue;
         }
         const float lengthSquared = quaternionLengthSquared(value);
-        if (lengthSquared <= kQuaternionEpsilon) {
+        if (!std::isfinite(lengthSquared)) {
+            result.addError(keyPropertyPath(path, keyIndex, "value"), "quaternion key squared length must be finite");
+        } else if (lengthSquared <= kQuaternionEpsilon) {
             result.addError(keyPropertyPath(path, keyIndex, "value"), "quaternion key has zero length");
         } else if (std::abs(lengthSquared - 1.0F) > 1.0e-3F) {
             result.addWarning(keyPropertyPath(path, keyIndex, "value"), "quaternion key will be normalized while sampling");

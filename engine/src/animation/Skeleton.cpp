@@ -25,7 +25,8 @@ struct TransformErrors final {
 
 [[nodiscard]] TransformErrors transformErrors(const Transform& transform) {
     if (!isFinite(transform)) return {true, false, false};
-    return {false, quaternionLengthSquared(transform.rotation) <= kQuaternionEpsilon,
+    const auto lengthSquared = quaternionLengthSquared(transform.rotation);
+    return {false, !std::isfinite(lengthSquared) || lengthSquared <= kQuaternionEpsilon,
             std::abs(transform.scale.x) <= kScaleEpsilon || std::abs(transform.scale.y) <= kScaleEpsilon ||
             std::abs(transform.scale.z) <= kScaleEpsilon};
 }
@@ -36,7 +37,7 @@ void reportTransformErrors(TransformErrors errors, std::string path, ValidationR
         return;
     }
     if (errors.rotation) {
-        result.addError(path + ".rotation", "quaternion has zero length");
+        result.addError(path + ".rotation", "quaternion must have a finite, non-zero squared length");
     }
     if (errors.scale) {
         result.addError(path + ".scale", "scale components must be non-zero");

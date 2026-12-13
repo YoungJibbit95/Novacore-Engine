@@ -456,6 +456,177 @@ void testAnimationRuntime() {
     expectNear(runtime.localPose().joints[2].translation.x, 1.0F, "clearing layers restores base pose");
 }
 
+void testFailedUpdatePreservesPlaybackAndPose() {
+    const auto skeleton = makeSkeleton();
+    auto clip = makeWalkClip();
+    clip.tracks[0].scale.keys = {
+        {0.0F, {1.0F, 1.0F, 1.0F}},
+        {2.0F, {-1.0F, 1.0F, 1.0F}},
+    };
+    AnimationRuntime runtime;
+    expect(runtime.setImmutableSkeleton(skeleton).valid(), "bind update rollback fixture");
+    const auto bindRevision = runtime.poseRevision();
+    expect(bindRevision != 0U && runtime.lastEvaluationStatus() == PoseEvaluationStatus::Committed,
+           "bind pose has a publication revision");
+    expect(runtime.play(clip, WrapMode::Clamp).valid(), "play accepts valid scale endpoints");
+    expect(runtime.update(0.5F), "publish a valid sample before singular scale");
+    const auto published = runtime.poseRevision();
+    expect(published == bindRevision + 2U, "play and update each publish one pose");
+
+    expect(!runtime.update(0.5F), "reject interpolated zero scale");
+    expect(runtime.poseRevision() == published && runtime.lastEvaluationStatus() == PoseEvaluationStatus::InvalidPose,
+           "failed sample reports invalid pose without advancing revision");
+    expectNear(runtime.localPose().joints[0].translation.z, 1.0F, "failed update retains local pose");
+    expectNear(matrixTranslation(runtime.globalPose().joints[0]).z, 1.0F, "failed update retains global pose");
+    expectNear(runtime.rootMotionDelta().translation.z, 1.0F, "failed update retains prior root motion");
+    expect(runtime.update(0.25F), "a valid sample commits after rejected update");
+    expect(runtime.poseRevision() == published + 1U &&
+               runtime.lastEvaluationStatus() == PoseEvaluationStatus::Committed && runtime.lastError().empty(),
+           "successful recovery advances revision once and clears diagnostics");
+    expectNear(runtime.localPose().joints[0].translation.z, 1.5F, "recovery advances from committed playback time");
+    expectNear(runtime.rootMotionDelta().translation.z, 0.5F, "recovery publishes its own root motion");
+}
+
+void testLayerReplacementRollback() {
+    const auto skeleton = makeSkeleton();
+    const auto base = makeWalkClip();
+    const auto layerClip = makeHandLayerClip();
+    auto badLayerClip = makeHandLayerClip();
+    badLayerClip.tracks[0].scale.keys = {{0.0F, {-1.0F, 1.0F, 1.0F}}};
+
+    AnimationRuntime runtime;
+    expect(runtime.setImmutableSkeleton(skeleton).valid(), "bind layer rollback fixture");
+    expect(runtime.play(base).valid(), "start layer rollback base clip");
+    AnimationLayerDesc layer{&layerClip, makeDescendantMask(skeleton, 2U), 0.5F, 1.0F, 1.0F, WrapMode::Clamp};
+    expect(runtime.setLayer(0U, layer).valid(), "install a valid hand layer");
+    const auto published = runtime.poseRevision();
+
+    layer.clip = &badLayerClip;
+    layer.weight = 0.5F;
+    expect(!runtime.setLayer(0U, layer).valid(), "reject layer replacement that produces zero scale");
+    expect(runtime.poseRevision() == published && runtime.lastEvaluationStatus() == PoseEvaluationStatus::InvalidPose,
+           "failed layer replacement retains the pose revision");
+    expectNear(matrixTranslation(runtime.globalPose().joints[2]).x, 2.0F, "failed layer retains hand position");
+    expect(runtime.update(0.25F), "failed replacement leaves the previous layer playable");
+    expectNear(matrixTranslation(runtime.globalPose().joints[2]).x, 2.5F, "the previous layer advances normally");
+}
+
+void testGlobalOverflowDuringLayerRemoval() {
+    auto skeleton = makeSkeleton();
+    skeleton.joints[1].bindLocal.scale.x = 2.0F;
+    auto base = makeWalkClip();
+    base.tracks[0].scale.keys = {{0.0F, {std::numeric_limits<float>::max() * 0.75F, 1.0F, 1.0F}}};
+    const auto layerClip = makeStandingClip(0.0F);
+    const AnimationLayerDesc layer{&layerClip, {{1.0F, 0.0F, 0.0F}}, 0.0F, 1.0F, 0.5F, WrapMode::Clamp};
+
+    for (const bool prepared : {false, true}) {
+        AnimationRuntime runtime;
+        expect((prepared ? runtime.setImmutableSkeleton(skeleton) : runtime.setSkeleton(skeleton)).valid(),
+               "bind matrix overflow fixture");
+        expect(runtime.setLayer(0U, layer).valid(), "stage a layer that keeps the global scale finite");
+        expect(runtime.play(base).valid(), "publish finite layered matrices");
+        const auto published = runtime.poseRevision();
+        const auto scale = runtime.globalPose().joints[1].at(0U, 0U);
+        expect(std::isfinite(scale), "fixture starts with a finite global matrix");
+
+        runtime.clearLayer(0U);
+        expect(runtime.poseRevision() == published &&
+                   runtime.lastEvaluationStatus() == PoseEvaluationStatus::NumericOverflow && !runtime.lastError().empty(),
+               "expose layer removal overflow through the void facade");
+        expect(runtime.globalPose().joints[1].at(0U, 0U) == scale, "failed removal preserves the global matrix");
+        runtime.clearLayers();
+        expect(runtime.poseRevision() == published &&
+                   runtime.lastEvaluationStatus() == PoseEvaluationStatus::NumericOverflow && !runtime.lastError().empty(),
+               "expose clear-all overflow through the void facade");
+        expect(runtime.update(0.25F), "failed removals retain the previously active layer");
+        expect(runtime.globalPose().joints[1].at(0U, 0U) == scale, "the preserved layer still keeps scale finite");
+    }
+}
+
+void testPlaybackTimeOverflow() {
+    const auto skeleton = makeSkeleton();
+    const auto clip = makeWalkClip();
+    const auto hugeRate = std::numeric_limits<float>::max();
+    AnimationRuntime runtime;
+    expect(runtime.setImmutableSkeleton(skeleton).valid(), "bind time overflow fixture");
+    expect(runtime.play(clip, WrapMode::Clamp, 0.5F, hugeRate).valid(), "accept a finite playback rate");
+    expect(!runtime.update(2.0F), "reject time overflow before sampling");
+    expect(runtime.lastEvaluationStatus() == PoseEvaluationStatus::NumericOverflow,
+           "time overflow reports numeric failure");
+    expect(runtime.update(0.0F), "evaluation recovers from rejected time arithmetic");
+    expectNear(runtime.localPose().joints[0].translation.z, 1.0F, "time overflow leaves the committed start time intact");
+}
+
+void testFailedBindAndPlayKeepTheActiveTransition() {
+    const auto skeleton = makeSkeleton();
+    const auto walk = makeWalkClip();
+    const auto standing = makeStandingClip(10.0F);
+    auto invalidBind = skeleton;
+    invalidBind.joints[0].bindLocal.scale.x = std::numeric_limits<float>::max();
+    invalidBind.joints[1].bindLocal.scale.x = 2.0F;
+    auto singular = makeStandingClip(5.0F);
+    singular.tracks[0].scale.keys = {
+        {0.0F, {1.0F, 1.0F, 1.0F}},
+        {2.0F, {-1.0F, 1.0F, 1.0F}},
+    };
+
+    AnimationRuntime runtime;
+    expect(runtime.setImmutableSkeleton(skeleton).valid(), "bind transition fixture");
+    expect(runtime.play(walk).valid(), "play source clip");
+    const auto published = runtime.poseRevision();
+    expect(!runtime.crossFade(singular, 1.0F, WrapMode::Clamp, 1.0F).valid(),
+           "crossfade rejects an invalid initial target sample");
+    expect(!runtime.transitioning() && runtime.poseRevision() == published,
+           "failed crossfade leaves the existing playback and pose intact");
+    expect(runtime.crossFade(standing, 1.0F).valid(), "crossfade to a valid target after rejection");
+    expect(runtime.update(0.5F), "publish the transition halfway pose");
+    const auto blendRevision = runtime.poseRevision();
+
+    expect(!runtime.play(singular, WrapMode::Clamp, 1.0F).valid(), "reject failed play during transition");
+    expect(!runtime.setImmutableSkeleton(invalidBind).valid(), "reject bind pose with matrix overflow");
+    expect(runtime.transitioning() && runtime.poseRevision() == blendRevision,
+           "failed play and rebind preserve the in-progress transition");
+    expect(runtime.update(0.5F) && !runtime.transitioning(), "previous transition completes after failed requests");
+    expectNear(matrixTranslation(runtime.globalPose().joints[0]).z, 10.0F, "correct target pose is published");
+}
+
+void testRootMotionOverflow() {
+    const auto skeleton = makeSkeleton();
+    auto clip = makeWalkClip();
+    clip.tracks[0].translation.keys[1].value.z = std::numeric_limits<float>::max() * 0.5F;
+    AnimationRuntime runtime;
+    expect(runtime.setImmutableSkeleton(skeleton).valid(), "bind root motion overflow fixture");
+    expect(runtime.play(clip).valid(), "accept clip with large finite root travel");
+    const auto published = runtime.poseRevision();
+    expect(!runtime.update(8.0F), "reject root motion overflow even when wrapped pose is valid");
+    expect(runtime.poseRevision() == published && runtime.lastEvaluationStatus() == PoseEvaluationStatus::NumericOverflow,
+           "root motion overflow preserves the current publication");
+    expect(runtime.update(0.5F), "small subsequent delta produces finite root motion");
+    expect(runtime.poseRevision() == published + 1U &&
+               std::isfinite(runtime.rootMotionDelta().translation.z) &&
+               runtime.rootMotionDelta().translation.z == clip.tracks[0].translation.keys[1].value.z * 0.25F,
+           "failed large delta does not affect a subsequent small delta");
+}
+
+void testQuaternionOverflowRejectsTheRequest() {
+    const auto skeleton = makeSkeleton();
+    const auto valid = makeWalkClip();
+    const auto largest = std::numeric_limits<float>::max();
+    auto invalidClip = makeWalkClip();
+    invalidClip.tracks[0].rotation.keys = {{0.0F, {largest, 0.0F, 0.0F, 1.0F}}};
+    auto invalidSkeleton = skeleton;
+    invalidSkeleton.joints[0].bindLocal.rotation.x = largest;
+
+    AnimationRuntime runtime;
+    expect(runtime.setImmutableSkeleton(skeleton).valid() && runtime.play(valid).valid(), "publish valid input pose");
+    const auto published = runtime.poseRevision();
+    expect(!runtime.play(invalidClip).valid(), "reject a rotation key whose norm overflows");
+    expect(!runtime.setImmutableSkeleton(invalidSkeleton).valid(), "reject a bind rotation whose norm overflows");
+    expect(runtime.poseRevision() == published && runtime.lastEvaluationStatus() == PoseEvaluationStatus::InvalidInput,
+           "overflowing quaternion input cannot replace the last valid pose");
+    expect(runtime.update(0.25F), "valid playback continues after rejecting an overflowing quaternion");
+}
+
 void testGripProfile() {
     const auto temp = std::filesystem::temp_directory_path() /
         ("novacore-grip-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -503,6 +674,13 @@ int main() {
     testPoseBlendingAndMasks();
     testRootMotion();
     testAnimationRuntime();
+    testFailedUpdatePreservesPlaybackAndPose();
+    testLayerReplacementRollback();
+    testGlobalOverflowDuringLayerRemoval();
+    testPlaybackTimeOverflow();
+    testFailedBindAndPlayKeepTheActiveTransition();
+    testRootMotionOverflow();
+    testQuaternionOverflowRejectsTheRequest();
 
     if (failures != 0) {
         std::cerr << failures << " animation runtime test(s) failed\n";
