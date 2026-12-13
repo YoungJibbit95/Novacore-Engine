@@ -369,7 +369,9 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                     <<" maps="<<frame.materialTexturesEnabled<<" map_draws="<<stats.lastMaterialTextureDrawCount
                     <<" reflections="<<frame.skyEnvironmentReflectionsEnabled
                     <<" reflection_draws="<<stats.lastSkyEnvironmentDrawCount
-                    <<" haze_density="<<frame.lighting.heightFog.density<<" dirty="<<editor.dirty;
+                    <<" haze_density="<<frame.lighting.heightFog.density<<" dirty="<<editor.dirty
+                    <<" lighting="<<studioLightingPresetLabel(studioFrame.shading.lightingPreset)
+                    <<" exposure="<<frame.sky.exposure;
 #if defined(NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY)
                 renderReport<<" anisotropy="<<stats.materialAnisotropyEnabled
                     <<" anisotropic_draws="<<stats.lastMaterialAnisotropicDrawCount;
