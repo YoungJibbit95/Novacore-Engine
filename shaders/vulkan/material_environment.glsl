@@ -1,4 +1,4 @@
-#include "solar_atmosphere.glsl"
+#include "environment/atmosphere/solar_atmosphere.glsl"
 
 // Khronos split-sum GGX specular IBL. Scene-global sky radiance only.
 layout(set = 2, binding = 0) uniform samplerCube sky_environment;
