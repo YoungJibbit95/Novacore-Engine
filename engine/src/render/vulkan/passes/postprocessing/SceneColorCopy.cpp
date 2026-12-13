@@ -23,7 +23,7 @@ VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, VkImageLayout to
 }
 
 bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D extent,
-                         std::uint32_t frameSlots) {
+                         std::uint32_t frameSlots, bool fullResolution) {
     if (format != VK_FORMAT_B8G8R8A8_UNORM && format != VK_FORMAT_R8G8B8A8_UNORM &&
         format != VK_FORMAT_B8G8R8A8_SRGB && format != VK_FORMAT_R8G8B8A8_SRGB) return false;
     VkFormatProperties properties{};
@@ -33,7 +33,8 @@ bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat
         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
     if ((properties.optimalTilingFeatures & required) != required) return false;
     fullExtent_ = extent;
-    quarterExtent_ = {std::max(1U, (extent.width + 3) / 4), std::max(1U, (extent.height + 3) / 4)};
+    fullResolution_ = fullResolution;
+    sampleExtent_ = fullResolution ? extent : VkExtent2D{std::max(1U, (extent.width + 3) / 4), std::max(1U, (extent.height + 3) / 4)};
     displayEncoded_ = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_R8G8B8A8_UNORM;
 
     VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -62,7 +63,7 @@ bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat
         image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         image.imageType = VK_IMAGE_TYPE_2D;
         image.format = format;
-        image.extent = {quarterExtent_.width, quarterExtent_.height, 1};
+        image.extent = {sampleExtent_.width, sampleExtent_.height, 1};
         image.mipLevels = image.arrayLayers = 1;
         image.samples = VK_SAMPLE_COUNT_1_BIT;
         image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -104,7 +105,7 @@ bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat
     return true;
 }
 
-void SceneColorCopy::downsample(VkCommandBuffer cmd, std::uint32_t slot, VkImage source, VkImageLayout sourceLayout) const {
+void SceneColorCopy::capture(VkCommandBuffer cmd, std::uint32_t slot, VkImage source, VkImageLayout sourceLayout) const {
     const auto image = slots_[slot].image;
     const std::array before{
         barrier(source, sourceLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -112,12 +113,20 @@ void SceneColorCopy::downsample(VkCommandBuffer cmd, std::uint32_t slot, VkImage
         barrier(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT)};
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                          0, 0, nullptr, 0, nullptr, 2, before.data());
-    VkImageBlit blit{};
-    blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    blit.srcOffsets[1] = {static_cast<int>(fullExtent_.width), static_cast<int>(fullExtent_.height), 1};
-    blit.dstOffsets[1] = {static_cast<int>(quarterExtent_.width), static_cast<int>(quarterExtent_.height), 1};
-    vkCmdBlitImage(cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   1, &blit, VK_FILTER_LINEAR);
+    if (fullResolution_) {
+        VkImageCopy copy{};
+        copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.extent = {fullExtent_.width, fullExtent_.height, 1};
+        vkCmdCopyImage(cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    } else {
+        VkImageBlit blit{};
+        blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[1] = {static_cast<int>(fullExtent_.width), static_cast<int>(fullExtent_.height), 1};
+        blit.dstOffsets[1] = {static_cast<int>(sampleExtent_.width), static_cast<int>(sampleExtent_.height), 1};
+        vkCmdBlitImage(cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       1, &blit, VK_FILTER_LINEAR);
+    }
     const std::array after{
         barrier(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT),
@@ -135,7 +144,9 @@ void SceneColorCopy::composite(VkCommandBuffer cmd, std::uint32_t slot, VkPipeli
     // shader already applied the display curve. Convert the cutoff once per draw.
     const float cutoff = !displayEncoded_ ? threshold :
         threshold <= 0.0031308F ? 12.92F * threshold : 1.055F * std::pow(threshold, 1.0F / 2.4F) - 0.055F;
-    const std::array params{intensity, cutoff};
+    const std::array params = fullResolution_
+        ? std::array{displayEncoded_ ? 1.0F : 0.0F, 0.0F}
+        : std::array{intensity, cutoff};
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(params), params.data());
     vkCmdDraw(cmd, 3, 1, 0, 0);
 }

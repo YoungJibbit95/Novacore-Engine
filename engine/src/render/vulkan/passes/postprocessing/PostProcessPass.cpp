@@ -1,22 +1,69 @@
 #include "PostProcessPass.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include <algorithm>
-#include <cmath>
+#include "../../../postprocessing/PostProcessPlan.hpp"
+#include "novacore/core/Log.hpp"
+
 namespace novacore::render::detail {
-void recordBloom(VkCommandBuffer commandBuffer, SceneColorCopy& bloom, VkPipeline bloomPipeline,
-    VkPipelineLayout bloomPipelineLayout, std::uint32_t currentFrame, VkImage sceneImage,
-    VkRenderPass hudPass, VkRenderPassBeginInfo& renderPassInfo, const RenderFrameInfo& frame) {
-    if (bloomPipeline && frame.debugView == RenderDebugView::Lit && frame.camera3D.enabled && std::isfinite(frame.bloomStrength) &&
-        frame.bloomStrength > 0.0F && std::isfinite(frame.bloomThreshold)) {
-        vkCmdEndRenderPass(commandBuffer);
-        bloom.downsample(commandBuffer, currentFrame, sceneImage, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-        renderPassInfo.renderPass = hudPass;
-        renderPassInfo.clearValueCount = 0;
-        renderPassInfo.pClearValues = nullptr;
-        vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-        bloom.composite(commandBuffer, currentFrame, bloomPipeline, bloomPipelineLayout,
-                       std::clamp(frame.bloomStrength, 0.0F, 1.0F), std::clamp(frame.bloomThreshold, 0.0F, 0.99F));
-    }
+
+void PostProcessPass::Filter::destroy(VkDevice device) {
+    vkDestroyPipeline(device, pipeline, nullptr);
+    vkDestroyPipelineLayout(device, layout, nullptr);
+    pipeline = VK_NULL_HANDLE;
+    layout = VK_NULL_HANDLE;
+    source.destroy(device);
+    attempted = false;
 }
+
+void PostProcessPass::destroy(VkDevice device) {
+    fxaa_.destroy(device);
+    bloom_.destroy(device);
+    lastFxaa_ = false;
+}
+
+void PostProcessPass::prepare(VulkanDeviceContext& context, PipelineBuildTarget build,
+    VulkanRenderTargets& targets, VkFormat format, bool readable, std::uint32_t slots,
+    const RenderFrameInfo& frame) {
+    const auto plan = postProcessPlan(frame);
+    // Format support, scratch images and pipelines are independent. A failed
+    // filter stays off until swapchain recreation, without per-frame retries.
+    const auto ensure = [&]<FullscreenPass type>(Filter& filter) {
+        if (filter.attempted) return;
+        constexpr bool aa = type == FullscreenPass::Fxaa;
+        if (!readable || !filter.source.create(context.physicalDevice(), context.device(), format,
+                                                build.swapchainExtent, slots, aa) ||
+            (!targets.hudPass() && !targets.createOverlayPass(context, format)) ||
+            !createFullscreenPipeline(build, type, filter.source.descriptorLayout(), filter.layout, filter.pipeline)) {
+            filter.destroy(context.device());
+            core::logWarning("render", aa ? "FXAA unavailable on this swapchain" :
+                                           "SDR bloom unavailable on this swapchain");
+        }
+        filter.attempted = true;
+    };
+    if (plan.fxaa) ensure.template operator()<FullscreenPass::Fxaa>(fxaa_);
+    if (plan.bloom > 0) ensure.template operator()<FullscreenPass::Bloom>(bloom_);
+}
+
+void PostProcessPass::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage scene, VkRenderPass hudPass,
+    VkRenderPassBeginInfo& begin, const RenderFrameInfo& frame) {
+    const auto plan = postProcessPlan(frame);
+    lastFxaa_ = plan.fxaa && fxaa_.pipeline;
+    const bool bloom = plan.bloom > 0 && bloom_.pipeline;
+    if (!lastFxaa_ && !bloom) return;
+
+    vkCmdEndRenderPass(cmd);
+    // Both samples derive from the unfiltered scene. Each capture returns the
+    // source in color attachment layout. Only the first starts in present.
+    if (lastFxaa_) fxaa_.source.capture(cmd, slot, scene, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    if (bloom) bloom_.source.capture(cmd, slot, scene, lastFxaa_ ?
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+
+    begin.renderPass = hudPass;
+    begin.clearValueCount = 0;
+    begin.pClearValues = nullptr;
+    vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    if (lastFxaa_) fxaa_.source.composite(cmd, slot, fxaa_.pipeline, fxaa_.layout, 0, 0);
+    if (bloom) bloom_.source.composite(cmd, slot, bloom_.pipeline, bloom_.layout, plan.bloom, plan.threshold);
+}
+
 } // namespace novacore::render::detail
 #endif

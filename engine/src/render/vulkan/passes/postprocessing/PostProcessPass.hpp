@@ -1,11 +1,40 @@
 #pragma once
+
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "SceneColorCopy.hpp"
+#include "../../pipelines/VulkanPipelineBuilders.hpp"
+#include "../../presentation/VulkanRenderTargets.hpp"
 #include "novacore/render/Renderer.hpp"
+
 namespace novacore::render::detail {
-// When enabled, close the world pass, downsample, and begin the HUD pass.
-// On return exactly one render pass remains active; caller records UI/capture.
-void recordBloom(VkCommandBuffer, SceneColorCopy&, VkPipeline, VkPipelineLayout, std::uint32_t slot,
-    VkImage sceneImage, VkRenderPass hudPass, VkRenderPassBeginInfo&, const RenderFrameInfo&);
+
+// Swapchain lifetime. Only the requested filters allocate, once per format/extent.
+// The caller retires the device work before destroy and owns the overlay pass.
+class PostProcessPass final {
+public:
+    PostProcessPass() = default;
+    PostProcessPass(const PostProcessPass&) = delete;
+    PostProcessPass& operator=(const PostProcessPass&) = delete;
+
+    void prepare(VulkanDeviceContext&, PipelineBuildTarget, VulkanRenderTargets&, VkFormat,
+                 bool readable, std::uint32_t slots, const RenderFrameInfo&);
+    // Enter with world pass active. Leave one pass active for sharp HUD and UI.
+    void record(VkCommandBuffer, std::uint32_t slot, VkImage scene, VkRenderPass hudPass,
+                VkRenderPassBeginInfo&, const RenderFrameInfo&);
+    void destroy(VkDevice);
+    [[nodiscard]] bool fxaaActive() const { return lastFxaa_; }
+
+private:
+    struct Filter {
+        SceneColorCopy source;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        bool attempted = false;
+        void destroy(VkDevice);
+    };
+    Filter bloom_;
+    Filter fxaa_;
+    bool lastFxaa_ = false;
+};
 } // namespace novacore::render::detail
 #endif

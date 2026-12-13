@@ -1,5 +1,6 @@
 #include "novacore/render/CameraProjection.hpp"
 #include "../engine/src/render/CameraMath.hpp"
+#include "../engine/src/render/postprocessing/PostProcessPlan.hpp"
 #include <type_traits>
 
 static_assert(std::is_same_v<novacore::render::CameraProjection, novacore::render::detail::CameraProjection>);
@@ -121,6 +122,30 @@ void testSpatialIndexRanges() {
            budgeted.ranges[1].firstIndex == 4608 && budgeted.ranges[1].end() == 8448 &&
            budgeted.ranges[2].firstIndex == 12288 && budgeted.ranges[2].end() == 13056,
            "largest gaps earn at most two extra draws while both outside ends trim for free");
+}
+
+void testPostProcessPlan() {
+    using namespace novacore::render;
+    RenderFrameInfo frame;
+    frame.camera3D.enabled = true;
+    auto plan = detail::postProcessPlan(frame);
+    expect(!plan.fxaa && plan.bloom == 0, "no implicit world processing");
+    frame.antiAliasing = RenderAntiAliasing::Fxaa;
+    frame.bloomStrength = 1.5F;
+    frame.bloomThreshold = -1;
+    plan = detail::postProcessPlan(frame);
+    expect(plan.fxaa && plan.bloom == 1 && plan.threshold == 0, "both filters and bounded bloom");
+    frame.bloomStrength = std::numeric_limits<float>::quiet_NaN();
+    plan = detail::postProcessPlan(frame);
+    expect(plan.fxaa && plan.bloom == 0, "invalid bloom does not suppress AA");
+    frame.bloomStrength = 1;
+    frame.debugView = RenderDebugView::BaseColor;
+    plan = detail::postProcessPlan(frame);
+    expect(!plan.fxaa && plan.bloom == 0, "inspection colour remains unchanged");
+    frame.debugView = RenderDebugView::Lit;
+    frame.camera3D.enabled = false;
+    plan = detail::postProcessPlan(frame);
+    expect(!plan.fxaa && plan.bloom == 0, "no processing for menu-only frames");
 }
 
 void testCameraFrustumBounds() {
@@ -410,6 +435,7 @@ void testAnatomicalHandAndFingerChiralityAgainstGltfCamera() {
 } // namespace
 
 int main() {
+    testPostProcessPlan();
     testUiFramebufferScissors();
     testCameraFrustumBounds();
     testSpatialIndexRanges();

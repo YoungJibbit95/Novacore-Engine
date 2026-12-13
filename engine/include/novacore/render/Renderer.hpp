@@ -7,6 +7,7 @@
 #include "novacore/render/VulkanRuntime.hpp"
 #include "novacore/render/UiDrawData.hpp"
 #include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/RenderSettings.hpp"
 
 #include <array>
 #include <cstdint>
@@ -166,6 +167,7 @@ struct RenderBackendFrameStats final {
     std::uint64_t lastDirectionalShadowMeshIndexCount = 0;
     std::uint64_t lastDirectionalShadowLodReducedIndices = 0;
     std::size_t lastWorldBoxDrawCount = 0; // Color-pass draws recorded from lastWorldBoxCount input boxes.
+    bool fxaaActive = false; // True when the last recorded world pass actually ran the filter.
 };
 
 struct MeshResourceView final {
@@ -413,6 +415,7 @@ struct RenderFrameInfo final {
     bool cpuTimingEnabled = false;
     RenderDebugView debugView = RenderDebugView::Lit;
     bool worldBoxFrustumCulling = true; // Color pass only; shadow casters use their light volume.
+    RenderAntiAliasing antiAliasing = RenderAntiAliasing::Off; // World only, before bloom and HUD.
 };
 
 class Renderer final {
