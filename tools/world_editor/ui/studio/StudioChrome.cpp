@@ -4,6 +4,7 @@
 #include "document/EditorSession.hpp"
 #include "input/EditorCommands.hpp"
 #include "ui/studio/StudioPanels.hpp"
+#include "viewport/EditorCamera.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -124,8 +125,14 @@ void drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace w
     ImGui::Separator();
     if (workspace==Workspace::World) drawWorldMenus(editor,keys,panels,mapEditing,preview);
     ImGui::BeginDisabled(!enabled);
-    if (ImGui::BeginMenu("Window")) {
+    const bool windowMenu=ImGui::BeginMenu("Window");
+    if (!windowMenu) probeStudioWidget(panels,"window-menu");
+    if (windowMenu) {
         if (workspace==Workspace::World) {
+            if (ImGui::MenuItem("Frame Player Start",nullptr,false,mapEditing&&!panels.help&&playerStart(editor.doc)))
+                panels.framePlayerStartRequested=true;
+            probeStudioWidget(panels,"frame-player-start");
+            ImGui::Separator();
             focusPanel("Scene Hierarchy"); focusPanel("Inspector"); focusPanel("Project");
             if (browser) focusPanel("Asset Browser");
         } else if (workspace==Workspace::Content) focusPanel("Content Browser");

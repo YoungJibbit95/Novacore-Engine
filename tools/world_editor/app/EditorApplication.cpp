@@ -78,6 +78,21 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     auto shownCamera=camera;
     unsigned shownW=0,shownH=0;
     Rect shownViewport{};
+#if NOVACORE_EDITOR_IMGUI
+    const auto frameStart=[&](const char* reason) {
+        if (!framePlayerStart(camera,editor.doc)) return false;
+        // A click can only use coordinates from a frame already presented.
+        shownW=shownH=0;
+        shownViewport={};
+        if (options.probe) {
+            std::cout<<"NOVACORE_STUDIO_CAMERA_VIEW reason="<<reason<<" x="<<camera.position.x
+                     <<" y="<<camera.position.y<<" z="<<camera.position.z<<" yaw="<<camera.yawDegrees
+                     <<" pitch="<<camera.pitchDegrees<<'\n'<<std::flush;
+        }
+        return true;
+    };
+    if (studio&&editor.projectMapSource) (void)frameStart("startup");
+#endif
     bool readyAnnounced=false;
     auto previous=std::chrono::steady_clock::now();
     const auto smokeDeadline=previous+std::chrono::seconds(30);
@@ -92,7 +107,16 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             if (services.mayClose(editor)) break;
             window.cancelCloseRequest();
         }
+#if NOVACORE_EDITOR_IMGUI
+        const auto previousDocument=editor.documentGeneration;
+#endif
         const bool blockedByDialog=services.poll(editor);
+#if NOVACORE_EDITOR_IMGUI
+        if (studio&&editor.projectMapSource&&editor.documentGeneration!=previousDocument) {
+            assetPreview.close();
+            (void)frameStart("open");
+        }
+#endif
         const auto now=std::chrono::steady_clock::now();
         const float dt=std::clamp(std::chrono::duration<float>(now-previous).count(),0.0F,0.05F);
         previous=now;
@@ -122,6 +146,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
+            if (studioFrame.framePlayerStartRequested)
+                editor.status=frameStart("manual")?"PLAYER START IN VIEW":"NO CLEAR VIEW OF PLAYER START";
             l.viewportOverride=studioFrame.viewportPixels;
             controls.setHelpVisible(studioFrame.help);
             ui={false,studioFrame.pointerBlocked,studioFrame.keyboardBlocked,studioFrame.keyboardNavigation};

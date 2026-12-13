@@ -198,6 +198,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
     frame.shading=p.panels.shading;
+    frame.framePlayerStartRequested=p.panels.framePlayerStartRequested&&frame.workspace==Workspace::World;
+    p.panels.framePlayerStartRequested=false;
     // Unlike WantCaptureMouse, this allows the source row to retain its
     // active ID while the pointer is over the transparent central dock node.
     // Floating/overlapping windows and popups remain invalid drop targets.

@@ -101,6 +101,52 @@ bool toolbarHistoryContract() {
     return std::ranges::find(panels.probes,"toolbar-undo",&StudioWidgetProbe::id)==panels.probes.end();
 }
 
+bool framePlayerStartMenuContract() {
+    EditorSession editor;
+    EditorKeymap keys;
+    StudioPanelState panels;
+    panels.probe=true;
+    auto& io=ImGui::GetIO();
+    const auto frame=[&] {
+        ImGui::NewFrame();
+        panels.probes.clear();
+        drawStudioHeader(editor,keys,Workspace::World,nullptr,nullptr,panels,true,true);
+        ImGui::Render();
+    };
+    const auto click=[&](const char* id) {
+        const auto item=std::ranges::find(panels.probes,id,&StudioWidgetProbe::id);
+        if (item==panels.probes.end()) return false;
+        const auto rect=item->logicalRect;
+        io.AddMousePosEvent(rect.x+rect.w/2,rect.y+rect.h/2);
+        frame();
+        io.AddMouseButtonEvent(0,true);
+        frame();
+        io.AddMouseButtonEvent(0,false);
+        frame();
+        frame();
+        return true;
+    };
+    frame();
+    frame();
+    if (!click("window-menu")||!click("frame-player-start")||!panels.framePlayerStartRequested||
+        editor.dirty||editor.revision!=0||!editor.selected.empty()) return false;
+
+    panels.framePlayerStartRequested=false;
+    std::erase_if(editor.doc.objects,[](const WorldObject& o) {
+        const auto* marker=std::get_if<world::WorldMarker>(&o.data);
+        return marker&&marker->type=="spawn";
+    });
+    frame();
+    const bool disabled=click("window-menu")&&click("frame-player-start")&&!panels.framePlayerStartRequested;
+    io.AddMousePosEvent(5,725);
+    frame();
+    io.AddMouseButtonEvent(0,true);
+    frame();
+    io.AddMouseButtonEvent(0,false);
+    frame();
+    return disabled;
+}
+
 bool committedFieldShortcutContract() {
     auto& io=ImGui::GetIO();
     io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;
@@ -400,6 +446,10 @@ int studioUiTest() {
     if (!toolbarHistoryContract()) {
         std::cerr<<"Workspace toolbar lost document history or accepted an unavailable command\n";
         return 12;
+    }
+    if (!framePlayerStartMenuContract()) {
+        std::cerr<<"Frame Player Start did not dispatch without editing or activate only with a start marker\n";
+        return 21;
     }
     if (!studioShadingMenuContract()) {
         std::cerr << "World shading menu did not toggle shadows and restore its defaults\n";
