@@ -39,8 +39,9 @@ bool AtmosphericParticlePass::create(PipelineBuildTarget build) {
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &range;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
     if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE ||
-        !vkOk(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout_),
+        !vkOk(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout),
             "vkCreatePipelineLayout(atmospheric particles)")) {
         vkDestroyShaderModule(device, fragment, nullptr);
         vkDestroyShaderModule(device, vertex, nullptr);
@@ -125,21 +126,24 @@ bool AtmosphericParticlePass::create(PipelineBuildTarget build) {
     pipelineInfo.pMultisampleState = &multisample;
     pipelineInfo.pDepthStencilState = &depth;
     pipelineInfo.pColorBlendState = &blendState;
-    pipelineInfo.layout = layout_;
+    pipelineInfo.layout = layout;
     pipelineInfo.renderPass = build.renderPass;
 
-    const bool success = vkOk(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline_),
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    const bool success = vkOk(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline),
         "vkCreateGraphicsPipelines(atmospheric particles)");
     vkDestroyShaderModule(device, fragment, nullptr);
     vkDestroyShaderModule(device, vertex, nullptr);
     if (success) {
+        layout_ = layout;
+        pipeline_ = pipeline;
         build.setObjectName(vulkanObjectHandle(pipeline_), VK_OBJECT_TYPE_PIPELINE, "NovaCore Atmospheric Particles");
         build.setObjectName(vulkanObjectHandle(layout_), VK_OBJECT_TYPE_PIPELINE_LAYOUT, "NovaCore Atmospheric Layout");
     } else {
-        vkDestroyPipeline(device, pipeline_, nullptr);
-        vkDestroyPipelineLayout(device, layout_, nullptr);
-        pipeline_ = VK_NULL_HANDLE;
-        layout_ = VK_NULL_HANDLE;
+        // vkCreateGraphicsPipelines returns a valid handle or VK_NULL_HANDLE
+        // for every output, even when its aggregate result reports a failure.
+        vkDestroyPipeline(device, pipeline, nullptr);
+        vkDestroyPipelineLayout(device, layout, nullptr);
     }
     build.finishPipelineCreate(success);
     return success;
@@ -148,8 +152,8 @@ bool AtmosphericParticlePass::create(PipelineBuildTarget build) {
 void AtmosphericParticlePass::prepare(VulkanDeviceContext& context, PipelineBuildTarget build,
     const RenderFrameInfo& frame, std::uint32_t slot, std::uint32_t slotCount) {
     preparedBuffer_ = VK_NULL_HANDLE;
-    if (frame.atmosphericEffects.empty() || !frame.camera3D.enabled || frame.debugView != RenderDebugView::Lit ||
-        (attemptedPipeline_ && pipeline_ == VK_NULL_HANDLE)) return;
+    if (unavailable_ || frame.atmosphericEffects.empty() || !frame.camera3D.enabled ||
+        frame.debugView != RenderDebugView::Lit) return;
 
     const auto worldClip = cameraViewProjection(frame.camera3D, build.swapchainExtent.width, build.swapchainExtent.height);
     const auto projection = cameraProjection(frame.camera3D, build.swapchainExtent.width, build.swapchainExtent.height);
@@ -159,26 +163,31 @@ void AtmosphericParticlePass::prepare(VulkanDeviceContext& context, PipelineBuil
     sampleAtmosphericParticles(frame.atmosphericEffects, frame.camera3D, projection, frustum, particles_);
     if (particles_.empty()) return;
 
-    if (!attemptedPipeline_) {
-        attemptedPipeline_ = true;
-        if (!create(build)) return;
+    if (pipeline_ == VK_NULL_HANDLE && !create(build)) {
+        unavailable_ = true;
+        return;
     }
 
     if (frames_.empty()) frames_.resize(slotCount);
-    auto& frameSlot = frames_[slot];
-    auto& buffer = frameSlot.vertices;
-    if (!frameSlot.attempted) {
-        frameSlot.attempted = true;
+    auto& buffer = frames_[slot];
+    if (buffer.buffer == VK_NULL_HANDLE) {
         constexpr auto bytes = sizeof(AtmosphericParticle) * kMaxAtmosphericParticles;
-        if (createGpuBuffer(context, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        if (!createGpuBuffer(context, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) {
-            if (!bufferOperationOk(context, vkMapMemory(context.device(), buffer.memory, 0, buffer.size, 0,
-                &buffer.persistentMapping), "vkMapMemory(atmospheric particles)")) {
-                destroyGpuBuffer(context, buffer);
-            }
+            unavailable_ = true;
+            return;
         }
+        void* mapping = nullptr;
+        if (!bufferOperationOk(context, vkMapMemory(context.device(), buffer.memory, 0, buffer.size, 0,
+            &mapping), "vkMapMemory(atmospheric particles)")) {
+            destroyGpuBuffer(context, buffer);
+            // Other slots may still be in use. Keep them until swapchain
+            // teardown and suppress every subsequent draw to avoid flicker.
+            unavailable_ = true;
+            return;
+        }
+        buffer.persistentMapping = mapping;
     }
-    if (buffer.persistentMapping == nullptr) return;
 
     // prepare runs only after the slot fence. Host-coherent writes are made
     // visible to the graphics queue by the existing queue submission.
@@ -204,13 +213,13 @@ std::size_t AtmosphericParticlePass::record(VulkanDeviceContext& context, VkComm
 
 void AtmosphericParticlePass::destroy(VulkanDeviceContext& context) {
     preparedBuffer_ = VK_NULL_HANDLE;
-    for (auto& frame : frames_) destroyGpuBuffer(context, frame.vertices);
+    for (auto& buffer : frames_) destroyGpuBuffer(context, buffer);
     frames_.clear();
     vkDestroyPipeline(context.device(), pipeline_, nullptr);
     vkDestroyPipelineLayout(context.device(), layout_, nullptr);
     pipeline_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;
-    attemptedPipeline_ = false;
+    unavailable_ = false;
 }
 
 } // namespace novacore::render::detail

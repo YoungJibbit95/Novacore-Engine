@@ -32,20 +32,15 @@ private:
     };
     static_assert(sizeof(CameraConstants) == 96);
 
-    struct FrameSlot final {
-        GpuBuffer vertices;
-        bool attempted = false;
-    };
-
     [[nodiscard]] bool create(PipelineBuildTarget build);
 
     std::vector<AtmosphericParticle> particles_;
-    std::vector<FrameSlot> frames_;
+    std::vector<GpuBuffer> frames_;
     CameraConstants cameraConstants_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkBuffer preparedBuffer_ = VK_NULL_HANDLE;
-    bool attemptedPipeline_ = false;
+    bool unavailable_ = false;
 };
 } // namespace detail
 } // namespace novacore::render

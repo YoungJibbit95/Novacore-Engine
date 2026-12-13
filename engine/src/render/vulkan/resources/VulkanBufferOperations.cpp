@@ -52,21 +52,24 @@ void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
     bufferInfo.usage = usage;
     bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    if (!bufferOperationOk(deviceContext, vkCreateBuffer(deviceContext.device(), &bufferInfo, nullptr, &outBuffer.buffer), "vkCreateBuffer")) {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    if (!bufferOperationOk(deviceContext, vkCreateBuffer(deviceContext.device(), &bufferInfo, nullptr, &buffer), "vkCreateBuffer")) {
         return false;
     }
-    deviceContext.setObjectName(vulkanObjectHandle(outBuffer.buffer), VK_OBJECT_TYPE_BUFFER, "NovaCore GPU Buffer");
+    GpuBuffer candidate;
+    candidate.buffer = buffer;
+    deviceContext.setObjectName(vulkanObjectHandle(buffer), VK_OBJECT_TYPE_BUFFER, "NovaCore GPU Buffer");
 
     VkMemoryRequirements memoryRequirements{};
-    vkGetBufferMemoryRequirements(deviceContext.device(), outBuffer.buffer, &memoryRequirements);
+    vkGetBufferMemoryRequirements(deviceContext.device(), buffer, &memoryRequirements);
     if (memoryRequirements.size > allocationLimit) {
-        destroyGpuBuffer(deviceContext, outBuffer);
+        destroyGpuBuffer(deviceContext, candidate);
         return false;
     }
     const auto memoryType = detail::findVulkanMemoryType(deviceContext.physicalDevice(), memoryRequirements.memoryTypeBits, properties);
     if (!memoryType.has_value()) {
         core::logWarning("render", "No suitable memory type for Vulkan buffer");
-        destroyGpuBuffer(deviceContext, outBuffer);
+        destroyGpuBuffer(deviceContext, candidate);
         return false;
     }
 
@@ -75,18 +78,21 @@ void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer) {
     allocateInfo.allocationSize = memoryRequirements.size;
     allocateInfo.memoryTypeIndex = *memoryType;
 
-    if (!bufferOperationOk(deviceContext, vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &outBuffer.memory), "vkAllocateMemory(buffer)")) {
-        destroyGpuBuffer(deviceContext, outBuffer);
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (!bufferOperationOk(deviceContext, vkAllocateMemory(deviceContext.device(), &allocateInfo, nullptr, &memory), "vkAllocateMemory(buffer)")) {
+        destroyGpuBuffer(deviceContext, candidate);
         return false;
     }
-    deviceContext.setObjectName(vulkanObjectHandle(outBuffer.memory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore GPU Buffer Memory");
-    if (!bufferOperationOk(deviceContext, vkBindBufferMemory(deviceContext.device(), outBuffer.buffer, outBuffer.memory, 0), "vkBindBufferMemory")) {
-        destroyGpuBuffer(deviceContext, outBuffer);
+    candidate.memory = memory;
+    deviceContext.setObjectName(vulkanObjectHandle(memory), VK_OBJECT_TYPE_DEVICE_MEMORY, "NovaCore GPU Buffer Memory");
+    if (!bufferOperationOk(deviceContext, vkBindBufferMemory(deviceContext.device(), buffer, memory, 0), "vkBindBufferMemory")) {
+        destroyGpuBuffer(deviceContext, candidate);
         return false;
     }
 
-    outBuffer.size = size;
-    outBuffer.allocationBytes = memoryRequirements.size;
+    candidate.size = size;
+    candidate.allocationBytes = memoryRequirements.size;
+    outBuffer = candidate;
     return true;
 }
 
