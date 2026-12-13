@@ -1,5 +1,24 @@
 # Recovery progress
 
+## Native pose publication · 13 December 2026
+
+[eng-dcb03efd](../development/nexus/engine/tasks/ANM.md#eng-dcb03efd) on
+[server main #130](https://github.com/YoungJibbit95/Novacore-Engine/pull/130)
+(`f2c757d52db159d2b83022d6c142bb0fb7770622`). Native playback commits
+validated local and global buffers together. The runtime and pose revision
+identify that publication. Callers must still validate derived palettes
+before exposing them. This is a source-compatible change requiring a rebuild.
+
+The first fix reproduced 13 failed assertions on the original code. Independent
+review of `1928336` found two more paths. Commit `0d8dc8b` rejects global
+overflow in corrected poses and loop motion outside the supported cycle range.
+The focused C++23 suite passed under GCC and Clang ASan/UBSan. A 32-step
+60 Hz idle-to-aim comparison on the A1 observer and arms matched the original
+palette and socket hashes. The const correction API uses a temporary global
+buffer to protect caller output. Regular updates reuse runtime-owned storage.
+The PR records exact consumer results. Pending-sample recovery in the game
+and interruptible transitions are separate tasks.
+
 ## Dedicated server smoke · 13 December 2026
 
 [eng-a91d1c42](../development/nexus/engine/tasks/SRV.md#eng-a91d1c42) at
