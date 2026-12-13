@@ -33,7 +33,8 @@ namespace {
     const detail::MeshNormalTransform& normalTransform,
     const RenderWorldLighting& lighting,
     std::array<float, 4> color,
-    const assets::GltfMaterialData* gltfMaterial) {
+    const assets::GltfMaterialData* gltfMaterial,
+    bool textured) {
     const auto response = packedMaterialResponse(lighting, mesh.material, gltfMaterial);
     return WorldMeshPushConstants{
         worldViewProjection.value,
@@ -46,7 +47,7 @@ namespace {
             detail::packUnitPair(
                 std::clamp(lighting.ambientIntensity, 0.02F, 0.95F),
                 std::clamp(lighting.fillIntensity, 0.0F, 1.0F)),
-            detail::packUnitPair(response[0], response[1]),
+            detail::packMeshSurfaceResponse(mesh, textured, response[0], response[1]),
             detail::packUnitPair(response[2], response[3]),
         },
     };
@@ -179,7 +180,8 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 *normalTransform,
                 frame.lighting,
                 primitiveColor,
-                gltfMaterial);
+                gltfMaterial,
+                textured);
             vkCmdPushConstants(commandBuffer, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                static_cast<std::uint32_t>(sizeof(WorldMeshPushConstants)), &constants);
 

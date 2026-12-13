@@ -63,6 +63,17 @@ struct MeshNormalTransform final {
     return encode(low) | (encode(high) << 16U);
 }
 
+// The textured pipeline uses GGX and has no legacy rim/specular multipliers.
+// Reuse exactly those two lanes for the per-draw flag and normalized phase.
+[[nodiscard]] inline std::uint32_t packMeshSurfaceResponse(
+    const RenderMesh3D& mesh, bool textured, float rim, float specular) {
+    if (!textured) return packUnitPair(rim, specular);
+    const float clock = mesh.surfaceRippleSeconds;
+    if (mesh.layer != RenderMeshLayer::World || mesh.skyPanorama || clock < 0 || !std::isfinite(clock)) return 0;
+    constexpr float period = 32.0F;
+    return packUnitPair(1.0F, std::fmod(clock, period) / period);
+}
+
 // Octahedral unit-direction packing. Both hemispheres and zero components
 // are explicit; GLSL decodes with unpackUnorm2x16 and normalizes the result.
 [[nodiscard]] inline std::uint32_t packLightDirection(math::Vec3 direction) {

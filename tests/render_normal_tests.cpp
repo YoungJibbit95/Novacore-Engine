@@ -132,6 +132,33 @@ Vec3 decodeDirection(std::uint32_t packed) {
     return unit(decoded);
 }
 
+void testSurfaceRipplePacking() {
+    using namespace novacore::render;
+    RenderMesh3D mesh;
+    const auto packed = [&] { return detail::packMeshSurfaceResponse(mesh, true, 1, 1); };
+    expect(packed() == 0, "ordinary PBR draws stay still even at full legacy rim and specular intensity");
+    mesh.surfaceRippleSeconds = 0;
+    expect(packed() == 0x0000ffffU, "a paused clock at zero explicitly enables surface ripples");
+    mesh.surfaceRippleSeconds = 8.0F;
+    const auto phase = packed();
+    expect(phase == 0x4000ffffU, "one quarter of the surface cycle fits the existing unorm pair");
+    mesh.surfaceRippleSeconds += 32.0F;
+    mesh.position = {30, 2, -17};
+    expect(packed() == phase, "adjacent instances share a presentation clock and its exact wrap");
+    expect(detail::packMeshSurfaceResponse(mesh, false, .25F, .75F) == detail::packUnitPair(.25F, .75F),
+           "missing PBR pipelines preserve the fallback rim and specular parameters");
+    mesh.layer = RenderMeshLayer::ViewModel;
+    expect(packed() == 0, "camera models do not ripple");
+    mesh.layer = RenderMeshLayer::World;
+    mesh.skyPanorama = true;
+    expect(packed() == 0, "sky panoramas do not ripple");
+    mesh.skyPanorama = false;
+    for (float invalid : {-0.1F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        mesh.surfaceRippleSeconds = invalid;
+        expect(packed() == 0, "negative and nonfinite presentation clocks disable ripples");
+    }
+}
+
 void testBoundedPushPacking() {
     for (int x = -10; x <= 10; ++x) {
         for (int y = -10; y <= 10; ++y) {
@@ -177,6 +204,7 @@ int main() {
     testInverseTransposeInstanceNormals();
     testRotationLightingAndBakedVertices();
     testBoundedPushPacking();
+    testSurfaceRipplePacking();
     std::cout << "maximum packed direction error: " << maximumDirectionErrorDegrees
               << " degrees; scalar error: " << maximumScalarError << '\n';
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
