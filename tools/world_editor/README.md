@@ -290,8 +290,9 @@ settings intact. **Reset preview** restores Lit mode and Balanced quality.
 The **Shading** menu also links to the render settings.
 
 When Studio opens a native project map with a player start, the viewport frames
-the approach to the playable area from near that marker. If a ceiling or nearby
-geometry obstructs the overview, Studio looks for a clear view at player height.
+the approach to the playable area from near that marker. If a nearby box proxy
+obstructs the overview, Studio tries alternatives including player height.
+Decorative meshes do not participate in this camera check.
 Use **Window → Frame Player Start** to return to this view while editing.
 Reload keeps the current camera.
 
