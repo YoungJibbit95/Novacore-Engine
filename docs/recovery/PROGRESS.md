@@ -1,5 +1,18 @@
 # Recovery progress
 
+## Dedicated server smoke · 13 December 2026
+
+[eng-a91d1c42](../development/nexus/engine/tasks/SRV.md#eng-a91d1c42) at
+`c0537a88e06440591c07a517b0cf4f67bd8d5f8a` bounds the headless sample by
+completed world ticks, including catch-up batches. On MSVC Debug the standalone
+process fixture failed on `416737b` and passed at 3 and 120 ticks on the change.
+Seven invalid invocations returned 2. A separate Windows Ctrl+C run stopped
+after 138 ticks with status 0. No shared application or match-host changes.
+[Consumer register](../development/nexus/reference/Revisionsregister.md)
+records the starting revisions. The PR tracks exact-head suites and review.
+Next, investigate the server-only build boundary (SRV-P05a). Scheduler
+telemetry still needs NET-P01.
+
 ## Architecture planning · 13 December 2026
 
 The [development plan](../development/nexus/README.md) connects 288 engine,
