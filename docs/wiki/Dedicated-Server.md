@@ -14,7 +14,7 @@
 
 ## Current standalone executable
 
-The [server entry point](../../server/src/main.cpp) advances `ServerWorld` at 60 Hz using the headless application loop. By default it exits after 120 world ticks. Pass `--ticks N` to select a positive tick count. The shutdown log reports the number of completed world ticks.
+The [server entry point](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/server/src/main.cpp) advances `ServerWorld` at 60 Hz using the headless application loop. By default it exits after 120 world ticks. Pass `--ticks N` to select a positive tick count. The shutdown log reports the number of completed world ticks.
 
 ```powershell
 cmake --preset windows-vs2022-no-deps
