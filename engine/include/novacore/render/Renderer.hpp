@@ -167,6 +167,8 @@ struct RenderBackendFrameStats final {
     std::uint64_t lastDirectionalShadowMeshIndexCount = 0;
     std::uint64_t lastDirectionalShadowLodReducedIndices = 0;
     std::size_t lastWorldBoxDrawCount = 0; // Color-pass draws recorded from lastWorldBoxCount input boxes.
+    bool fxaaSupported = false; // Readable swapchain and filterable format.
+    bool fxaaRequested = false; // Last frame opted in, even if execution fell back.
     bool fxaaActive = false; // True when the last recorded world pass actually ran the filter.
 };
 

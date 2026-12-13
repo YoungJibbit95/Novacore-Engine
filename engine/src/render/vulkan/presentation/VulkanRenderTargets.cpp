@@ -3,6 +3,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../VulkanObjectHandle.hpp"
 #include "../resources/VulkanMemoryType.hpp"
+#include "../resources/CreateDeviceObject.hpp"
 #include "../../VulkanDiagnostics.hpp"
 #include "novacore/core/Log.hpp"
 #include <array>
@@ -87,7 +88,7 @@ bool VulkanRenderTargets::createRenderPass(VulkanDeviceContext& deviceContext, V
     createInfo.pDependencies = &dependency;
 
     auto& handle = overlay ? overlayPass : renderPass;
-    if (!vkOk(vkCreateRenderPass(deviceContext.device(), &createInfo, nullptr, &handle), "vkCreateRenderPass")) {
+    if (!vkOk(createDeviceObject(deviceContext.device(), createInfo, handle, vkCreateRenderPass), "vkCreateRenderPass")) {
         return false;
     }
     deviceContext.setObjectName(vulkanObjectHandle(handle), VK_OBJECT_TYPE_RENDER_PASS, overlay ? "NovaCore HUD continuation" : "NovaCore World RenderPass");

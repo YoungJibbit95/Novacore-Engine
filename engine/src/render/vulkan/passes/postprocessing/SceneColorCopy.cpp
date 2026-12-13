@@ -1,6 +1,7 @@
 #include "SceneColorCopy.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "../../resources/CreateDeviceObject.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,16 +23,23 @@ VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, VkImageLayout to
 }
 }
 
-bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D extent,
-                         std::uint32_t frameSlots, bool fullResolution) {
+bool SceneColorCopy::supports(VkPhysicalDevice physical, VkFormat format, bool fullResolution) {
     if (format != VK_FORMAT_B8G8R8A8_UNORM && format != VK_FORMAT_R8G8B8A8_UNORM &&
         format != VK_FORMAT_B8G8R8A8_SRGB && format != VK_FORMAT_R8G8B8A8_SRGB) return false;
     VkFormatProperties properties{};
     vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
-    constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
-        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
-        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
-    if ((properties.optimalTilingFeatures & required) != required) return false;
+    VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    if (!fullResolution) {
+        required |= VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+    }
+    return (properties.optimalTilingFeatures & required) == required;
+}
+
+bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D extent,
+                            std::uint32_t frameSlots, bool fullResolution) {
+    if (!supports(physical, format, fullResolution)) return false;
     fullExtent_ = extent;
     fullResolution_ = fullResolution;
     sampleExtent_ = fullResolution ? extent : VkExtent2D{std::max(1U, (extent.width + 3) / 4), std::max(1U, (extent.height + 3) / 4)};
@@ -42,19 +50,19 @@ bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat
     layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layout.bindingCount = 1;
     layout.pBindings = &binding;
-    if (vkCreateDescriptorSetLayout(device, &layout, nullptr, &descriptorLayout_) != VK_SUCCESS) return false;
+    if (detail::createDeviceObject(device, layout, descriptorLayout_, vkCreateDescriptorSetLayout) != VK_SUCCESS) return false;
     VkDescriptorPoolSize capacity{binding.descriptorType, frameSlots};
     VkDescriptorPoolCreateInfo pool{};
     pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool.maxSets = frameSlots;
     pool.poolSizeCount = 1;
     pool.pPoolSizes = &capacity;
-    if (vkCreateDescriptorPool(device, &pool, nullptr, &descriptorPool_) != VK_SUCCESS) return false;
+    if (detail::createDeviceObject(device, pool, descriptorPool_, vkCreateDescriptorPool) != VK_SUCCESS) return false;
     VkSamplerCreateInfo sampler{};
     sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (vkCreateSampler(device, &sampler, nullptr, &sampler_) != VK_SUCCESS) return false;
+    if (detail::createDeviceObject(device, sampler, sampler_, vkCreateSampler) != VK_SUCCESS) return false;
     VkPhysicalDeviceMemoryProperties memoryTypes{};
     vkGetPhysicalDeviceMemoryProperties(physical, &memoryTypes);
     slots_.resize(frameSlots);
@@ -67,7 +75,7 @@ bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat
         image.mipLevels = image.arrayLayers = 1;
         image.samples = VK_SAMPLE_COUNT_1_BIT;
         image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        if (vkCreateImage(device, &image, nullptr, &slot.image) != VK_SUCCESS) return false;
+        if (detail::createDeviceObject(device, image, slot.image, vkCreateImage) != VK_SUCCESS) return false;
         VkMemoryRequirements requirements{};
         vkGetImageMemoryRequirements(device, slot.image, &requirements);
         VkMemoryAllocateInfo memory{};
@@ -78,7 +86,7 @@ bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat
                 (memoryTypes.memoryTypes[memory.memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) break;
         }
         if (memory.memoryTypeIndex == memoryTypes.memoryTypeCount ||
-            vkAllocateMemory(device, &memory, nullptr, &slot.memory) != VK_SUCCESS ||
+            detail::createDeviceObject(device, memory, slot.memory, vkAllocateMemory) != VK_SUCCESS ||
             vkBindImageMemory(device, slot.image, slot.memory, 0) != VK_SUCCESS) return false;
         VkImageViewCreateInfo view{};
         view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -86,7 +94,7 @@ bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat
         view.viewType = VK_IMAGE_VIEW_TYPE_2D;
         view.format = format;
         view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        if (vkCreateImageView(device, &view, nullptr, &slot.view) != VK_SUCCESS) return false;
+        if (detail::createDeviceObject(device, view, slot.view, vkCreateImageView) != VK_SUCCESS) return false;
         VkDescriptorSetAllocateInfo allocate{};
         allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         allocate.descriptorPool = descriptorPool_;

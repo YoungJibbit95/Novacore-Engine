@@ -151,6 +151,8 @@ struct VulkanBackend::Impl final {
     VkPipelineLayout skyPipelineLayout = VK_NULL_HANDLE;
     VkPipeline skyPipeline = VK_NULL_HANDLE;
     detail::PostProcessPass postProcess;
+    bool fxaaSupported = false;
+    bool fxaaRequested = false;
     VkPipelineLayout contactShadowPipelineLayout = VK_NULL_HANDLE;
     VkPipeline contactShadowPipeline = VK_NULL_HANDLE;
     VkPipelineLayout worldBoxPipelineLayout = VK_NULL_HANDLE;
@@ -573,6 +575,7 @@ struct VulkanBackend::Impl final {
         }
 
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
+        fxaaRequested = frame.antiAliasing == RenderAntiAliasing::Fxaa;
         postProcess.record(commandBuffer, currentFrame, swapchainResources.image(imageIndex),
                            renderTargets.hudPass(), renderPassInfo, frame);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
@@ -596,6 +599,7 @@ struct VulkanBackend::Impl final {
         if (deviceContext.device() == VK_NULL_HANDLE) {
             return;
         }
+        fxaaRequested = fxaaSupported = false;
         postProcess.destroy(deviceContext.device());
         renderTargets.destroyOverlayPass(deviceContext);
 
@@ -730,6 +734,8 @@ struct VulkanBackend::Impl final {
             materialTextureOwnerInitialized = true;
         }
         (void)directionalShadowMap.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight);
+        fxaaSupported = swapchainResources.readableSceneColor() &&
+            SceneColorCopy::supports(deviceContext.physicalDevice(), swapchainResources.format(), true);
         (void)detail::createFullscreenPipeline(pipelineBuildTarget(), detail::FullscreenPass::Sky,
                                                VK_NULL_HANDLE, skyPipelineLayout, skyPipeline);
         (void)createWorldBoxPipeline();
@@ -1138,6 +1144,8 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.materialTexturesReady = impl_->materialTexturesReady;
     stats.residentMaterialImageCount = impl_->materialTextureOwner.residentImageCount();
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
+    stats.fxaaSupported = impl_->fxaaSupported;
+    stats.fxaaRequested = impl_->fxaaRequested;
     stats.fxaaActive = impl_->postProcess.fxaaActive();
     stats.materialImageBudgetBytes = impl_->materialTextureOwner.imageBudgetBytes();
     stats.materialImageBudgetRejectCount = impl_->materialTextureOwner.imageBudgetRejectCount();

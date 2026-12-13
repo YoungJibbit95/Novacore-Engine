@@ -10,6 +10,7 @@ namespace novacore::render {
 // Each in-flight command buffer owns its sampled scene copy until its fence.
 class SceneColorCopy final {
 public:
+    [[nodiscard]] static bool supports(VkPhysicalDevice physical, VkFormat format, bool fullResolution);
     bool create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D fullExtent,
                 std::uint32_t frameSlots, bool fullResolution);
     void destroy(VkDevice device);

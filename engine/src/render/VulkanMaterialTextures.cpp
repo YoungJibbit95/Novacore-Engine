@@ -1,4 +1,7 @@
 #include "VulkanMaterialTextures.hpp"
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "vulkan/resources/CreateDeviceObject.hpp"
+#endif
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../assets/ImageDecoder.hpp"
@@ -710,19 +713,19 @@ struct VulkanMaterialTextures::Impl final {
         descriptor.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         descriptor.bindingCount = static_cast<std::uint32_t>(bindings.size());
         descriptor.pBindings = bindings.data();
-        if (vkCreateDescriptorSetLayout(device, &descriptor, nullptr, &layout) != VK_SUCCESS) {
+        if (detail::createDeviceObject(device, descriptor, layout, vkCreateDescriptorSetLayout) != VK_SUCCESS) {
             return false;
         }
         constexpr std::array<std::array<std::uint8_t, 4>, 4> pixels{
             {{255, 255, 255, 255}, {255, 255, 255, 255}, {128, 128, 255, 255}, {0, 0, 0, 255}}};
-        for (std::size_t i = 0; i < defaults.size(); ++i) {
-            defaults[i] =
+        decltype(defaults) pendingDefaults{};
+        for (std::size_t i = 0; i < pendingDefaults.size(); ++i) {
+            pendingDefaults[i] =
                 uploadPixels(1, 1, pixels[i], i == 0 || i == 3 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
                              false, pool, queue);
-            if (!defaults[i]) {
-                return false;
-            }
+            if (!pendingDefaults[i]) return false;
         }
+        defaults = std::move(pendingDefaults);
         return true;
     }
 };

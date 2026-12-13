@@ -1,6 +1,7 @@
 #include "VulkanPipelineBuilders.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../VulkanShaderInterfaces.hpp"
+#include "../resources/CreateDeviceObject.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../../ShaderModule.hpp"
 #include "../../VulkanDiagnostics.hpp"
@@ -142,7 +143,7 @@ namespace novacore::render::detail {
         pipelineLayoutInfo.setLayoutCount = 1;
         pipelineLayoutInfo.pSetLayouts = &descriptor;
     }
-    if (!vkOk(vkCreatePipelineLayout(build.device(), &pipelineLayoutInfo, nullptr, &layout), "vkCreatePipelineLayout(fullscreen)")) {
+    if (!vkOk(createDeviceObject(build.device(), pipelineLayoutInfo, layout, vkCreatePipelineLayout), "vkCreatePipelineLayout(fullscreen)")) {
         vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
         vkDestroyShaderModule(build.device(), vertexShader, nullptr);
         build.finishPipelineCreate(false);
@@ -166,16 +167,18 @@ namespace novacore::render::detail {
     pipelineInfo.renderPass = build.renderPass;
     pipelineInfo.subpass = 0;
 
+    VkPipeline candidate = VK_NULL_HANDLE;
     const bool success = vkOk(
-        vkCreateGraphicsPipelines(build.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline),
+        vkCreateGraphicsPipelines(build.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &candidate),
         "vkCreateGraphicsPipelines(fullscreen)");
 
     vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
     vkDestroyShaderModule(build.device(), vertexShader, nullptr);
 
     if (success) {
+        pipeline = candidate;
         build.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE,
-        sky ? "NovaCore Sky Pipeline" : forBloom ? "NovaCore Bloom Pipeline" : "NovaCore FXAA Pipeline");
+            sky ? "NovaCore Sky Pipeline" : forBloom ? "NovaCore Bloom Pipeline" : "NovaCore FXAA Pipeline");
         core::logInfo("render",
             sky ? "Vulkan sky graphics pipeline created" : forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan FXAA pipeline created");
     }

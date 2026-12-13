@@ -28,11 +28,21 @@ bool submitFrame(VulkanBackend& backend) {
     novacore::render::RenderFrameInfo frame;
     frame.clearColor = clearColor;
     frame.camera3D.enabled = true;
+    frame.antiAliasing = novacore::render::RenderAntiAliasing::Fxaa;
+    frame.bloomStrength = 0.1F;
     frame.worldBoxes.push_back({{0, 0, 3}, {0.5F, 0.5F, 0.5F}, {1, 1, 1, 1}});
     const auto before = backend.frameStats().submittedFrames;
     backend.beginFrame(frame);
     backend.endFrame();
-    return backend.frameStats().submittedFrames > before;
+    const auto after = backend.frameStats();
+    if (after.submittedFrames <= before || !after.fxaaRequested ||
+        (after.fxaaActive && !after.fxaaSupported)) return false;
+    frame.antiAliasing = novacore::render::RenderAntiAliasing::Off;
+    backend.beginFrame(frame);
+    backend.endFrame();
+    const auto disabled = backend.frameStats();
+    return disabled.submittedFrames > after.submittedFrames &&
+        !disabled.fxaaRequested && !disabled.fxaaActive;
 }
 
 bool testNativeLifetime() {
