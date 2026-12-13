@@ -165,6 +165,7 @@ struct VulkanBackend::Impl final {
     VulkanDirectionalShadowMap directionalShadowMap;
     VulkanMaterialTextures materialTextureOwner;
     bool materialTextureOwnerInitialized = false;
+    std::uint64_t requestedImageBytes = 0;
     bool materialTexturesPrepared = false;
     bool materialTexturesReady = false;
     bool attemptedMaterialPipelines = false;
@@ -735,7 +736,7 @@ struct VulkanBackend::Impl final {
 
         if (!materialTextureOwnerInitialized) {
             if (!materialTextureOwner.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight,
-                                             deviceContext.materialSamplerAnisotropyEnabled())) {
+                                             deviceContext.materialSamplerAnisotropyEnabled(), requestedImageBytes)) {
                 core::logWarning("render", "Vulkan world frame descriptors could not be created");
                 destroySwapchainResources();
                 return false;
@@ -819,10 +820,12 @@ VulkanBackend& VulkanBackend::operator=(VulkanBackend&& other) noexcept {
     return *this;
 }
 
-bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearColor) {
+bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearColor,
+                std::uint64_t materialImageBudgetBytes) {
     impl_->clearColor = clearColor;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    impl_->requestedImageBytes = materialImageBudgetBytes;
     impl_->ownerWindow = &window;
     if (window.isHeadless()) {
         core::logWarning("render", "Vulkan backend skipped because the window is headless");
@@ -847,6 +850,7 @@ bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearC
     return true;
 #else
     (void)window;
+    (void)materialImageBudgetBytes;
     core::logWarning("render", "Vulkan backend was not compiled into NovaCore");
     return false;
 #endif

@@ -21,7 +21,8 @@ public:
     VulkanBackend(VulkanBackend&&) noexcept;
     VulkanBackend& operator=(VulkanBackend&&) noexcept;
 
-    [[nodiscard]] bool create(platform::Window& window, std::array<float, 4> clearColor);
+    [[nodiscard]] bool create(platform::Window& window, std::array<float, 4> clearColor,
+                std::uint64_t materialImageBudgetBytes);
     void registerMeshResource(const MeshResourceView& resource);
     [[nodiscard]] bool updateMeshResourceVertices(
         MeshResourceHandle handle,

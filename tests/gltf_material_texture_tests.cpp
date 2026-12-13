@@ -253,6 +253,14 @@ void testOcclusionTexturePlanning() {
 }
 
 void testMaterialAllocationLifetime() {
+    using novacore::render::detail::materialImageLimit;
+    constexpr std::uint64_t mib = 1024ULL * 1024;
+    static_assert(materialImageLimit(8192 * mib, 0) == 1024 * mib);
+    static_assert(materialImageLimit(2048 * mib, 0) == 512 * mib);
+    static_assert(materialImageLimit(8192 * mib, 768 * mib) == 768 * mib);
+    static_assert(materialImageLimit(8192 * mib, 1536 * mib) == 1536 * mib);
+    static_assert(materialImageLimit(8192 * mib, UINT64_MAX) == 2048 * mib);
+    static_assert(materialImageLimit(0, 1) == 0);
     using novacore::render::detail::MaterialImageAllocation;
     using novacore::render::detail::MaterialImageBudget;
     auto budget = std::make_shared<MaterialImageBudget>(MaterialImageBudget{100});

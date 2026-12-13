@@ -730,7 +730,7 @@ struct VulkanMaterialTextures::Impl final {
 VulkanMaterialTextures::VulkanMaterialTextures() : impl_(std::make_unique<Impl>()) {}
 VulkanMaterialTextures::~VulkanMaterialTextures() = default;
 bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots,
-                                    bool samplerAnisotropyEnabled) {
+                                    bool samplerAnisotropyEnabled, std::uint64_t requestedImageBytes) {
     impl_->physical = physical;
     impl_->device = device;
     impl_->slotCount = slots;
@@ -750,7 +750,7 @@ bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, 
         }
     }
     impl_->budget = std::make_shared<detail::MaterialImageBudget>();
-    impl_->budget->limit = std::min<VkDeviceSize>(1024ULL * 1024ULL * 1024ULL, largestLocalHeap / 4);
+    impl_->budget->limit = detail::materialImageLimit(largestLocalHeap, requestedImageBytes);
     if (!impl_->createFrames()) {
         shutdown();
         return false;

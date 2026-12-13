@@ -199,10 +199,15 @@ struct DebugText final {
     std::string text;
 };
 
+#define NOVACORE_RENDER_HAS_MATERIAL_IMAGE_BUDGET 1
 struct RendererCreateInfo final {
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};
     bool preferVulkan = false;
     bool requireVulkan = false;
+    // Startup cap for resident material, fallback and environment images.
+    // 0 selects 1 GiB. Vulkan limits either choice to one quarter of the
+    // largest device-local heap. The actual cap is in RenderBackendFrameStats.
+    std::uint64_t materialImageBudgetBytes = 0;
 };
 
 // Public material-frame support for coloured illumination and bounded local emitters.
