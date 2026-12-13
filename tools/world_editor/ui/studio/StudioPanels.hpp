@@ -18,12 +18,14 @@ struct StudioPanelState {
     bool resetLayout=false;
     bool help=false;
     StudioShading shading;
+    bool openRenderSettings=false;
     bool probe=false;
     std::vector<StudioWidgetProbe> probes;
 };
 
 void probeStudioWidget(StudioPanelState& state,std::string id);
 void drawStudioShading(StudioPanelState& state);
+void drawStudioRenderControls(StudioPanelState& state,const render::RenderBackendFrameStats& stats);
 void drawWorldMenus(EditorSession& editor,const EditorKeymap& keys,
                     StudioPanelState& state,bool enabled,AssetPreview* preview=nullptr);
 void drawStudioPanels(EditorSession& editor,const EditorKeymap& keys,

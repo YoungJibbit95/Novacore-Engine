@@ -268,14 +268,26 @@ Choose **Original surface** to restore the object's default appearance.
 Texture edits support Undo and Redo. Save the map to keep the selection
 and tiling for the next Studio session and for Play Map.
 
-Use the **Shading** menu in Map & World to compare the lit surface, base
-color and world-space normals. In Lit mode, rotate the sun around the vertical
-axis or adjust ambient and fill light independently. **PBR key light** scales
-sun radiance on textured PBR meshes. Switch **Material maps** off to inspect
-the renderer's fallback shading. **Directional shadow map** enables rasterized
-sun shadows on world geometry. Its resolution and receiver distance control
-detail and coverage around the camera. **Reset preview** restores the starting
-view, lighting, materials and shadow settings for the Studio session.
+## Map & World render preview
+
+The render toolbar opens in **Lit** mode with **Balanced** quality, which enables
+the animated sky, height haze, 1024-pixel directional shadows and FXAA. Choose
+**Detail** for 2048-pixel shadows, more receiver coverage, sky reflections and
+highlight bloom. **Fast** shows the basic editor lighting with material maps.
+Use **Base color** or **World normals** to inspect surfaces.
+
+The toolbar toggles shadows, sky, height haze, FXAA, material maps and sky
+reflections. **Render settings** opens the same controls on narrow windows.
+Use **Lighting** for the sun's azimuth, elevation and radiance and **Atmosphere**
+for cloud animation, sun disc, sky exposure and fog density. Use **Shadows**
+to adjust the resolution and receiver distance independently. Sky reflections
+require an active sky and textured materials. The renderer can fall back while
+preparing reflection textures or when a pass is unavailable. **Status** reports
+the latest Vulkan submission, including actual draws, FXAA and image residency.
+
+Changing the preview leaves the document, imported materials and Play Map
+settings intact. **Reset preview** restores Lit mode and Balanced quality.
+The **Shading** menu also links to the render settings.
 
 In **Engine Diagnostics → Project & device**, the selected adapter reports its
 Vulkan acceleration-structure and ray-tracing-pipeline feature bits. The active

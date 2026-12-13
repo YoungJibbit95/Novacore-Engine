@@ -162,6 +162,18 @@ void drawStudioToolbar(EditorSession& editor,Workspace workspace,AssetPreview* p
     ImGui::PopStyleVar();
 }
 
+void drawStudioRenderBar(StudioPanelState& panels,const render::RenderBackendFrameStats& stats,bool enabled) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{10,4});
+    if (ImGui::BeginViewportSideBar("##studio-render",ImGui::GetMainViewport(),ImGuiDir_Up,
+        ImGui::GetFrameHeight()+8,barFlags)) {
+        ImGui::BeginDisabled(!enabled);
+        drawStudioRenderControls(panels,stats);
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 void drawStudioStatus(const EditorSession& editor,Workspace workspace,std::string_view backend) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{10,3});
     if (ImGui::BeginViewportSideBar("##studio-status",ImGui::GetMainViewport(),ImGuiDir_Down,

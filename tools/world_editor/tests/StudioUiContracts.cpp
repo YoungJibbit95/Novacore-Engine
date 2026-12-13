@@ -25,6 +25,7 @@ namespace novacore::editor {
 
 bool studioShadingContract();
 bool studioShadingMenuContract();
+bool studioRenderBarContract();
 
 namespace {
 bool workspaceTabPressContract() {
@@ -403,6 +404,10 @@ int studioUiTest() {
     if (!studioShadingMenuContract()) {
         std::cerr << "World shading menu did not toggle shadows and restore its defaults\n";
         return 17;
+    }
+    if (!studioRenderBarContract()) {
+        std::cerr << "World render bar layout, input or preview frame contract failed\n";
+        return 20;
     }
     if (!assetInspectorContract()) {
         std::cerr<<"Asset browser selection, dependency navigation or dock sizing failed\n";

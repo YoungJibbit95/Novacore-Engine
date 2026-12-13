@@ -40,8 +40,12 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     }
     platform::Window window;
     render::Renderer renderer;
+    render::RendererCreateInfo rendererSettings{.preferVulkan=true,.requireVulkan=true};
+#if defined(NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY)
+    if (options.enabled) rendererSettings.materialAnisotropy=16;
+#endif
     if (!window.create({"NovaCore World Editor - Candidate",1280,800,true}) || window.isHeadless() ||
-        !renderer.create(window,{.preferVulkan=true,.requireVulkan=true}) ||
+        !renderer.create(window,rendererSettings) ||
         renderer.backendName()!="vulkan-world") {
         std::cerr<<"A real SDL3/Vulkan backend is required. No fallback editor.\n"; return 1;
     }
@@ -56,7 +60,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     std::size_t reportedInstances=0;
     std::string lastPlacementReport;
     std::string reportedAsset;
-    std::string uiError,lastProbeReport,lastWorkspaceReport,lastCharacterReport;
+    std::string uiError,lastProbeReport,lastWorkspaceReport,lastCharacterReport,lastRenderReport;
     if (options.enabled) {
         if (!options.assetManifest.empty()) if (auto error=assetBrowser.load(options.assetManifest,options.projectRoot)) {
             std::cerr<<"Asset catalog: "<<*error<<'\n'; return 7;
@@ -114,7 +118,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         StudioFrame studioFrame;
         if (studio) {
             if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
-                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active(),renderer,options,character)) {
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active(),renderer,options,character,dt)) {
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
@@ -328,6 +332,28 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                     <<" objects="<<editor.doc.objects.size()<<" dirty="<<editor.dirty<<'\n'<<std::flush;
                 lastWorkspaceReport=workspaceName;
             }
+            if (worldWorkspace) {
+                std::ostringstream renderReport;
+                renderReport.imbue(std::locale::classic());
+                renderReport<<"NOVACORE_STUDIO_RENDER sky="<<frame.sky.enabled<<" sky_draws="<<stats.lastSkyDrawCount
+                    <<" shadows="<<frame.directionalShadows.enabled<<" shadow_px="
+                    <<(stats.directionalShadowsReady?stats.directionalShadowResolution:0)
+                    <<" shadow_draws="<<stats.lastDirectionalShadowCasterDrawCount
+                    <<" fxaa="<<stats.fxaaRequested<<" fxaa_active="<<stats.fxaaActive
+                    <<" maps="<<frame.materialTexturesEnabled<<" map_draws="<<stats.lastMaterialTextureDrawCount
+                    <<" reflections="<<frame.skyEnvironmentReflectionsEnabled
+                    <<" reflection_draws="<<stats.lastSkyEnvironmentDrawCount
+                    <<" haze_density="<<frame.lighting.heightFog.density<<" dirty="<<editor.dirty;
+#if defined(NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY)
+                renderReport<<" anisotropy="<<stats.materialAnisotropyEnabled
+                    <<" anisotropic_draws="<<stats.lastMaterialAnisotropicDrawCount;
+#endif
+                const auto line=renderReport.str();
+                if (line!=lastRenderReport) {
+                    std::cout<<line<<'\n'<<std::flush;
+                    lastRenderReport=line;
+                }
+            } else lastRenderReport.clear();
             std::ostringstream report;
             report.imbue(std::locale::classic());
             report<<std::fixed<<std::setprecision(1);

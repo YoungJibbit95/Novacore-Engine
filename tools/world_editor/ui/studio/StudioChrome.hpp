@@ -2,6 +2,7 @@
 #include "workspaces/StudioWorkspace.hpp"
 #include <string_view>
 
+namespace novacore::render { struct RenderBackendFrameStats; }
 namespace novacore::editor {
 class AssetBrowser;
 class AssetPreview;
@@ -14,5 +15,6 @@ void drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace w
     const AssetBrowser* browser,AssetPreview* preview,StudioPanelState& panels,bool enabled,bool mapEditing);
 void drawStudioToolbar(EditorSession& editor,Workspace workspace,AssetPreview* preview,
     CharacterPreview& character,StudioPanelState& panels,bool enabled,bool mapEditing);
+void drawStudioRenderBar(StudioPanelState& panels,const render::RenderBackendFrameStats& stats,bool enabled);
 void drawStudioStatus(const EditorSession& editor,Workspace workspace,std::string_view backend);
 }

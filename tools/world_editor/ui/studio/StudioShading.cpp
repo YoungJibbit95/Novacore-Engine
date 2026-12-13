@@ -2,57 +2,375 @@
 
 #include "imgui.h"
 
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
 namespace novacore::editor {
 
-void drawStudioShading(StudioPanelState& panels) {
-    const bool open = ImGui::BeginMenu("Shading");
-    if (!open) {
-        probeStudioWidget(panels, "shading-menu");
-        return;
+void StudioShading::setQuality(StudioPreviewQuality next) {
+    if (next == StudioPreviewQuality::Custom) return;
+    const auto previousView = view;
+    const float clock = sky.cloudSeconds;
+    *this = {};
+    view = previousView;
+    quality = next;
+    sky.cloudSeconds = clock;
+    if (next == StudioPreviewQuality::Fast) {
+        sky.enabled = false;
+        heightHaze = false;
+        fxaa = false;
+        shadows.enabled = false;
+    } else if (next == StudioPreviewQuality::Detail) {
+        shadows.resolution = 2048;
+        shadows.distance = 48;
+        skyReflections = true;
+        bloomStrength = 0.16F;
     }
-    auto& preview = panels.shading;
-    using View = render::RenderDebugView;
-    if (ImGui::MenuItem("Lit", nullptr, preview.view == View::Lit)) preview.view = View::Lit;
-    if (ImGui::MenuItem("Base color", nullptr, preview.view == View::BaseColor)) preview.view = View::BaseColor;
-    if (ImGui::MenuItem("World normals", nullptr, preview.view == View::WorldNormals)) preview.view = View::WorldNormals;
+}
 
-    ImGui::BeginDisabled(preview.view != View::Lit);
-    ImGui::SeparatorText("Lighting");
-    ImGui::PushItemWidth(152);
-    ImGui::SliderFloat("Sun azimuth offset", &preview.sunYawDegrees, -180, 180, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("Ambient light", &preview.ambientScale, 0, 2, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("Fill light", &preview.fillScale, 0, 2, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-    if (ImGui::BeginMenu("Light and highlights")) {
-        ImGui::ColorEdit3("PBR sun tint", preview.sunTint.data(), ImGuiColorEditFlags_NoInputs);
-        ImGui::SeparatorText("Untextured mesh highlights");
-        ImGui::SliderFloat("Rim light", &preview.rimScale, 0, 4, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SliderFloat("Specular intensity", &preview.specularScale, 0, 4, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::EndMenu();
+void StudioShading::advance(float dt) {
+    if (view == render::RenderDebugView::Lit && sky.enabled && animateClouds && dt > 0 && std::isfinite(dt))
+        sky.cloudSeconds = std::fmod(sky.cloudSeconds + dt, 2048.0F);
+}
+
+void StudioShading::apply(render::RenderFrameInfo& frame) const {
+    frame.debugView = view;
+    if (view != render::RenderDebugView::Lit) return;
+
+    auto& light = frame.lighting;
+    const auto sun = light.sunDirection;
+    constexpr float radians = std::numbers::pi_v<float> / 180;
+    const float yaw = sunYawDegrees * radians;
+    const float c = std::cos(yaw);
+    const float s = std::sin(yaw);
+    light.sunDirection = {c * sun.x + s * sun.z, sun.y, -s * sun.x + c * sun.z};
+    if (sunElevationDegrees != 0) {
+        const float horizontal = std::hypot(sun.x, sun.z);
+        const float length = std::hypot(horizontal, sun.y);
+        if (length > 0) {
+            const float altitude = std::clamp(std::atan2(sun.y, horizontal) + sunElevationDegrees * radians,
+                -89.0F * radians, 89.0F * radians);
+            const float leveled = length * std::cos(altitude);
+            light.sunDirection = horizontal > 0
+                ? math::Vec3{light.sunDirection.x * leveled / horizontal, length * std::sin(altitude),
+                    light.sunDirection.z * leveled / horizontal}
+                : math::Vec3{s * leveled, length * std::sin(altitude), c * leveled};
+        }
     }
-    ImGui::SeparatorText("Materials");
-    ImGui::Checkbox("Material maps", &preview.materialMaps);
-    ImGui::BeginDisabled(!preview.materialMaps);
-    ImGui::SliderFloat("PBR key light", &preview.keyRadianceScale, 0, 4, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SetItemTooltip("Sun radiance on meshes using the textured PBR shader.");
-    ImGui::EndDisabled();
-    ImGui::SeparatorText("Shadows");
-    ImGui::Checkbox("Directional shadow map", &preview.shadows.enabled);
-    probeStudioWidget(panels, "shading-shadows");
-    ImGui::BeginDisabled(!preview.shadows.enabled);
-    const auto resolution = std::to_string(preview.shadows.resolution);
-    if (ImGui::BeginCombo("Resolution", resolution.c_str())) {
-        for (const unsigned size : {256U, 512U, 1024U, 2048U}) {
-            if (ImGui::Selectable(std::to_string(size).c_str(), size == preview.shadows.resolution))
-                preview.shadows.resolution = size;
+
+    light.ambientIntensity *= ambientScale;
+    light.fillIntensity *= fillScale;
+    light.rimIntensity *= rimScale;
+    light.specularIntensity *= specularScale;
+    light.keyRadiance = {light.keyRadiance.x * keyRadianceScale * sunTint[0],
+        light.keyRadiance.y * keyRadianceScale * sunTint[1], light.keyRadiance.z * keyRadianceScale * sunTint[2]};
+
+    frame.directionalShadows = shadows;
+    frame.sky = sky;
+    frame.materialTexturesEnabled = frame.materialTexturesEnabled && materialMaps;
+    frame.skyEnvironmentReflectionsEnabled = frame.materialTexturesEnabled && sky.enabled && skyReflections;
+    frame.antiAliasing = fxaa ? render::RenderAntiAliasing::Fxaa : render::RenderAntiAliasing::Off;
+    frame.bloomStrength = bloomStrength;
+    if (heightHaze) {
+        light.heightFog = {{0.48F, 0.58F, 0.70F}, hazeDensity, 1, 0.15F, 3, 0.38F};
+        light.heightFog.solarScattering = sky.enabled && sky.solarAtmosphere;
+    } else {
+        light.heightFog = {};
+    }
+}
+
+namespace {
+using View = render::RenderDebugView;
+using Quality = StudioPreviewQuality;
+
+constexpr struct ViewOption { View value; const char* label; const char* id; } views[] = {
+    {View::Lit, "Lit", "render-view-lit"},
+    {View::BaseColor, "Base color", "render-view-base-color"},
+    {View::WorldNormals, "World normals", "render-view-normals"}
+};
+constexpr struct QualityOption { Quality value; const char* label; const char* id; const char* description; } qualities[] = {
+    {Quality::Fast, "Fast", "render-quality-fast", "Material maps with the basic editor lighting."},
+    {Quality::Balanced, "Balanced", "render-quality-balanced", "Animated sky, height haze, 1024 px shadows and FXAA."},
+    {Quality::Detail, "Detail", "render-quality-detail", "2048 px shadows, sky reflections and highlight bloom."}
+};
+
+const char* viewLabel(View view) {
+    for (const auto& option : views) if (option.value == view) return option.label;
+    return views[0].label;
+}
+
+const char* qualityLabel(Quality quality) {
+    for (const auto& option : qualities) if (option.value == quality) return option.label;
+    return "Custom";
+}
+
+struct Effect {
+    const char* label;
+    const char* id;
+    const char* tooltip;
+    bool& value;
+    bool available = true;
+};
+
+auto effects(StudioShading& shading) {
+    return std::array{
+        Effect{"Shadows", "render-shadows", "Directional shadow map around the camera.", shading.shadows.enabled},
+        Effect{"Sky", "render-sky", "Procedural sky with a sun disc and moving clouds.", shading.sky.enabled},
+        Effect{"Haze", "render-haze", "Height haze on shaded materials.", shading.heightHaze},
+        Effect{"FXAA", "render-fxaa", "Smooth world edges before the interface is drawn.", shading.fxaa},
+        Effect{"Textures", "render-maps", "Use the material maps supplied by the mesh or map.", shading.materialMaps},
+        Effect{"Reflections", "render-reflections", "Prefiltered sky reflections on textured materials.",
+            shading.skyReflections, shading.sky.enabled && shading.materialMaps}
+    };
+}
+
+void probeRenderControl(StudioPanelState& panels, const char* id, bool inSettings) {
+    if (panels.probe) probeStudioWidget(panels, inSettings ? "settings-" + std::string(id) : std::string(id));
+}
+
+void viewCombo(StudioPanelState& panels, float width, bool inSettings = false) {
+    auto& view = panels.shading.view;
+    ImGui::SetNextItemWidth(width);
+    const bool open = ImGui::BeginCombo("##render-view", viewLabel(view));
+    if (!open) probeRenderControl(panels, "render-view", inSettings);
+    if (open) {
+        for (const auto& option : views) {
+            if (ImGui::Selectable(option.label, view == option.value)) view = option.value;
+            probeRenderControl(panels, option.id, inSettings);
         }
         ImGui::EndCombo();
     }
-    ImGui::SliderFloat("Receiver distance", &preview.shadows.distance, 1, 150, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("Viewport shading mode");
+}
+
+void qualityCombo(StudioPanelState& panels, float width, bool inSettings = false) {
+    auto& shading = panels.shading;
+    ImGui::SetNextItemWidth(width);
+    const bool open = ImGui::BeginCombo("##render-quality", qualityLabel(shading.quality));
+    if (!open) probeRenderControl(panels, "render-quality", inSettings);
+    if (open) {
+        for (const auto& option : qualities) {
+            if (ImGui::Selectable(option.label, shading.quality == option.value)) shading.setQuality(option.value);
+            probeRenderControl(panels, option.id, inSettings);
+            ImGui::SetItemTooltip("%s", option.description);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Preview quality");
+}
+
+void effectCheckbox(StudioPanelState& panels, const Effect& effect, bool inSettings = false) {
+    ImGui::BeginDisabled(!effect.available);
+    if (ImGui::Checkbox(effect.label, &effect.value)) panels.shading.quality = Quality::Custom;
+    probeRenderControl(panels, effect.id, inSettings);
     ImGui::EndDisabled();
-    ImGui::PopItemWidth();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", effect.available ? effect.tooltip : "Enable Sky and Textures to use reflections.");
+}
+
+void slider(StudioShading& shading, const char* label, float& value, float low, float high, const char* format) {
+    if (ImGui::SliderFloat(label, &value, low, high, format, ImGuiSliderFlags_AlwaysClamp))
+        shading.quality = Quality::Custom;
+}
+
+void shadowOptions(StudioPanelState& panels) {
+    auto& shading = panels.shading;
+    auto& shadow = shading.shadows;
+    const auto resolution = std::to_string(shadow.resolution);
+    ImGui::BeginDisabled(!shadow.enabled);
+    if (ImGui::BeginCombo("Resolution", resolution.c_str())) {
+        for (const unsigned size : {256U, 512U, 1024U, 2048U}) {
+            if (ImGui::Selectable(std::to_string(size).c_str(), size == shadow.resolution)) {
+                shadow.resolution = size;
+                shading.quality = Quality::Custom;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    slider(shading, "Receiver distance", shadow.distance, 1, 150, "%.1f m");
+    ImGui::SetItemTooltip("Shadow coverage around the camera. Shorter distances give finer detail.");
     ImGui::EndDisabled();
+}
+
+void lightingOptions(StudioPanelState& panels) {
+    auto& shading = panels.shading;
+    slider(shading, "Sun azimuth offset", shading.sunYawDegrees, -180, 180, "%.0f deg");
+    slider(shading, "Sun elevation offset", shading.sunElevationDegrees, -75, 75, "%.0f deg");
+    probeStudioWidget(panels, "render-sun-elevation");
+    slider(shading, "Ambient light", shading.ambientScale, 0, 2, "%.2fx");
+    slider(shading, "Fill light", shading.fillScale, 0, 2, "%.2fx");
+    if (ImGui::ColorEdit3("Sun tint", shading.sunTint.data(), ImGuiColorEditFlags_NoInputs))
+        shading.quality = Quality::Custom;
+    slider(shading, "PBR key light", shading.keyRadianceScale, 0, 4, "%.2fx");
+    ImGui::SeparatorText("Untextured mesh highlights");
+    slider(shading, "Rim light", shading.rimScale, 0, 4, "%.2fx");
+    slider(shading, "Specular intensity", shading.specularScale, 0, 4, "%.2fx");
+}
+
+void atmosphereOptions(StudioPanelState& panels) {
+    auto& shading = panels.shading;
+    ImGui::BeginDisabled(!shading.sky.enabled);
+    if (ImGui::Checkbox("Animate clouds", &shading.animateClouds)) shading.quality = Quality::Custom;
+    probeStudioWidget(panels, "render-animate-clouds");
+    slider(shading, "Cloud coverage", shading.sky.cloudStrength, 0, 1, "%.2f");
+    slider(shading, "Sky haze", shading.sky.hazeStrength, 0, 1, "%.2f");
+    slider(shading, "Sky exposure", shading.sky.exposure, 0.1F, 2.5F, "%.2fx");
+    slider(shading, "Sun disc intensity", shading.sky.sunIntensity, 0, 8, "%.2f");
+    slider(shading, "Sun disc radius", shading.sky.sunAngularRadiusDegrees, 0.05F, 4, "%.2f deg");
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!shading.heightHaze);
+    slider(shading, "Height haze density", shading.hazeDensity, 0, 0.06F, "%.3f");
+    ImGui::EndDisabled();
+    slider(shading, "Highlight bloom", shading.bloomStrength, 0, 0.6F, "%.2f");
+}
+
+void renderStatus(const render::RenderBackendFrameStats& stats) {
+    if (!stats.submittedFrames) {
+        ImGui::TextDisabled("Waiting for the first Vulkan submission");
+        return;
+    }
+    ImGui::TextUnformatted("Latest Vulkan submission");
     ImGui::Separator();
-    if (ImGui::MenuItem("Reset preview")) preview = {};
+    ImGui::Text("Sky: %s", stats.lastSkyDrawCount ? "Drawn" : "Inactive");
+    if (stats.directionalShadowsReady) {
+        ImGui::Text("Shadows: %u px, %zu caster draws", stats.directionalShadowResolution,
+            stats.lastDirectionalShadowCasterDrawCount);
+    } else {
+        ImGui::TextUnformatted("Shadows: Inactive");
+    }
+    ImGui::Text("FXAA: %s", stats.fxaaActive ? "Active" :
+        stats.fxaaRequested ? (stats.fxaaSupported ? "Inactive" : "Unsupported") : "Off");
+    ImGui::Text("Material maps: %zu draws, %zu fallbacks", stats.lastMaterialTextureDrawCount,
+        stats.lastMaterialFallbackDrawCount);
+    ImGui::Text("Sky reflections: %zu draws", stats.lastSkyEnvironmentDrawCount);
+#if defined(NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY)
+    ImGui::Text("Anisotropic filtering: %gx enabled / %gx supported",
+        stats.materialAnisotropyEnabled, stats.materialAnisotropySupported);
+    ImGui::Text("Anisotropic material draws: %zu", stats.lastMaterialAnisotropicDrawCount);
+#endif
+    constexpr double mib = 1024 * 1024;
+    ImGui::Text("Material images: %zu resident, %.1f / %.0f MiB", stats.residentMaterialImageCount,
+        static_cast<double>(stats.residentMaterialImageBytes) / mib,
+        static_cast<double>(stats.materialImageBudgetBytes) / mib);
+    ImGui::Text("Image budget rejections: %llu", static_cast<unsigned long long>(stats.materialImageBudgetRejectCount));
+}
+
+void renderSettings(StudioPanelState& panels, const render::RenderBackendFrameStats& stats, float viewWidth, float qualityWidth) {
+    auto& shading = panels.shading;
+    viewCombo(panels, viewWidth, true);
+    ImGui::SameLine();
+    qualityCombo(panels, qualityWidth, true);
+    ImGui::SameLine();
+    if (ImGui::Button("Reset preview")) shading = {};
+    probeStudioWidget(panels, "render-reset");
+
+    ImGui::TextDisabled("Viewport preview only");
+    if (ImGui::BeginTabBar("##render-settings-sections")) {
+        if (ImGui::BeginTabItem("Effects")) {
+            ImGui::BeginDisabled(shading.view != View::Lit);
+            for (const auto& effect : effects(shading)) effectCheckbox(panels, effect, true);
+            ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Lighting")) {
+            ImGui::BeginDisabled(shading.view != View::Lit);
+            ImGui::PushItemWidth(-ImGui::GetContentRegionAvail().x * 0.46F);
+            lightingOptions(panels);
+            ImGui::PopItemWidth();
+            ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+        const bool atmosphereOpen = ImGui::BeginTabItem("Atmosphere");
+        probeStudioWidget(panels, "render-atmosphere-tab");
+        if (atmosphereOpen) {
+            ImGui::BeginDisabled(shading.view != View::Lit);
+            ImGui::PushItemWidth(-ImGui::GetContentRegionAvail().x * 0.46F);
+            atmosphereOptions(panels);
+            ImGui::PopItemWidth();
+            ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Shadows")) {
+            ImGui::BeginDisabled(shading.view != View::Lit);
+            ImGui::PushItemWidth(-ImGui::GetContentRegionAvail().x * 0.46F);
+            shadowOptions(panels);
+            ImGui::PopItemWidth();
+            ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Status")) {
+            renderStatus(stats);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+}
+
+} // namespace
+
+void drawStudioRenderControls(StudioPanelState& panels, const render::RenderBackendFrameStats& stats) {
+    const auto& style = ImGui::GetStyle();
+    const float gap = style.ItemSpacing.x;
+    const float viewWidth = ImGui::CalcTextSize("World normals").x + 2 * style.FramePadding.x + ImGui::GetFrameHeight();
+    const float qualityWidth = ImGui::CalcTextSize("Balanced").x + 2 * style.FramePadding.x + ImGui::GetFrameHeight();
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float settingsWidth = ImGui::CalcTextSize("Render settings").x + 2 * style.FramePadding.x;
+    const float selectorsWidth = settingsWidth + viewWidth + qualityWidth + 2 * gap;
+    float effectsWidth = selectorsWidth;
+    for (const auto& effect : effects(panels.shading)) {
+        effectsWidth += gap + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(effect.label).x;
+    }
+
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_TabSelected));
+    if (ImGui::Button("Render settings")) panels.openRenderSettings = true;
+    ImGui::PopStyleColor();
+    probeStudioWidget(panels, "render-settings");
+
+    if (available >= selectorsWidth) {
+        ImGui::SameLine();
+        viewCombo(panels, viewWidth);
+        ImGui::SameLine();
+        qualityCombo(panels, qualityWidth);
+    }
+    if (available >= effectsWidth) {
+        ImGui::BeginDisabled(panels.shading.view != View::Lit);
+        for (const auto& effect : effects(panels.shading)) {
+            ImGui::SameLine();
+            effectCheckbox(panels, effect);
+        }
+        ImGui::EndDisabled();
+    }
+
+    if (panels.openRenderSettings) {
+        ImGui::OpenPopup("##render-settings");
+        panels.openRenderSettings = false;
+    }
+    const auto viewportSize = ImGui::GetMainViewport()->Size;
+    const float width = std::min(ImGui::GetFontSize() * 29, viewportSize.x - 12);
+    ImGui::SetNextWindowSizeConstraints({width, 0}, {width, viewportSize.y * 0.72F});
+    if (ImGui::BeginPopup("##render-settings")) {
+        renderSettings(panels, stats, viewWidth, qualityWidth);
+        ImGui::EndPopup();
+    }
+}
+
+void drawStudioShading(StudioPanelState& panels) {
+    if (!ImGui::BeginMenu("Shading")) {
+        probeStudioWidget(panels, "shading-menu");
+        return;
+    }
+    auto& shading = panels.shading;
+    for (const auto& option : views) {
+        if (ImGui::MenuItem(option.label, nullptr, shading.view == option.value)) shading.view = option.value;
+    }
+    ImGui::Separator();
+    ImGui::BeginDisabled(shading.view != View::Lit);
+    if (ImGui::Checkbox("Directional shadow map", &shading.shadows.enabled)) shading.quality = Quality::Custom;
+    probeStudioWidget(panels, "shading-shadows");
+    ImGui::EndDisabled();
+    if (ImGui::MenuItem("Render settings...")) panels.openRenderSettings = true;
+    if (ImGui::MenuItem("Reset preview")) shading = {};
     probeStudioWidget(panels, "shading-reset");
     ImGui::EndMenu();
 }
