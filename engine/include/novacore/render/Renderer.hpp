@@ -303,6 +303,8 @@ struct RenderSwapchainExtentStressResult final {
     std::uint32_t requestedWidth,
     std::uint32_t requestedHeight);
 
+#define NOVACORE_RENDER_HAS_SOLAR_SKY 1
+
 struct RenderSky final {
     bool enabled = false;
     std::array<float, 4> zenithColor{0.08F, 0.20F, 0.38F, 1.0F};
@@ -318,6 +320,10 @@ struct RenderSky final {
     float panoramaSeconds = 0;
     float panoramaFlow = 0;
     float panoramaScintillation = 0;
+    // Explicit presentation clock. Holding the value freezes the cloud layer.
+    // The solar atmosphere uses RenderWorldLighting's sunDirection and keyRadiance.
+    float cloudSeconds = 0;
+    bool solarAtmosphere = false;
 };
 
 enum class RenderMeshLayer : std::uint8_t {

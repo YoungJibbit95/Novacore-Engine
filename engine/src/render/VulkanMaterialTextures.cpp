@@ -872,10 +872,12 @@ void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameIn
     world.inspection[0] = static_cast<std::uint32_t>(frame.debugView);
     world.parameters[1] = impl_->environmentPrepared ? 1.0F : 0.0F;
     world.parameters[2] = impl_->environmentPrepared ? static_cast<float>(detail::skyCubeMipLevels - 1) : 0.0F;
+    world.solarAtmosphere = detail::solarAtmosphereParameters(frame.sky);
     std::memcpy(destination, &world, sizeof(world));
 
     auto viewModel = detail::materialFrameUniforms(detail::viewModelCamera(frame.camera3D), extent.width, extent.height, encode);
     viewModel.parameters = world.parameters;
+    viewModel.solarAtmosphere = world.solarAtmosphere;
     viewModel.inspection = world.inspection;
     viewModel.keyRadiance = world.keyRadiance;
     viewModel.fillRadiance = world.fillRadiance;

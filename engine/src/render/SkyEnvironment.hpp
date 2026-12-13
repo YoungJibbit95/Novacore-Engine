@@ -1,11 +1,27 @@
 #pragma once
 
 #include "novacore/render/Renderer.hpp"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <optional>
 #include <vector>
 
 namespace novacore::render::detail {
+
+// Shared by the visible sky and specular reflections. Negative time selects
+// the legacy atmosphere. The wind advances by exactly two and one noise tiles
+// over this period (see solar_atmosphere.glsl).
+[[nodiscard]] inline std::array<float, 4> solarAtmosphereParameters(const RenderSky& sky) {
+    if (!sky.enabled || !sky.solarAtmosphere) return {-1, 0, 0, 0};
+    constexpr float period = 2048.0F;
+    float seconds = std::isfinite(sky.cloudSeconds) ? std::fmod(sky.cloudSeconds, period) : 0.0F;
+    if (seconds < 0) seconds += period;
+    const auto bounded = [](float value, float maximum) {
+        return std::isfinite(value) ? std::clamp(value, 0.0F, maximum) : 0.0F;
+    };
+    return {seconds, bounded(sky.cloudStrength, 1), bounded(sky.hazeStrength, 1), bounded(sky.exposure, 4)};
+}
 
 // Immutable, pre-display linear radiance. No camera, direct solar disc/glow,
 // or display tone-map inputs. Exposure multiplies radiance exactly once.

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../atmosphere/solar_atmosphere.glsl"
 
 layout(early_fragment_tests) in;
 
@@ -40,15 +42,30 @@ void main() {
 
     vec3 sunDirection = normalize(pc.sun_direction_size.xyz);
     float angularRadius = max(pc.sun_direction_size.w, 0.001);
-    float sunDot = clamp(dot(ray, sunDirection), -1.0, 1.0);
-    float sunDisc = smoothstep(cos(angularRadius * 1.35), cos(angularRadius), sunDot);
-    float sunGlow = pow(max(sunDot, 0.0), 96.0) * 0.38;
-    color += vec3(1.0, 0.82, 0.58) * (sunDisc + sunGlow) * pc.parameters.w;
-
     float cloudStrength = clamp(pc.ray_right_cloud.w, 0.0, 1.0);
-    float cloudNoise = sin(ray.x * 31.0 + ray.z * 23.0) * sin(ray.x * 13.0 - ray.z * 17.0);
-    float cloudMask = smoothstep(0.28, 0.84, cloudNoise * 0.5 + 0.5) * smoothstep(-0.02, 0.35, ray.y);
-    color = mix(color, vec3(0.88, 0.92, 0.96), cloudMask * cloudStrength * 0.32);
+    if (pc.ray_down.w >= 0.0) {
+        vec3 tint = solarTint(vec3(pc.zenith_color.a, pc.horizon_color.a, pc.ground_color.a));
+        // Chord length avoids cancellation for small solar radii.
+        float chord = length(ray - sunDirection);
+        float radius = 2.0 * sin(0.5 * angularRadius);
+        float edge = max(0.55 * fwidth(chord), 0.00005);
+        float disc = 1.0 - smoothstep(radius - edge, radius + edge, chord);
+        float distanceRatio = chord / radius;
+        float aureole = 0.68 / (1.0 + distanceRatio * distanceRatio * 0.48)
+                      + 0.16 / (1.0 + chord * chord * 92.0);
+        vec3 solar = tint * pc.parameters.w * (disc * 2.0 + aureole);
+        color = skyScatter(color + solar, ray, sunDirection, tint,
+                           vec4(pc.ray_down.w, cloudStrength, haze, 1.0), 0.0);
+    } else {
+        float sunDot = clamp(dot(ray, sunDirection), -1.0, 1.0);
+        float sunDisc = smoothstep(cos(angularRadius * 1.35), cos(angularRadius), sunDot);
+        float sunGlow = pow(max(sunDot, 0.0), 96.0) * 0.38;
+        color += vec3(1.0, 0.82, 0.58) * (sunDisc + sunGlow) * pc.parameters.w;
+
+        float cloudNoise = sin(ray.x * 31.0 + ray.z * 23.0) * sin(ray.x * 13.0 - ray.z * 17.0);
+        float cloudMask = smoothstep(0.28, 0.84, cloudNoise * 0.5 + 0.5) * smoothstep(-0.02, 0.35, ray.y);
+        color = mix(color, vec3(0.88, 0.92, 0.96), cloudMask * cloudStrength * 0.32);
+    }
 
     color = vec3(1.0) - exp(-max(color, vec3(0.0)) * exposure);
     out_color = vec4(clamp(color, vec3(0.0), vec3(1.0)), 1.0);

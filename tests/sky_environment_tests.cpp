@@ -1,5 +1,7 @@
 #include "../engine/src/render/MaterialTextureMath.hpp"
 #include "../engine/src/render/SkyEnvironment.hpp"
+#include "../engine/src/render/DirectionalShadowMath.hpp"
+#include "../engine/src/render/vulkan/passes/environment/SkyParameters.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -16,9 +18,59 @@ void expect(bool value, const char* message) {
 }
 bool near(float a, float b, float tolerance = .00001F) { return std::abs(a - b) < tolerance; }
 bool near(Vec3 a, Vec3 b) { return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z); }
+
+void testSolarAtmosphere() {
+    using namespace novacore::render;
+    RenderSky sky{true};
+    RenderWorldLighting lighting;
+    lighting.sunDirection = {-3, 5, 2};
+    lighting.keyRadiance = {3, 1.5F, .75F};
+    const auto legacy = detail::pushConstantsForSky(sky, {}, lighting, 1280, 720);
+    expect(legacy.rayDown[3] < 0 && !sky.solarAtmosphere && sky.cloudSeconds == 0,
+           "existing aggregate initialization keeps the legacy sky");
+    sky.solarAtmosphere = true;
+    sky.cloudSeconds = 12.5F;
+    sky.cloudStrength = .8F;
+    sky.sunAngularRadiusDegrees = .27F;
+    const auto sun = detail::pushConstantsForSky(sky, {}, lighting, 1280, 720);
+    const auto shadow = detail::directionalShadowCamera({}, lighting.sunDirection, 80, 2048);
+    const Vec3 direction{sun.sunDirectionSize[0], sun.sunDirectionSize[1], sun.sunDirectionSize[2]};
+    expect(shadow && near(direction, shadow->towardSun) && near(direction, shadow->forward * -1.0F) &&
+               near(sun.sunDirectionSize[3], .004712389F),
+           "disc points toward the directional light, opposite the shadow camera's forward axis");
+    expect(sun.zenithColor[3] == 3 && sun.horizonColor[3] == 1.5F && sun.groundColor[3] == .75F &&
+               sun.rayRightCloud[3] == .8F && sun.rayDown[3] == 12.5F && sizeof(sun) == 128,
+           "sky packs the linear key, cloud cover and explicit time within 128 bytes");
+    const auto source = detail::skyRadianceSnapshot(sky);
+    expect(source && source->clouds == 0, "dynamic clouds do not also bake the legacy cloud pattern");
+    sky.cloudSeconds += 2048;
+    expect(detail::solarAtmosphereParameters(sky)[0] == sun.rayDown[3], "wind phases repeat after a whole tile cycle");
+    sky.cloudSeconds = -1;
+    expect(detail::solarAtmosphereParameters(sky)[0] == 2047, "negative replay time wraps into the active range");
+    sky.cloudSeconds = std::numeric_limits<float>::quiet_NaN();
+    expect(detail::solarAtmosphereParameters(sky)[0] == 0, "invalid cloud clock freezes at time zero");
+    sky.cloudStrength = .25F;
+    sky.cloudSeconds = 110;
+    expect(detail::skyRadianceSnapshot(sky) == source, "cloud motion and cover changes cannot trigger a new IBL bake");
+    sky.cloudStrength = std::numeric_limits<float>::quiet_NaN();
+    expect(detail::solarAtmosphereParameters(sky)[1] == 0 && detail::skyRadianceSnapshot(sky) == source,
+           "invalid dynamic cover clears visible clouds without invalidating the cloud-free reflection bake");
+    auto legacySky = sky;
+    legacySky.solarAtmosphere = false;
+    expect(!detail::skyRadianceSnapshot(legacySky), "legacy baked cloud cover must remain finite");
+    sky.hazeStrength = -1;
+    sky.cloudStrength = 2;
+    sky.sunIntensity = sky.sunAngularRadiusDegrees = std::numeric_limits<float>::quiet_NaN();
+    lighting.sunDirection.x = std::numeric_limits<float>::infinity();
+    const auto invalid = detail::pushConstantsForSky(sky, {}, lighting, 1280, 720);
+    expect(invalid.rayRightCloud[3] == 1 && invalid.rayForwardHaze[3] == 0 &&
+               invalid.sunDirectionSize[2] == 1 && std::isfinite(invalid.sunDirectionSize[3]) &&
+               invalid.parameters[3] == 0, "invalid sun input suppresses the disc and keeps bounded cloud and haze values");
+}
 } // namespace
 int main() {
     using namespace novacore::render;
+    testSolarAtmosphere();
     expect(!RenderFrameInfo{}.skyEnvironmentReflectionsEnabled, "specular sky IBL is opt-in");
     expect(!RenderBackendFrameStats{}.skyEnvironmentReflectionsReady &&
                RenderBackendFrameStats{}.lastSkyEnvironmentDrawCount == 0,

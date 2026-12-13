@@ -17,8 +17,8 @@ function(novacore_configure_shaders)
     foreach(shader_source IN ITEMS
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/debug_triangle.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/debug_triangle.frag"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/sky.vert"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/sky.frag"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/sky/sky.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/sky/sky.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/bloom/bloom.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/antialiasing/fxaa/fxaa.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/contact_shadow.vert"
@@ -69,6 +69,7 @@ function(novacore_configure_shaders)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/materials/base_color.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_direct_light.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_environment.glsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/atmosphere/solar_atmosphere.glsl"
             VERBATIM
         )
         list(APPEND NOVACORE_SHADER_SPV_FILES "${shader_output}")

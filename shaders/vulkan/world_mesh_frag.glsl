@@ -128,7 +128,8 @@ void main() {
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
         float environmentRoughness = mapVariance > 0.0 ? sqrt(sqrt(alphaSquared)) : roughness;
-        indirect += materialSkyEnvironment(normal, view, albedo, metallic, environmentRoughness);
+        indirect *= skyAmbientTint(normal);
+        indirect += materialSkyEnvironment(normal, view, albedo, metallic, environmentRoughness, lightDir);
     }
 #endif
     lit += indirect * ambientVisibility;
