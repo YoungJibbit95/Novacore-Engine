@@ -627,6 +627,46 @@ void testQuaternionOverflowRejectsTheRequest() {
     expect(runtime.update(0.25F), "valid playback continues after rejecting an overflowing quaternion");
 }
 
+void testCorrectedPoseOverflowLeavesItsOutputIntact() {
+    auto skeleton = makeSkeleton();
+    skeleton.joints[1].bindLocal.scale.x = 2.0F;
+    auto corrected = makeBindPose(skeleton);
+    corrected.joints[0].scale.x = std::numeric_limits<float>::max();
+    for (const bool prepared : {false, true}) {
+        AnimationRuntime runtime;
+        expect((prepared ? runtime.setImmutableSkeleton(skeleton) : runtime.setSkeleton(skeleton)).valid(),
+               "bind externally corrected pose fixture");
+        auto output = runtime.globalPose();
+        const auto published = runtime.poseRevision();
+        ValidationResult validation;
+        expect(!runtime.evaluatePose(corrected, output, &validation) && !validation.valid(),
+               "reject non-finite global matrices from an externally corrected pose");
+        expect(output.joints.size() == skeleton.joints.size() && output.joints[1].at(0U, 0U) == 2.0F,
+               "corrected pose overflow leaves the output exactly at its previous scale");
+        expect(runtime.poseRevision() == published, "evaluating an external correction never publishes a runtime pose");
+        corrected.joints[0].scale.x = 3.0F;
+        expect(runtime.evaluatePose(corrected, output, &validation) && validation.valid() &&
+                   output.joints[1].at(0U, 0U) == 6.0F,
+               "subsequent finite correction replaces output");
+        corrected.joints[0].scale.x = std::numeric_limits<float>::max();
+    }
+}
+
+void testUnrepresentableLoopRangePreservesPlayback() {
+    const auto skeleton = makeSkeleton();
+    auto clip = makeWalkClip();
+    clip.duration = 1.0F;
+    clip.tracks[0].translation.keys[1] = {1.0F, {0.0F, 0.0F, 1.0F}};
+    AnimationRuntime runtime;
+    expect(runtime.setImmutableSkeleton(skeleton).valid() && runtime.play(clip).valid(), "bind long loop fixture");
+    const auto published = runtime.poseRevision();
+    expect(!runtime.update(2.0e9F), "reject root motion outside the supported loop count");
+    expect(runtime.poseRevision() == published && runtime.lastEvaluationStatus() == PoseEvaluationStatus::NumericOverflow,
+           "unsupported loops cannot replace the last valid pose with truncated root travel");
+    expect(runtime.update(0.25F), "a valid step after the rejected long loop commits");
+    expectNear(runtime.rootMotionDelta().translation.z, 0.25F, "root motion after recovery is not saturated");
+}
+
 void testGripProfile() {
     const auto temp = std::filesystem::temp_directory_path() /
         ("novacore-grip-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -681,6 +721,8 @@ int main() {
     testFailedBindAndPlayKeepTheActiveTransition();
     testRootMotionOverflow();
     testQuaternionOverflowRejectsTheRequest();
+    testCorrectedPoseOverflowLeavesItsOutputIntact();
+    testUnrepresentableLoopRangePreservesPlayback();
 
     if (failures != 0) {
         std::cerr << failures << " animation runtime test(s) failed\n";

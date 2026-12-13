@@ -57,6 +57,7 @@ class AnimationRuntime final {
     // The supplied skeleton must remain unchanged and outlive this runtime binding.
     [[nodiscard]] ValidationResult setImmutableSkeleton(const Skeleton& skeleton);
     [[nodiscard]] const GlobalPoseEvaluator* globalPoseEvaluator() const { return evaluator_ ? &*evaluator_ : nullptr; }
+    // Evaluate a caller-supplied pose without changing the runtime or overwriting output on failure.
     [[nodiscard]] bool evaluatePose(const LocalPose& pose, GlobalPose& out, ValidationResult* validation = nullptr) const;
     // Bound clips must remain immutable and outlive their playback, transition, or layer.
     [[nodiscard]] ValidationResult play(const AnimationClip& clip, WrapMode wrapMode = WrapMode::Loop,

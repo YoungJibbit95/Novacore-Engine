@@ -29,6 +29,20 @@ constexpr float kScaleEpsilon = 1.0e-8F;
     });
 }
 
+// May write incomplete data to scratch. Callers publish only after success.
+[[nodiscard]] PoseEvaluationStatus evaluateStagedPose(const Skeleton& skeleton, const GlobalPoseEvaluator* evaluator,
+                                                     const LocalPose& pose, GlobalPose& scratch,
+                                                     ValidationResult* validation) {
+    const bool evaluated = evaluator ? evaluator->evaluate(pose, scratch, validation)
+                                     : evaluateGlobalPose(skeleton, pose, scratch, validation);
+    if (!evaluated) return PoseEvaluationStatus::InvalidPose;
+    if (!finitePose(scratch)) {
+        if (validation) validation->addError("pose", "pose evaluation produced a non-finite global matrix");
+        return PoseEvaluationStatus::NumericOverflow;
+    }
+    return PoseEvaluationStatus::Committed;
+}
+
 [[nodiscard]] bool validWrapMode(WrapMode mode) {
     return mode == WrapMode::Loop || mode == WrapMode::Clamp;
 }
@@ -126,18 +140,19 @@ void copyBindPose(const Skeleton& skeleton, LocalPose& pose) {
     return {transform.translation, normalize(transform.rotation)};
 }
 
-[[nodiscard]] RootMotionDelta extendedRootMotion(const AnimationClip& clip, const Skeleton& skeleton,
-                                                 JointIndex rootJoint, float time) {
+[[nodiscard]] std::optional<RootMotionDelta> extendedRootMotion(const AnimationClip& clip, const Skeleton& skeleton,
+                                                               JointIndex rootJoint, float time) {
+    const double duration = static_cast<double>(clip.duration);
+    const double inputTime = static_cast<double>(time);
+    const double cyclesAsDouble = std::floor(inputTime / duration);
+    constexpr double kCycleLimit = 1'000'000'000.0;
+    if (std::abs(cyclesAsDouble) > kCycleLimit) return std::nullopt;
+    const auto cycles = static_cast<std::int64_t>(cyclesAsDouble);
+
     const auto start = asRootMotion(sampleRootTransform(clip, skeleton, rootJoint, 0.0F));
     const auto end = asRootMotion(sampleRootTransform(clip, skeleton, rootJoint, clip.duration));
     const auto cycle = relativeRootMotion(start, end);
 
-    const double duration = static_cast<double>(clip.duration);
-    const double inputTime = static_cast<double>(time);
-    double cyclesAsDouble = std::floor(inputTime / duration);
-    constexpr double kCycleLimit = 1'000'000'000.0;
-    cyclesAsDouble = std::clamp(cyclesAsDouble, -kCycleLimit, kCycleLimit);
-    const auto cycles = static_cast<std::int64_t>(cyclesAsDouble);
     double phase = inputTime - (static_cast<double>(cycles) * duration);
     phase = std::clamp(phase, 0.0, duration);
 
@@ -145,21 +160,23 @@ void copyBindPose(const Skeleton& skeleton, LocalPose& pose) {
     return composeRootMotion(rootMotionPower(cycle, cycles), relativeRootMotion(start, phaseTransform));
 }
 
-[[nodiscard]] RootMotionDelta extractValidatedRootMotionDelta(const AnimationClip& clip, const Skeleton& skeleton,
-                                                              JointIndex rootJoint, float previousTime,
-                                                              float currentTime, WrapMode wrapMode) {
-    RootMotionDelta previous;
-    RootMotionDelta current;
+[[nodiscard]] std::optional<RootMotionDelta> extractValidatedRootMotionDelta(const AnimationClip& clip,
+                                                                            const Skeleton& skeleton,
+                                                                            JointIndex rootJoint, float previousTime,
+                                                                            float currentTime, WrapMode wrapMode) {
     if (wrapMode == WrapMode::Loop) {
-        previous = extendedRootMotion(clip, skeleton, rootJoint, previousTime);
-        current = extendedRootMotion(clip, skeleton, rootJoint, currentTime);
-    } else {
-        const float previousSample = normalizeSampleTime(previousTime, clip.duration, WrapMode::Clamp);
-        const float currentSample = normalizeSampleTime(currentTime, clip.duration, WrapMode::Clamp);
-        previous = asRootMotion(sampleRootTransform(clip, skeleton, rootJoint, previousSample));
-        current = asRootMotion(sampleRootTransform(clip, skeleton, rootJoint, currentSample));
+        const auto previous = extendedRootMotion(clip, skeleton, rootJoint, previousTime);
+        const auto current = extendedRootMotion(clip, skeleton, rootJoint, currentTime);
+        if (!previous || !current) return std::nullopt;
+        const auto motion = relativeRootMotion(*previous, *current);
+        return finiteMotion(motion) ? std::optional{motion} : std::nullopt;
     }
-    return relativeRootMotion(previous, current);
+    const float previousSample = normalizeSampleTime(previousTime, clip.duration, WrapMode::Clamp);
+    const float currentSample = normalizeSampleTime(currentTime, clip.duration, WrapMode::Clamp);
+    const auto previous = asRootMotion(sampleRootTransform(clip, skeleton, rootJoint, previousSample));
+    const auto current = asRootMotion(sampleRootTransform(clip, skeleton, rootJoint, currentSample));
+    const auto motion = relativeRootMotion(previous, current);
+    return finiteMotion(motion) ? std::optional{motion} : std::nullopt;
 }
 
 [[nodiscard]] bool sampleValidatedPlayback(const Skeleton& skeleton, const AnimationClip* clip, float time,
@@ -259,7 +276,8 @@ RootMotionDelta extractRootMotionDelta(const AnimationClip& clip, const Skeleton
     if (!validateClip(clip, skeleton).valid()) {
         return {};
     }
-    return extractValidatedRootMotionDelta(clip, skeleton, rootJoint, previousTime, currentTime, wrapMode);
+    return extractValidatedRootMotionDelta(clip, skeleton, rootJoint, previousTime, currentTime, wrapMode)
+        .value_or(RootMotionDelta{});
 }
 
 ValidationResult AnimationRuntime::setSkeleton(const Skeleton& skeleton) {
@@ -280,15 +298,10 @@ ValidationResult AnimationRuntime::bindSkeleton(const Skeleton& skeleton, bool i
     }
 
     copyBindPose(skeleton, candidateLocal_);
-    const bool evaluated = evaluator ? evaluator->evaluate(candidateLocal_, candidateGlobal_, &result)
-                                     : evaluateGlobalPose(skeleton, candidateLocal_, candidateGlobal_, &result);
-    if (!evaluated) {
-        fail(PoseEvaluationStatus::InvalidPose, firstError(result));
-        return result;
-    }
-    if (!finitePose(candidateGlobal_)) {
-        result.addError("skeleton", "bind pose produced a non-finite global matrix");
-        fail(PoseEvaluationStatus::NumericOverflow, firstError(result));
+    const auto status = evaluateStagedPose(skeleton, evaluator ? &*evaluator : nullptr,
+                                           candidateLocal_, candidateGlobal_, &result);
+    if (status != PoseEvaluationStatus::Committed) {
+        fail(status, firstError(result));
         return result;
     }
 
@@ -316,7 +329,15 @@ bool AnimationRuntime::evaluatePose(const LocalPose& pose, GlobalPose& out, Vali
         }
         return false;
     }
-    return evaluator_ ? evaluator_->evaluate(pose, out, validation) : evaluateGlobalPose(*skeleton_, pose, out, validation);
+    // This const utility has no runtime-owned work buffer. Independent callers can
+    // evaluate corrections concurrently and keep their original output on failure.
+    GlobalPose scratch;
+    if (evaluateStagedPose(*skeleton_, globalPoseEvaluator(), pose, scratch, validation) !=
+        PoseEvaluationStatus::Committed) {
+        return false;
+    }
+    out = std::move(scratch);
+    return true;
 }
 
 ValidationResult AnimationRuntime::play(const AnimationClip& clip, WrapMode wrapMode, float startTime,
@@ -535,16 +556,18 @@ bool AnimationRuntime::update(float deltaSeconds) {
         if (transition) {
             const auto from = extract(transition_->from, transition->from);
             const auto to = extract(transition_->to, transition->to);
-            if (!finiteMotion(from) || !finiteMotion(to)) {
+            if (!from || !to) {
                 return fail(PoseEvaluationStatus::NumericOverflow, "crossfade root motion overflowed");
             }
             const auto weight = transition->elapsed / transition->duration;
-            motion = {lerp(from.translation, to.translation, weight), slerp(from.rotation, to.rotation, weight)};
+            motion = {lerp(from->translation, to->translation, weight), slerp(from->rotation, to->rotation, weight)};
+            if (!finiteMotion(motion)) {
+                return fail(PoseEvaluationStatus::NumericOverflow, "blended root motion overflowed");
+            }
         } else {
-            motion = extract(base_, base);
-        }
-        if (!finiteMotion(motion)) {
-            return fail(PoseEvaluationStatus::NumericOverflow, "root motion overflowed");
+            const auto delta = extract(base_, base);
+            if (!delta) return fail(PoseEvaluationStatus::NumericOverflow, "root motion overflowed");
+            motion = *delta;
         }
     }
 
@@ -609,11 +632,10 @@ bool AnimationRuntime::evaluateCandidate(const Playback& base, const std::option
     }
 
     ValidationResult validation;
-    if (!evaluatePose(candidateLocal_, candidateGlobal_, &validation)) {
-        return fail(PoseEvaluationStatus::InvalidPose, firstError(validation));
-    }
-    if (!finitePose(candidateGlobal_)) {
-        return fail(PoseEvaluationStatus::NumericOverflow, "pose evaluation produced a non-finite global matrix");
+    const auto status = evaluateStagedPose(*skeleton_, globalPoseEvaluator(), candidateLocal_, candidateGlobal_,
+                                           &validation);
+    if (status != PoseEvaluationStatus::Committed) {
+        return fail(status, firstError(validation));
     }
     return true;
 }
