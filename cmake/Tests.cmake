@@ -92,6 +92,17 @@ target_link_libraries(novacore_netcode_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_netcode_tests)
 add_test(NAME novacore_netcode_tests COMMAND novacore_netcode_tests)
 
+if(TARGET novacore_server)
+    add_executable(novacore_server_tick_tests tests/server_tick_tests.cpp)
+    target_include_directories(novacore_server_tick_tests PRIVATE server/src)
+    target_link_libraries(novacore_server_tick_tests PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_server_tick_tests)
+    add_test(NAME novacore_server_tick_tests COMMAND novacore_server_tick_tests)
+    add_test(NAME novacore_server_process_smoke
+        COMMAND ${CMAKE_COMMAND} "-DSERVER=$<TARGET_FILE:novacore_server>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/server_process_smoke.cmake")
+endif()
+
 # --- Physics tests ---
 
 add_executable(novacore_authored_collision_tests tests/authored_collision_tests.cpp)
