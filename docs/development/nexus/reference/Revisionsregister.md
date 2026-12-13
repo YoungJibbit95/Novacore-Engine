@@ -6,6 +6,19 @@ Nexus-Export vom 12. Dezember 2026 · [Aktueller Abgleich](../README.md)
 
 Datierte Messwerte und Fortschrittsanzeigen gelten für den jeweiligen Quellstand. Die verlinkten Aufgaben enthalten die Voraussetzungen und Abnahmekriterien.
 
+## Prüfpaar für Server und Animation · 13. Dezember 2026
+
+[hq-3d61414d](../INTEGRATION.md#hq-3d61414d) · Vor dem ersten lokalen Lauf gegen den neuen Hauptzweig geprüft. Die ursprünglichen Befunde folgen unverändert.
+
+| Quelle | Revision und Nachweis |
+| --- | --- |
+| Engine und Studio | `416737bb236b6f10d0f6f68149af12780fa1532d` auf main. [Headless](https://github.com/YoungJibbit95/Novacore-Engine/actions/runs/49098320909) Ubuntu Clang 151030388095 und Windows MSVC 151030388344 sowie [Jolt](https://github.com/YoungJibbit95/Novacore-Engine/actions/runs/49098320932) auf beiden Plattformen erfolgreich. |
+| Spiel | `59e8611e53c3c2eb9e72a0391fee8cc0439d63f3` auf main. [CI mit Produktionspins](https://github.com/YoungJibbit95/Nemisis/actions/runs/49099078496) Ubuntu Clang 151032801839, Windows MSVC 151032802052 und beide nativen UI-Jobs erfolgreich. Alle drei Läufe vom 13. Dezember. |
+| Spiel und UI | Beide Dateien verweisen auf `4957f2de14a10a8a49c74bc18d77e3904e5375bf`, als Vorfahr von Engine main bestätigt. Schema 1–3. [#128](https://github.com/YoungJibbit95/Novacore-Engine/pull/128) mit Schema 4 ist separat zu prüfen. Griffversatz, Mesh-Kollision und Freigabe der Pin-Migration bleiben offen. |
+| Lokaler Vergleich | Windows x64, MSVC 19.44.35228, C++23, windows-vs2022-no-deps Debug, /Ob0 /Od /RTC1, SDL3, Vulkan, Jolt und Ozz aus. 18/18 Engine-Tests. ECS mit unordered_map, kein separater Jobdienst, schemaspezifischer WorldJson-Reader. |
+| Spielinhalte | Git-Blobs aus dem sauberen Spielstand. A1-Operator mit Clips `c6b85ca7bd2986d0ab4d86d9e722babd8ce79b0a`, Arme `32df494a08b580d651642aeb7b5f075767d2e788`, Katalog `d239c1bad66c85f8da54dbde022ea976398248d3`. Ozz-Tests auf dem optionalen Backend separat bewerten. |
+| Welt und Studio | Nysa-Sample-Bay (Schema 2) `ac945cfab0d7905b40eead5461e6ed70087aeb86`, Nysa-Projektkarte `9eb2602e285fd13f8454e55bd9f95930fa3ba6fd`. Das sind Quellstände. Gesonderte Gameplay- und Visual-Revisionen wurden hier nicht gemessen. ImGui `4806a1924ff6181180bf5e4b8b79ab4394118875`. Nach sechs Schritten im [früheren Lauf](https://github.com/YoungJibbit95/Nemisis/actions/runs/47352905858) scheiterte Construction beim X11-Start, Workspaces blieb ungeprüft. [Wiederholung am Produktionspin](https://github.com/YoungJibbit95/Nemisis/actions/runs/49102127581). |
+
 <!-- Nexus note 4006d0a8-cead-5221-bfb6-2aa96100f4c6 · 2026-12-07T09:36:04.950Z -->
 
 **Teil 1** · [Teil 2](Revisionsregister-2.md)
