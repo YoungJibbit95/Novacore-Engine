@@ -258,7 +258,7 @@ struct MaterialFrameUniforms final {
     std::array<float,4> fogColorDensity{};
     std::array<float,4> fogHeightStartPhase{};
     std::array<float,4> panorama{};
-    std::array<std::uint32_t,4> inspection{}; // x is RenderDebugView, remaining lanes pad the std140 slot.
+    std::array<std::uint32_t,4> inspection{}; // x: RenderDebugView, y: solar scattering, zw: padding.
     std::array<float,4> solarAtmosphere{-1, 0, 0, 0};
 };
 static_assert(sizeof(MaterialFrameUniforms) == 464);
@@ -304,6 +304,7 @@ inline void setMaterialFrameLights(MaterialFrameUniforms& frame, const RenderWor
     }
     frame.parameters[3] = static_cast<float>(written);
     const auto& fog = lighting.heightFog;
+    frame.inspection[1] = fog.solarScattering ? 1U : 0U;
     if (finiteVec3(fog.radiance) && std::isfinite(fog.density) && std::isfinite(fog.referenceHeight) &&
         std::isfinite(fog.heightFalloff) && std::isfinite(fog.startDistance) && std::isfinite(fog.anisotropy)) {
         frame.fogColorDensity = radiance(fog.radiance, 1);

@@ -2,11 +2,18 @@
 #include "../engine/src/render/SkyEnvironment.hpp"
 #include "../engine/src/render/DirectionalShadowMath.hpp"
 #include "../engine/src/render/vulkan/passes/environment/SkyParameters.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
 
 namespace {
+namespace fog {
+using std::clamp;
+using std::exp;
+using std::max;
+#include "../shaders/vulkan/environment/atmosphere/fog_transport.glsl"
+} // namespace fog
 namespace detail = novacore::render::detail;
 using novacore::math::Vec3;
 int failures = 0;
@@ -18,6 +25,32 @@ void expect(bool value, const char* message) {
 }
 bool near(float a, float b, float tolerance = .00001F) { return std::abs(a - b) < tolerance; }
 bool near(Vec3 a, Vec3 b) { return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z); }
+
+void testFogTransport() {
+    expect(near(fog::fogDensityScale(.5F, .5F), 1.0F) && near(fog::fogDensityScale(0, 0), .64F) &&
+               near(fog::fogDensityScale(1, 1), 1.36F),
+           "moving banks perturb the optical depth around the authored density within a bounded range");
+    expect(fog::fogShadowSamples == 6, "solar fog uses a fixed budget of six shadow gathers");
+    for (float slope : {-19.F, 0.F, 19.F}) {
+        for (float depth : {0.F, .3F, 1.e6F}) {
+            float total = 0, nearHalf = 0;
+            for (int i = 0; i < fog::fogShadowSamples; ++i) {
+                const float t = (static_cast<float>(i) + .5F) / fog::fogShadowSamples;
+                const float weight = fog::fogSampleWeight(t, slope, depth);
+                total += weight;
+                if (t < .5F) nearHalf += weight;
+            }
+            expect(std::isfinite(total) && total > 0 && near(fog::fogSunVisibility(0, total, 1), 1) &&
+                       near(fog::fogSunVisibility(total, total, 1), .1F) &&
+                       near(fog::fogSunVisibility(total, total, .5F), .55F) &&
+                       near(fog::fogSunVisibility(total, total, 0), 1),
+                   "occlusion attenuates only the covered segment and remains finite at extreme extinction");
+            if (slope == 0 && depth == 0)
+                expect(near(fog::fogSunVisibility(nearHalf, total, 1), .55F), "uniform mist weights equal strata equally");
+            if (depth > slope) expect(nearHalf > total * .5F, "extinction prioritizes the nearest air");
+        }
+    }
+}
 
 void testSolarAtmosphere() {
     using namespace novacore::render;
@@ -71,6 +104,7 @@ void testSolarAtmosphere() {
 int main() {
     using namespace novacore::render;
     testSolarAtmosphere();
+    testFogTransport();
     expect(!RenderFrameInfo{}.skyEnvironmentReflectionsEnabled, "specular sky IBL is opt-in");
     expect(!RenderBackendFrameStats{}.skyEnvironmentReflectionsReady &&
                RenderBackendFrameStats{}.lastSkyEnvironmentDrawCount == 0,
@@ -205,6 +239,11 @@ int main() {
     expect(localFrame.fogColorDensity[3] == .015F && localFrame.fogHeightStartPhase[2] == 7.F &&
            frame.fogColorDensity[3] == 0.F && frame.panorama[3] == 0.F,
            "height fog uses the requested world parameters while default frames have no fog or panorama motion");
+    expect(localFrame.inspection[1] == 0, "ordinary height fog has no additional shadow samples");
+    lighting.heightFog.solarScattering = true;
+    detail::setMaterialFrameLights(localFrame, lighting);
+    expect(localFrame.inspection[1] == 1 && localFrame.inspection[0] == 0,
+           "solar fog can be enabled without changing material inspection");
     expect(localFrame.parameters[3] == 1 && localFrame.positionRadius[0][3] == 6.F &&
            localFrame.pointRadiance[0][1] == 16.F && frame.parameters[3] == 0,
            "local lights pack only finite active entries and default frames have no local cost");

@@ -233,6 +233,10 @@ struct RenderHeightFog final {
     float heightFalloff = 0;
     float startDistance = 0;
     float anisotropy = 0.3F;
+#define NOVACORE_RENDER_HAS_SOLAR_FOG 1
+    // Opt in to drifting mist and up to six shadow gathers per fogged world
+    // fragment. Also requires a solar sky and nonzero height fog density.
+    bool solarScattering = false;
 };
 
 struct RenderWorldLighting final {
@@ -366,6 +370,11 @@ struct RenderMesh3D final {
 #define NOVACORE_RENDER_HAS_GEOMETRY_LODS 1
     float geometryLodHeightMeters = 0.0F; // Nominal model height including instance scale. Zero keeps full detail.
     bool geometryLodFromBounds = false; // Use imported static bounds when no nominal height is supplied.
+#define NOVACORE_RENDER_HAS_SURFACE_RIPPLES 1
+    // Experimental, visual only. A nonnegative presentation clock animates
+    // the normals of upward-facing opaque PBR world surfaces in world XZ.
+    // Negative or nonfinite values disable it. Geometry and bounds are unchanged.
+    float surfaceRippleSeconds = -1.0F;
 };
 
 struct RenderContactShadow3D final {

@@ -1,3 +1,6 @@
+#ifndef NOVACORE_SOLAR_ATMOSPHERE
+#define NOVACORE_SOLAR_ATMOSPHERE
+
 // World-space, tileable value noise. Four neighbouring lattice values in
 // parallel, with a 64-cell period on both axes and no sampled textures.
 float skyNoise(vec2 p) {
@@ -54,3 +57,4 @@ vec3 skyScatter(vec3 background, vec3 ray, vec3 sun, vec3 tint, vec4 atmosphere,
     vec3 cloud = background * 0.40 + (vec3(0.22, 0.26, 0.33) + tint * (light + rim)) * atmosphere.w;
     return mix(color, cloud, density * cover);
 }
+#endif
