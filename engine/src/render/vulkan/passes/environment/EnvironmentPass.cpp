@@ -1,7 +1,7 @@
 #include "EnvironmentPass.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../../VulkanShaderInterfaces.hpp"
+#include "SkyParameters.hpp"
 #include "../../device/VulkanDeviceContext.hpp"
 #include "../../../CameraMath.hpp"
 #include "novacore/core/Log.hpp"
@@ -12,35 +12,6 @@
 
 namespace novacore::render::detail {
 namespace {
-[[nodiscard]] SkyPushConstants pushConstantsForSky(
-    const RenderSky& sky,
-    const RenderCamera3D& camera,
-    const RenderWorldLighting& lighting,
-    VkExtent2D extent) {
-    const auto sun = detail::normalizedRenderDirection(lighting.sunDirection);
-    const auto rays = detail::skyRayBasis(camera, extent.width, extent.height);
-    return SkyPushConstants{
-        sky.zenithColor,
-        sky.horizonColor,
-        sky.groundColor,
-        {
-            std::clamp(sky.horizonHeight, 0.05F, 0.95F),
-            std::clamp(sky.gradientPower, 0.20F, 5.0F),
-            std::clamp(sky.exposure, 0.0F, 4.0F),
-            std::clamp(sky.sunIntensity, 0.0F, 8.0F),
-        },
-        {
-            sun.x,
-            sun.y,
-            sun.z,
-            detail::renderDegreesToRadians(std::clamp(sky.sunAngularRadiusDegrees, 0.05F, 12.0F)),
-        },
-        {rays.forward.x, rays.forward.y, rays.forward.z, std::clamp(sky.hazeStrength, 0.0F, 1.0F)},
-        {rays.right.x, rays.right.y, rays.right.z, std::clamp(sky.cloudStrength, 0.0F, 1.0F)},
-        {rays.down.x, rays.down.y, rays.down.z, 0.0F},
-    };
-}
-
 [[nodiscard]] TranslucentQuadPushConstants pushConstantsForContactShadow(
     const Mat4& viewProjection,
     const RenderContactShadow3D& shadow,
@@ -75,7 +46,7 @@ void recordSky(VulkanDeviceContext& deviceContext, VkCommandBuffer commandBuffer
         loggedSkySubmission = true;
     }
     deviceContext.beginDebugRegion(commandBuffer, "Sky", {0.08F, 0.32F, 0.92F, 1.0F});
-    const auto constants = pushConstantsForSky(sky, camera, lighting, extent);
+    const auto constants = pushConstantsForSky(sky, camera, lighting, extent.width, extent.height);
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
     vkCmdPushConstants(
         commandBuffer,

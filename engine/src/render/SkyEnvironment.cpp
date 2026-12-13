@@ -103,7 +103,9 @@ std::optional<SkyRadianceSnapshot> skyRadianceSnapshot(const RenderSky& sky) {
     result.gradientPower = std::clamp(sky.gradientPower, .2F, 5.0F);
     result.exposure = std::clamp(sky.exposure, 0.0F, 4.0F);
     result.haze = std::clamp(sky.hazeStrength, 0.0F, 1.0F);
-    result.clouds = std::clamp(sky.cloudStrength, 0.0F, 1.0F);
+    // Moving clouds and directional scatter are evaluated on reflected rays
+    // after prefiltering. Keep time, key light and dynamic cover out of the bake.
+    result.clouds = sky.solarAtmosphere ? 0.0F : std::clamp(sky.cloudStrength, 0.0F, 1.0F);
     return result;
 }
 Vec3 skyRadiance(const SkyRadianceSnapshot& sky, Vec3 ray) {
@@ -116,6 +118,7 @@ Vec3 skyRadiance(const SkyRadianceSnapshot& sky, Vec3 ray) {
                                  std::pow(std::clamp(1 - vertical / h, 0.0F, 1.0F), sky.gradientPower));
     const auto haze = std::pow(1 - std::abs(ray.y), 5.0F) * sky.haze;
     const auto hazed = mix(color, rgb(sky.horizon) * 1.12F, haze);
+    if (sky.clouds == 0) return hazed * sky.exposure;
     const auto noise = std::sin(ray.x * 31 + ray.z * 23) * std::sin(ray.x * 13 - ray.z * 17);
     const auto cloud = smooth(.28F, .84F, noise * .5F + .5F) * smooth(-.02F, .35F, ray.y) * sky.clouds * .32F;
     const auto radiance = mix(hazed, {.88F, .92F, .96F}, cloud) * sky.exposure;

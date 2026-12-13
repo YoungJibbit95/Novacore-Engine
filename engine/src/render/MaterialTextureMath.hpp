@@ -259,8 +259,10 @@ struct MaterialFrameUniforms final {
     std::array<float,4> fogHeightStartPhase{};
     std::array<float,4> panorama{};
     std::array<std::uint32_t,4> inspection{}; // x is RenderDebugView, remaining lanes pad the std140 slot.
+    std::array<float,4> solarAtmosphere{-1, 0, 0, 0};
 };
-static_assert(sizeof(MaterialFrameUniforms) == 448);
+static_assert(sizeof(MaterialFrameUniforms) == 464);
+static_assert(offsetof(MaterialFrameUniforms, solarAtmosphere) == 448);
 static_assert(offsetof(MaterialFrameUniforms, inspection) == 432);
 static_assert(offsetof(MaterialFrameUniforms, fogColorDensity) == 384);
 static_assert(offsetof(MaterialFrameUniforms, keyRadiance) == 80);
