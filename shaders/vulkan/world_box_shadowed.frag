@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define DIRECTIONAL_SHADOW_RECEIVER
 #include "shadow_data.glsl"
 #include "shadow_sampling.glsl"
 #include "material_frame.glsl"

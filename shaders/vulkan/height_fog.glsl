@@ -1,3 +1,5 @@
+#include "environment/atmosphere/solar_fog.glsl"
+
 // Returns in-scattered radiance and transmittance for the view segment.
 vec4 heightFog(vec3 position, vec3 toSun) {
     float density = material_frame.fog_color_density.w;
@@ -21,6 +23,16 @@ vec4 heightFog(vec3 position, vec3 toSun) {
     float integral = slope < 0.01 ? 1.0 - 0.5 * slope + slope * slope / 6.0
                                  : (1.0 - exp(-slope)) / slope;
     float opticalDepth = density * (distance - start) * exp(max(beginExponent, endExponent)) * integral;
+    float sunVisibility = 1.0;
+    if (material_frame.solar_atmosphere.x >= 0.0) {
+        float lengthInFog = distance - start;
+        if (lengthInFog <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+        opticalDepth *= driftingFog(material_frame.eye.xyz + direction * start,
+                                    direction * lengthInFog, material_frame.solar_atmosphere.x);
+#ifdef DIRECTIONAL_SHADOW_RECEIVER
+        sunVisibility = fogShaftVisibility(direction, start, lengthInFog, endExponent - beginExponent, opticalDepth);
+#endif
+    }
     float transmittance = exp(-opticalDepth);
 
     float g = material_frame.fog_height_start_phase.w;
@@ -28,7 +40,7 @@ vec4 heightFog(vec3 position, vec3 toSun) {
     float phaseRoot = inversesqrt(max(0.04, 1.0 + g*g - 2.0*g*sunAngle));
     float phase = (1.0 - g*g) * phaseRoot * phaseRoot * phaseRoot;
     vec3 scatter = material_frame.fog_color_density.rgb *
-                   (vec3(0.72) + 0.28 * phase * material_frame.key_radiance.rgb);
+                   (vec3(0.72) + 0.28 * phase * sunVisibility * material_frame.key_radiance.rgb);
     return vec4(scatter, transmittance);
 }
 

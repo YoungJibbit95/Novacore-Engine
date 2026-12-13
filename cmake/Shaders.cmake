@@ -72,6 +72,8 @@ function(novacore_configure_shaders)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_direct_light.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/material_environment.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/atmosphere/solar_atmosphere.glsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/atmosphere/fog_transport.glsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/atmosphere/solar_fog.glsl"
             VERBATIM
         )
         list(APPEND NOVACORE_SHADER_SPV_FILES "${shader_output}")
