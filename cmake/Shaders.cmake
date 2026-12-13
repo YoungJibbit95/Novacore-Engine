@@ -21,6 +21,8 @@ function(novacore_configure_shaders)
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/sky/sky.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/bloom/bloom.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/antialiasing/fxaa/fxaa.frag"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/effects/particles/atmospheric_particle.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/effects/particles/atmospheric_particle.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/contact_shadow.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/contact_shadow.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box.vert"

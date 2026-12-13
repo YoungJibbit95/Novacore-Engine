@@ -11,6 +11,7 @@
 #include "vulkan/resources/TransferCompletion.hpp"
 #include "vulkan/passes/DebugOverlayPass.hpp"
 #include "vulkan/passes/environment/EnvironmentPass.hpp"
+#include "vulkan/passes/effects/AtmosphericParticlePass.hpp"
 #include "vulkan/passes/mesh/MeshPass.hpp"
 #include "vulkan/passes/world/WorldBoxPass.hpp"
 #include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
@@ -153,6 +154,7 @@ struct VulkanBackend::Impl final {
     detail::PostProcessPass postProcess;
     bool fxaaSupported = false;
     bool fxaaRequested = false;
+    detail::AtmosphericParticlePass atmosphericParticles;
     VkPipelineLayout contactShadowPipelineLayout = VK_NULL_HANDLE;
     VkPipeline contactShadowPipeline = VK_NULL_HANDLE;
     VkPipelineLayout worldBoxPipelineLayout = VK_NULL_HANDLE;
@@ -225,6 +227,7 @@ struct VulkanBackend::Impl final {
     std::uint32_t requestedSwapchainHeight = 0;
     std::size_t lastSkyDrawCount = 0;
     std::size_t lastContactShadowCount = 0;
+    std::size_t lastAtmosphericParticleCount = 0;
     std::size_t lastWorldBoxCount = 0;
     std::size_t lastWorldBoxDrawCount = 0;
     std::size_t lastWorldMeshCount = 0;
@@ -547,6 +550,7 @@ struct VulkanBackend::Impl final {
             frame.contactShadows, loggedContactShadowSubmission);
         detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
             contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lightImpulses, RenderMeshLayer::World);
+        lastAtmosphericParticleCount = atmosphericParticles.record(deviceContext, commandBuffer);
         detail::recordViewModel(deviceContext, commandBuffer, meshInputs, meshPipelines, meshResources,
             meshDiagnostics, {contactShadowPipeline, contactShadowPipelineLayout});
 
@@ -601,6 +605,8 @@ struct VulkanBackend::Impl final {
         }
         fxaaRequested = fxaaSupported = false;
         postProcess.destroy(deviceContext.device());
+        atmosphericParticles.destroy(deviceContext);
+        lastAtmosphericParticleCount = 0;
         renderTargets.destroyOverlayPass(deviceContext);
 
         directionalShadowsPrepared = false;
@@ -916,6 +922,14 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->postProcess.prepare(impl_->deviceContext, impl_->pipelineBuildTarget(), impl_->renderTargets,
             impl_->swapchainResources.format(), impl_->swapchainResources.readableSceneColor(), kMaxFramesInFlight, frame);
         (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->deviceContext.graphicsQueue());
+        impl_->atmosphericParticles.prepare(impl_->deviceContext, impl_->pipelineBuildTarget(),
+            frame, impl_->currentFrame, kMaxFramesInFlight);
+        if (impl_->deviceContext.deviceLost()) {
+            impl_->isReady = false;
+            impl_->frameActive = false;
+            ++impl_->skippedFrameCount;
+            return;
+        }
     }
 
     const VkResult acquireResult = timeCpuCall(timings, &RenderCpuTimings::acquireMs, [&] {
@@ -1133,6 +1147,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastContactShadowCount = impl_->lastContactShadowCount;
     stats.lastWorldBoxCount = impl_->lastWorldBoxCount;
     stats.lastWorldBoxDrawCount = impl_->lastWorldBoxDrawCount;
+    stats.lastAtmosphericParticleCount = impl_->lastAtmosphericParticleCount;
     stats.lastWorldMeshCount = impl_->lastWorldMeshCount;
     stats.worldMeshVisibility = impl_->worldMeshVisibility;
     stats.lastWorldLineCount = impl_->lastWorldLineCount;

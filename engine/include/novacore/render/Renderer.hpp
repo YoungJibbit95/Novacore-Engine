@@ -8,6 +8,7 @@
 #include "novacore/render/UiDrawData.hpp"
 #include "novacore/render/CameraProjection.hpp"
 #include "novacore/render/RenderSettings.hpp"
+#include "novacore/render/AtmosphericEffects.hpp"
 
 #include <array>
 #include <cstdint>
@@ -170,6 +171,7 @@ struct RenderBackendFrameStats final {
     bool fxaaSupported = false; // Readable swapchain and filterable format.
     bool fxaaRequested = false; // Last frame opted in, even if execution fell back.
     bool fxaaActive = false; // True when the last recorded world pass actually ran the filter.
+    std::size_t lastAtmosphericParticleCount = 0; // Billboard instances in the last recorded world pass.
 };
 
 struct MeshResourceView final {
@@ -424,6 +426,9 @@ struct RenderFrameInfo final {
     RenderDebugView debugView = RenderDebugView::Lit;
     bool worldBoxFrustumCulling = true; // Color pass only; shadow casters use their light volume.
     RenderAntiAliasing antiAliasing = RenderAntiAliasing::Off; // World only, before bloom and HUD.
+    // Optional visual placements in submission priority order. Vulkan draws at most 32 placements and
+    // 1024 billboard instances per frame. An empty list skips the pass.
+    std::vector<RenderAtmosphericEffect> atmosphericEffects;
 };
 
 class Renderer final {

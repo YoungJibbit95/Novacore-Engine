@@ -18,6 +18,7 @@ struct GpuBuffer final {
 };
 
 void destroyGpuBuffer(VulkanDeviceContext& deviceContext, GpuBuffer& buffer);
+// Fills an empty output on success and leaves it untouched on failure.
 [[nodiscard]] bool createGpuBuffer(VulkanDeviceContext& deviceContext, VkDeviceSize size,
     VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, GpuBuffer& outBuffer,
     VkDeviceSize allocationLimit = std::numeric_limits<VkDeviceSize>::max());
