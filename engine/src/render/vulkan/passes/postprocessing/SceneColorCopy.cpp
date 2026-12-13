@@ -1,4 +1,4 @@
-#include "VulkanBloom.hpp"
+#include "SceneColorCopy.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include <algorithm>
@@ -22,7 +22,7 @@ VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, VkImageLayout to
 }
 }
 
-bool VulkanBloom::create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D extent,
+bool SceneColorCopy::create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D extent,
                          std::uint32_t frameSlots) {
     if (format != VK_FORMAT_B8G8R8A8_UNORM && format != VK_FORMAT_R8G8B8A8_UNORM &&
         format != VK_FORMAT_B8G8R8A8_SRGB && format != VK_FORMAT_R8G8B8A8_SRGB) return false;
@@ -104,7 +104,7 @@ bool VulkanBloom::create(VkPhysicalDevice physical, VkDevice device, VkFormat fo
     return true;
 }
 
-void VulkanBloom::downsample(VkCommandBuffer cmd, std::uint32_t slot, VkImage source, VkImageLayout sourceLayout) const {
+void SceneColorCopy::downsample(VkCommandBuffer cmd, std::uint32_t slot, VkImage source, VkImageLayout sourceLayout) const {
     const auto image = slots_[slot].image;
     const std::array before{
         barrier(source, sourceLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -127,7 +127,7 @@ void VulkanBloom::downsample(VkCommandBuffer cmd, std::uint32_t slot, VkImage so
                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 2, after.data());
 }
 
-void VulkanBloom::composite(VkCommandBuffer cmd, std::uint32_t slot, VkPipeline pipeline, VkPipelineLayout layout,
+void SceneColorCopy::composite(VkCommandBuffer cmd, std::uint32_t slot, VkPipeline pipeline, VkPipelineLayout layout,
                             float intensity, float threshold) const {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &slots_[slot].descriptor, 0, nullptr);
@@ -140,7 +140,7 @@ void VulkanBloom::composite(VkCommandBuffer cmd, std::uint32_t slot, VkPipeline 
     vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 
-void VulkanBloom::destroy(VkDevice device) {
+void SceneColorCopy::destroy(VkDevice device) {
     vkDestroyDescriptorPool(device, descriptorPool_, nullptr);
     for (const auto& slot : slots_) {
         vkDestroyImageView(device, slot.view, nullptr);

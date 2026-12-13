@@ -15,7 +15,7 @@
 #include "vulkan/passes/world/WorldBoxPass.hpp"
 #include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
 #include "vulkan/passes/compute/SkinningPass.hpp"
-#include "vulkan/passes/postprocessing/BloomPass.hpp"
+#include "vulkan/passes/postprocessing/PostProcessPass.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -61,7 +61,6 @@
 #include "VulkanGpuTimers.hpp"
 #include "VulkanFrameCapture.hpp"
 #include "VulkanPresentTiming.hpp"
-#include "VulkanBloom.hpp"
 #include "VulkanMeshBindings.hpp"
 
 #include <SDL3/SDL.h>
@@ -151,7 +150,7 @@ struct VulkanBackend::Impl final {
     platform::Window* ownerWindow = nullptr;
     VkPipelineLayout skyPipelineLayout = VK_NULL_HANDLE;
     VkPipeline skyPipeline = VK_NULL_HANDLE;
-    VulkanBloom bloom;
+    SceneColorCopy bloom;
     VkPipelineLayout bloomPipelineLayout = VK_NULL_HANDLE;
     VkPipeline bloomPipeline = VK_NULL_HANDLE;
     bool triedBloom = false;

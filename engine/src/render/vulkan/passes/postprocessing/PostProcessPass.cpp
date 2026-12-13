@@ -1,9 +1,9 @@
-#include "BloomPass.hpp"
+#include "PostProcessPass.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include <algorithm>
 #include <cmath>
 namespace novacore::render::detail {
-void recordBloom(VkCommandBuffer commandBuffer, VulkanBloom& bloom, VkPipeline bloomPipeline,
+void recordBloom(VkCommandBuffer commandBuffer, SceneColorCopy& bloom, VkPipeline bloomPipeline,
     VkPipelineLayout bloomPipelineLayout, std::uint32_t currentFrame, VkImage sceneImage,
     VkRenderPass hudPass, VkRenderPassBeginInfo& renderPassInfo, const RenderFrameInfo& frame) {
     if (bloomPipeline && frame.debugView == RenderDebugView::Lit && frame.camera3D.enabled && std::isfinite(frame.bloomStrength) &&

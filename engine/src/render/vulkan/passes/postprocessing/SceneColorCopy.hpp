@@ -8,7 +8,7 @@
 namespace novacore::render {
 
 // Each in-flight command buffer owns its sampled scene copy until its fence.
-class VulkanBloom final {
+class SceneColorCopy final {
 public:
     bool create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D fullExtent,
                 std::uint32_t frameSlots);
