@@ -107,6 +107,29 @@ bool catalogNavigationContract(const std::filesystem::path& root) {
     return !browser.load("tree.json",root)&&!browser.thumbnails().atlas&&browser.records().size()==3;
 }
 
+bool categoryContract(const std::filesystem::path& root) {
+    std::ofstream(root/"categories.json")<<R"({"assets":[
+        {"id":"oak","kind":"mesh","cooked":"plants/oak.glb","tags":["green","category:Nature/Trees"]},
+        {"id":"oak_bark","kind":"texture","cooked":"plants/bark.png","tags":["category:Nature/Trees"]},
+        {"id":"fern","kind":"mesh","cooked":"plants/fern.glb","tags":["green","category:Nature/Ferns","category:Other"]},
+        {"id":"tray","kind":"mesh","tags":["category:Nature Kit"]},
+        {"id":"loose","kind":"mesh"},
+        {"id":"empty","kind":"mesh","tags":["category:","category:/Bad","category:A/B/C"]}
+    ]})";
+    AssetBrowser browser;
+    if (browser.load("categories.json",root)||browser.tags()!=std::vector<std::string>{"green"}) return false;
+    AssetCategoryCounts counts;
+    using Rows=std::vector<std::size_t>;
+    if (browser.filter("",{},"","","Nature",&counts)!=Rows{0,1,2}||
+        counts!=AssetCategoryCounts{{"",6},{"Nature",3},{"Nature/Ferns",1},{"Nature/Trees",2},
+                                    {"Nature Kit",1},{"Uncategorized",2}}) return false;
+    if (browser.filter("TREES",assets::AssetKind::Mesh,"green","plants","Nature/Trees",&counts)!=Rows{0}||
+        counts.at("")!=1||counts.at("Nature")!=1||counts.at("Nature/Ferns")!=0) return false;
+    return browser.filter("",{},"","","Uncategorized")==Rows{4,5}&&
+           browser.filter("",{},"","","Nature/Tree").empty()&&
+           browser.filter("",{},"","plants","Nature Kit").empty();
+}
+
 bool surfaceOverrideContract(const std::filesystem::path& root) {
     // Opaque 1x1 PNG. The editor loads the same catalog record as the game.
     constexpr unsigned char png[]{
@@ -162,6 +185,7 @@ int assetBrowserTest() {
     if (ec||!fs::create_directory(root,ec)) return 1;
     struct Cleanup { fs::path root; ~Cleanup(){std::error_code e; fs::remove_all(root,e);} } cleanup{root};
     if (!catalogNavigationContract(root)) { std::cerr<<"Asset folder/thumbnail contract failed\n"; return 43; }
+    if (!categoryContract(root)) { std::cerr<<"Asset category counts and filtering failed\n"; return 44; }
     if (!characterVisibilityContract(root)) {
         std::cerr<<"Character preview visibility contract failed\n";
         return 38;

@@ -63,18 +63,113 @@ void clearFilters(AssetBrowserState& state) {
     state.kind=0;
     state.tag.clear();
     state.folder.clear();
+    state.category.clear();
 }
 
 void updateMatches(const AssetBrowser& browser,AssetBrowserState& state) {
     if (state.revisionUsed==browser.catalogRevision()&&state.kindUsed==state.kind&&
-        state.queryUsed==state.search.data()&&state.tagUsed==state.tag&&state.folderUsed==state.folder) return;
+        state.queryUsed==state.search.data()&&state.tagUsed==state.tag&&state.folderUsed==state.folder&&
+        state.categoryUsed==state.category) return;
     const auto kind=state.kind==0?std::optional<assets::AssetKind>{}:kinds[state.kind-1];
-    state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder);
+    state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,state.category,&state.categoryCounts);
+    if (!state.categoryCounts.contains(state.category)) {
+        state.category.clear();
+        state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder);
+    }
+    state.categoryUsed=state.category;
     state.folderUsed=state.folder;
     state.revisionUsed=browser.catalogRevision();
     state.kindUsed=state.kind;
     state.queryUsed=state.search.data();
     state.tagUsed=state.tag;
+}
+
+void drawCategory(AssetBrowserState& state,StudioPanelState& probes,float width,bool children) {
+    const auto slash=state.category.find('/');
+    const auto group=state.category.substr(0,slash);
+    const auto parent=children?group:std::string{};
+    const auto current=children?state.category:group;
+    const auto all=children?"All subcategories":"All categories";
+    const auto preview=current==parent?all:current.substr(children?slash+1:0);
+    const auto id=children?"asset-subcategory":"asset-category";
+    ImGui::SetNextItemWidth(width);
+    if (current!=parent) ImGui::PushStyleColor(ImGuiCol_FrameBg,ImGui::GetStyleColorVec4(ImGuiCol_Header));
+    const bool open=ImGui::BeginCombo(children?"##subcategory":"##category",preview.c_str(),ImGuiComboFlags_HeightLarge);
+    if (current!=parent) ImGui::PopStyleColor();
+    if (!open) {
+        probeStudioWidget(probes,id);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s (%zu)",preview.c_str(),state.categoryCounts.at(current));
+        return;
+    }
+    ImGui::PushID(id);
+    const auto option=[&](const std::string& path,const std::string& label,std::size_t count) {
+        const auto text=label+"  ("+std::to_string(count)+")";
+        const bool selected=current==path;
+        ImGui::PushID(path.c_str());
+        if (ImGui::Selectable(text.c_str(),selected)) state.category=path;
+        if (probes.probe) probeStudioWidget(probes,path==parent?std::string(id)+".all":"asset-category."+path);
+        if (selected) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    };
+    option(parent,all,state.categoryCounts.at(parent));
+    ImGui::Separator();
+    const auto prefix=children?parent+"/":std::string{};
+    for (const auto& [path,count]:state.categoryCounts) {
+        if (path.empty()||!path.starts_with(prefix)||path.find('/',prefix.size())!=path.npos) continue;
+        option(path,path.substr(prefix.size()),count);
+    }
+    ImGui::PopID();
+    ImGui::EndCombo();
+}
+
+void drawBrowserFilters(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes,
+                        float width,float commands) {
+    updateMatches(browser,state);
+    const auto gap=ImGui::GetStyle().ItemSpacing.x;
+    const auto pad=2*ImGui::GetStyle().FramePadding.x;
+    const auto font=ImGui::GetFontSize();
+    const auto prefix=state.category.substr(0,state.category.find('/'))+"/";
+    const auto first=state.categoryCounts.lower_bound(prefix);
+    const bool hasChildren=first!=state.categoryCounts.end()&&first->first.starts_with(prefix);
+    const auto categoryWidth=ImGui::CalcTextSize("All categories").x+pad+ImGui::GetFrameHeight()+font;
+    const auto childWidth=ImGui::CalcTextSize("All subcategories").x+pad+ImGui::GetFrameHeight();
+    const auto categories=categoryWidth+(hasChildren?gap+childWidth:0);
+    const auto clearWidth=ImGui::CalcTextSize("Clear").x+pad;
+    const auto folderWidth=font*6.5F;
+    const auto* filterLabel=state.kind||!state.tag.empty()?"Filters *":"Filters";
+    const auto compact=ImGui::CalcTextSize("Filters *").x+pad;
+    const auto fixed=categories+clearWidth+folderWidth+commands+5*gap;
+    const bool expanded=width>=fixed+212+gap+font*9;
+    const auto remaining=width-fixed-(expanded?212+gap:compact);
+    const bool wrap=remaining<font*5;
+    const bool stack=width<categories+clearWidth+font*5+2*gap;
+    drawCategory(state,probes,stack?width*(hasChildren?0.48F:1):categoryWidth,false);
+    if (hasChildren&&!state.category.empty()) {
+        ImGui::SameLine();
+        drawCategory(state,probes,stack?-1:childWidth,true);
+    }
+    if (!stack) ImGui::SameLine();
+    const auto searchWidth=wrap?ImGui::GetContentRegionAvail().x-clearWidth-gap:remaining;
+    ImGui::SetNextItemWidth(std::max(40.0F,searchWidth));
+    ImGui::InputTextWithHint("##asset-search",searchWidth<font*13?"Search":"Search assets, paths or tags",
+                             state.search.data(),state.search.size());
+    probeStudioWidget(probes,"asset-search");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!state.search[0]&&!state.kind&&state.tag.empty()&&state.folder.empty()&&state.category.empty());
+    if (ImGui::Button("Clear")) clearFilters(state);
+    probeStudioWidget(probes,"asset-clear");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Clear search and all filters");
+    ImGui::EndDisabled();
+    if (!wrap) ImGui::SameLine();
+    if (expanded) drawFilters(browser,state);
+    else {
+        if (ImGui::Button(filterLabel,{compact,0})) ImGui::OpenPopup("Asset filters");
+        if (ImGui::BeginPopup("Asset filters")) { drawFilters(browser,state); ImGui::EndPopup(); }
+    }
+    ImGui::SameLine();
+    drawFolders(browser,state,probes,folderWidth);
+    if (!wrap||width>=compact+folderWidth+commands+2*gap) ImGui::SameLine();
 }
 
 void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes,
@@ -133,7 +228,7 @@ void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,Studio
         if (showFile) {
             const auto& path=item.cookedPath.empty()?item.sourcePath:item.cookedPath;
             const auto file=path.filename().u8string();
-            const auto line=file.empty()&&!item.tags.empty()?item.tags.front().c_str():reinterpret_cast<const char*>(file.c_str());
+            const auto line=file.empty()?AssetBrowser::categoryPath(item).data():reinterpret_cast<const char*>(file.c_str());
             draw->AddText({start,pos.y+font+4},ImGui::GetColorU32(ImGuiCol_TextDisabled),line);
         }
         draw->PopClipRect();
@@ -167,10 +262,17 @@ void drawRecord(const AssetBrowser& browser,const assets::AssetRecord& item,Asse
         else if (item.estimatedBytes<1024*1024) ImGui::TextDisabled("|  %.1f KiB estimated",item.estimatedBytes/1024.0);
         else ImGui::TextDisabled("|  %.1f MiB estimated",item.estimatedBytes/(1024.0*1024.0));
     }
-    if (!item.tags.empty()) {
+    const auto category=AssetBrowser::categoryPath(item);
+    if (category!="Uncategorized") {
+        ImGui::TextDisabled("Category");
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s",category.data());
+    }
+    if (std::ranges::any_of(item.tags,[](const auto& tag){return !tag.starts_with(AssetBrowser::categoryPrefix);})) {
         const float right=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x;
         ImGui::TextDisabled("Tags");
         for (const auto& tag:item.tags) {
+            if (tag.starts_with(AssetBrowser::categoryPrefix)) continue;
             const float tagWidth=ImGui::CalcTextSize(tag.c_str()).x+2*ImGui::GetStyle().FramePadding.x;
             if (ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+tagWidth<=right)
                 ImGui::SameLine();
@@ -220,28 +322,12 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         const auto width=ImGui::GetContentRegionAvail().x;
         const float gap=ImGui::GetStyle().ItemSpacing.x;
         const float buttonPadding=2*ImGui::GetStyle().FramePadding.x;
-        const auto* filterLabel=state.kind||!state.tag.empty()?"Filters *":"Filters";
-        const bool expanded=width>=ImGui::GetFontSize()*41;
-        const float folderWidth=ImGui::GetFontSize()*6.5F;
-        const float filters=(expanded?212+gap:ImGui::CalcTextSize(filterLabel).x+buttonPadding)+gap+folderWidth;
         const auto* selected=browser.find(state.selected);
         const bool texture=selected&&selected->kind==assets::AssetKind::Texture;
         const char* placeLabel=catalogWorkspace?"Place in World":"Place";
         const float commands=texture?ImGui::CalcTextSize("Apply to selection").x+buttonPadding:
             ImGui::CalcTextSize("Preview").x+ImGui::CalcTextSize(placeLabel).x+2*buttonPadding+gap;
-        const bool wrap=width-filters-commands-2*gap<96;
-        ImGui::SetNextItemWidth(wrap?std::max(72.0F,width-filters-gap):width-filters-commands-2*gap);
-        ImGui::InputTextWithHint("##asset-search","Search assets, paths or tags",state.search.data(),state.search.size());
-        probeStudioWidget(probes,"asset-search");
-        ImGui::SameLine();
-        if (expanded) drawFilters(browser,state);
-        else {
-            if (ImGui::Button(filterLabel)) ImGui::OpenPopup("Asset filters");
-            if (ImGui::BeginPopup("Asset filters")) { drawFilters(browser,state); ImGui::EndPopup(); }
-        }
-        ImGui::SameLine();
-        drawFolders(browser,state,probes,folderWidth);
-        if (!wrap) ImGui::SameLine();
+        drawBrowserFilters(browser,state,probes,width,commands);
         if (texture) {
             const auto* target=editor.object();
             const bool canApply=target&&(std::holds_alternative<world::WorldBox>(target->data)||
