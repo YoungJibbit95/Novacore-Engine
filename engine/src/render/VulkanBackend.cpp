@@ -166,7 +166,7 @@ struct VulkanBackend::Impl final {
     VulkanDirectionalShadowMap directionalShadowMap;
     VulkanMaterialTextures materialTextureOwner;
     bool materialTextureOwnerInitialized = false;
-    std::uint64_t requestedImageBytes = 0;
+    RendererCreateInfo createInfo{};
     bool materialTexturesPrepared = false;
     bool materialTexturesReady = false;
     bool attemptedMaterialPipelines = false;
@@ -175,8 +175,7 @@ struct VulkanBackend::Impl final {
     VkPipelineLayout worldMeshTexturedPipelineLayout = VK_NULL_HANDLE;
     VkPipeline worldMeshTexturedShadowedPipeline = VK_NULL_HANDLE;
     VkPipelineLayout worldMeshTexturedShadowedPipelineLayout = VK_NULL_HANDLE;
-    std::size_t lastMaterialTextureDrawCount = 0;
-    std::size_t lastMaterialFallbackDrawCount = 0;
+    detail::MaterialDrawCounts materialDraws{};
     bool skyEnvironmentPrepared = false;
     bool skyEnvironmentReflectionsReady = false;
     bool attemptedEnvironmentPipelines = false;
@@ -393,8 +392,7 @@ struct VulkanBackend::Impl final {
             materialTextureOwner.updateFrame(currentFrame, frame, swapchainResources.extent(), swapchainResources.format());
         }
         materialTexturesReady = false;
-        lastMaterialTextureDrawCount = 0;
-        lastMaterialFallbackDrawCount = 0;
+        materialDraws = {};
         if (!materialTexturesPrepared) {
             return;
         }
@@ -449,8 +447,7 @@ struct VulkanBackend::Impl final {
     void recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, const RenderFrameInfo& frame) {
         lastSkyEnvironmentDrawCount = 0;
         skyEnvironmentReflectionsReady = false;
-        lastMaterialTextureDrawCount = 0;
-        lastMaterialFallbackDrawCount = 0;
+        materialDraws = {};
         materialTexturesReady = false;
         lastSkyDrawCount = (skyPipeline != VK_NULL_HANDLE && frame.sky.enabled) ? 1U : 0U;
         lastContactShadowCount = contactShadowPipeline != VK_NULL_HANDLE && frame.lighting.contactShadowsEnabled
@@ -524,8 +521,7 @@ struct VulkanBackend::Impl final {
             directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
         const detail::MeshPassResources meshResources{meshStore.resources(), materialTextureOwner, directionalShadowMap};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
-            lastMaterialTextureDrawCount, lastMaterialFallbackDrawCount,
-            loggedInvalidMeshTransform, loggedTexturedViewModel};
+            materialDraws, loggedInvalidMeshTransform, loggedTexturedViewModel};
 
         if (worldMeshPipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldMeshes.empty()) {
             if (!loggedWorldMeshSubmission) {
@@ -588,7 +584,7 @@ struct VulkanBackend::Impl final {
             frame.debugRects, frame.debugTexts, frame.debugLines, loggedUiSubmission);
 
         deviceContext.endDebugRegion(commandBuffer);
-        materialTexturesReady = lastMaterialTextureDrawCount > 0;
+        materialTexturesReady = materialDraws.textured > 0;
         skyEnvironmentReflectionsReady = lastSkyEnvironmentDrawCount > 0;
         lastUiGeometryDrawCount = uiRenderer.record(commandBuffer, frame.ui, currentFrame, swapchainResources.extent());
         vkCmdEndRenderPass(commandBuffer);
@@ -623,8 +619,7 @@ struct VulkanBackend::Impl final {
         lastSkyEnvironmentDrawCount = 0;
         materialTexturesPrepared = false;
         materialTexturesReady = false;
-        lastMaterialTextureDrawCount = 0;
-        lastMaterialFallbackDrawCount = 0;
+        materialDraws = {};
         for (auto* pipeline : {&worldMeshShadowedPipeline, &worldBoxShadowedPipeline, &worldMeshTexturedPipeline,
                                &worldMeshTexturedShadowedPipeline, &worldMeshEnvironmentPipeline,
                                &worldMeshEnvironmentShadowedPipeline}) {
@@ -732,7 +727,7 @@ struct VulkanBackend::Impl final {
 
         if (!materialTextureOwnerInitialized) {
             if (!materialTextureOwner.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight,
-                                             deviceContext.materialSamplerAnisotropyEnabled(), requestedImageBytes)) {
+                                             deviceContext.materialSamplerAnisotropyEnabled(), createInfo)) {
                 core::logWarning("render", "Vulkan world frame descriptors could not be created");
                 destroySwapchainResources();
                 return false;
@@ -819,12 +814,11 @@ VulkanBackend& VulkanBackend::operator=(VulkanBackend&& other) noexcept {
     return *this;
 }
 
-bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearColor,
-                std::uint64_t materialImageBudgetBytes) {
-    impl_->clearColor = clearColor;
+bool VulkanBackend::create(platform::Window& window, const RendererCreateInfo& info) {
+    impl_->clearColor = info.clearColor;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-    impl_->requestedImageBytes = materialImageBudgetBytes;
+    impl_->createInfo = info;
     impl_->ownerWindow = &window;
     if (window.isHeadless()) {
         core::logWarning("render", "Vulkan backend skipped because the window is headless");
@@ -849,7 +843,6 @@ bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearC
     return true;
 #else
     (void)window;
-    (void)materialImageBudgetBytes;
     core::logWarning("render", "Vulkan backend was not compiled into NovaCore");
     return false;
 #endif
@@ -1164,8 +1157,11 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.fxaaActive = impl_->postProcess.fxaaActive();
     stats.materialImageBudgetBytes = impl_->materialTextureOwner.imageBudgetBytes();
     stats.materialImageBudgetRejectCount = impl_->materialTextureOwner.imageBudgetRejectCount();
-    stats.lastMaterialTextureDrawCount = impl_->lastMaterialTextureDrawCount;
-    stats.lastMaterialFallbackDrawCount = impl_->lastMaterialFallbackDrawCount;
+    stats.materialAnisotropySupported = impl_->materialTextureOwner.anisotropySupported();
+    stats.materialAnisotropyEnabled = impl_->materialTextureOwner.anisotropyEnabled();
+    stats.lastMaterialTextureDrawCount = impl_->materialDraws.textured;
+    stats.lastMaterialFallbackDrawCount = impl_->materialDraws.fallback;
+    stats.lastMaterialAnisotropicDrawCount = impl_->materialDraws.anisotropic;
     stats.skyEnvironmentReflectionsReady = impl_->skyEnvironmentReflectionsReady;
     stats.lastSkyEnvironmentDrawCount = impl_->lastSkyEnvironmentDrawCount;
     stats.directionalShadowsReady = impl_->directionalShadowsReady;

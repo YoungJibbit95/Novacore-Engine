@@ -54,6 +54,10 @@ int main() {
         renderer.endFrame();
         if (index % 4 == 3) {
             const auto stats = renderer.backendFrameStats();
+#if defined(NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY)
+            // A single texel has no mip chain, even on a capable device.
+            if (stats.lastMaterialAnisotropicDrawCount != 0) return 4;
+#endif
             std::cout << index << ' ' << static_cast<int>(frame.debugView) << ' '
                       << stats.lastMaterialTextureDrawCount << ' ' << stats.lastWorldBoxCount << '\n';
             if (!stats.swapchainReady || !stats.lastWorldBoxCount || !stats.lastWorldMeshCount ||

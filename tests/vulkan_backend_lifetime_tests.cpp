@@ -1,5 +1,6 @@
 #include "../engine/src/render/VulkanBackend.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -53,7 +54,8 @@ bool testNativeLifetime() {
     }
     for (int cycle = 0; cycle < 3; ++cycle) {
         VulkanBackend original;
-        if (!original.create(window, clearColor) || !submitFrame(original)) return false;
+        if (!original.create(window, {.clearColor = clearColor, .materialAnisotropy = 1}) || !submitFrame(original) ||
+            original.frameStats().materialAnisotropyEnabled != 1.F) return false;
         VulkanBackend active(std::move(original));
         original.shutdown();
         if (!active.ready() || !submitFrame(active)) return false;
@@ -64,7 +66,9 @@ bool testNativeLifetime() {
         active = std::move(empty);
         empty.shutdown();
         if (active.ready()) return false;
-        if (!active.create(window, clearColor) || !submitFrame(active)) return false;
+        if (!active.create(window, {.clearColor = clearColor}) || !submitFrame(active)) return false;
+        const auto stats = active.frameStats();
+        if (stats.materialAnisotropyEnabled != std::min(stats.materialAnisotropySupported, 4.F)) return false;
         active.shutdown();
         active.shutdown();
         if (active.ready()) return false;

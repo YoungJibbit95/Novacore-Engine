@@ -362,7 +362,7 @@ bool Renderer::create(platform::Window& window, const RendererCreateInfo& info) 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     if (info.preferVulkan && !window.isHeadless()) {
         vulkanBackend_ = std::make_unique<VulkanBackend>();
-        if (vulkanBackend_->create(window, clearColor_, info.materialImageBudgetBytes)) {
+        if (vulkanBackend_->create(window, info)) {
             for (const auto& resource : meshResources_->views()) {
                 vulkanBackend_->registerMeshResource(resource);
             }

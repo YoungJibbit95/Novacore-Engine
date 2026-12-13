@@ -142,9 +142,10 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 visible = detail::VisibleMeshIndexRanges::full(indices.count);
             }
 
-            const bool hasMaps = prepared && resources.textures.hasTextures(*materials, primitive.materialIndex);
+            const auto maps = prepared ? resources.textures.mapUsage(*materials, primitive.materialIndex)
+                                       : VulkanMaterialTextures::MapUsage{};
             // Keep factor-only arms, sights and unsupported viewmodel materials on their existing presentation.
-            const bool textured = prepared && (layer == RenderMeshLayer::World || hasMaps);
+            const bool textured = prepared && (layer == RenderMeshLayer::World || maps.textured);
             const bool environment = textured && inputs.skyEnvironmentPrepared;
             const auto layout =
                 environment ? (shadowed ? pipelines.environmentShadowed.layout : pipelines.environment.layout) :
@@ -202,16 +203,16 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 diagnostics.environmentDraws += visible.drawCount;
             }
             if (frame.materialTexturesEnabled) {
-                if (hasMaps) {
-                    diagnostics.texturedDraws += visible.drawCount;
+                if (maps.textured) {
+                    diagnostics.materials.textured += visible.drawCount;
+                    if (maps.anisotropic) diagnostics.materials.anisotropic += visible.drawCount;
                     if (layer == RenderMeshLayer::ViewModel && !diagnostics.loggedTexturedViewModel) {
                         core::logInfo("render", "Vulkan textured viewmodel draw: " + uploaded->second.assetId);
                         diagnostics.loggedTexturedViewModel = true;
                     }
                 }
-                if (!textured || resources.textures.usesFallback(*uploaded->second.materialTextures,
-                                                                   primitive.materialIndex)) {
-                    diagnostics.fallbackDraws += visible.drawCount;
+                if (!textured || maps.fallback) {
+                    diagnostics.materials.fallback += visible.drawCount;
                 }
             }
         }
