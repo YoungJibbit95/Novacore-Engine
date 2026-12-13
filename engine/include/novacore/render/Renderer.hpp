@@ -7,6 +7,7 @@
 #include "novacore/render/VulkanRuntime.hpp"
 #include "novacore/render/UiDrawData.hpp"
 #include "novacore/render/CameraProjection.hpp"
+#include "novacore/render/RenderSettings.hpp"
 
 #include <array>
 #include <cstdint>
@@ -166,6 +167,9 @@ struct RenderBackendFrameStats final {
     std::uint64_t lastDirectionalShadowMeshIndexCount = 0;
     std::uint64_t lastDirectionalShadowLodReducedIndices = 0;
     std::size_t lastWorldBoxDrawCount = 0; // Color-pass draws recorded from lastWorldBoxCount input boxes.
+    bool fxaaSupported = false; // Readable swapchain and filterable format.
+    bool fxaaRequested = false; // Last frame opted in, even if execution fell back.
+    bool fxaaActive = false; // True when the last recorded world pass actually ran the filter.
 };
 
 struct MeshResourceView final {
@@ -199,10 +203,15 @@ struct DebugText final {
     std::string text;
 };
 
+#define NOVACORE_RENDER_HAS_MATERIAL_IMAGE_BUDGET 1
 struct RendererCreateInfo final {
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};
     bool preferVulkan = false;
     bool requireVulkan = false;
+    // Startup cap for resident material, fallback and environment images.
+    // 0 selects 1 GiB. Vulkan limits either choice to one quarter of the
+    // largest device-local heap. The actual cap is in RenderBackendFrameStats.
+    std::uint64_t materialImageBudgetBytes = 0;
 };
 
 // Public material-frame support for coloured illumination and bounded local emitters.
@@ -408,6 +417,7 @@ struct RenderFrameInfo final {
     bool cpuTimingEnabled = false;
     RenderDebugView debugView = RenderDebugView::Lit;
     bool worldBoxFrustumCulling = true; // Color pass only; shadow casters use their light volume.
+    RenderAntiAliasing antiAliasing = RenderAntiAliasing::Off; // World only, before bloom and HUD.
 };
 
 class Renderer final {

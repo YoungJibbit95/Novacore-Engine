@@ -45,7 +45,8 @@ private:
     PipelineBuildCounters& counters_;
 };
 
-[[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, bool forBloom, VkDescriptorSetLayout descriptor,
+enum class FullscreenPass { Sky, Bloom, Fxaa };
+[[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, FullscreenPass pass, VkDescriptorSetLayout descriptor,
     VkPipelineLayout& layout, VkPipeline& pipeline);
 [[nodiscard]] bool createContactShadowPipeline(PipelineBuildTarget build, VkPipelineLayout& contactShadowPipelineLayout, VkPipeline& contactShadowPipeline);
 [[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, const std::array<VkDescriptorSetLayout, 2>& layouts,

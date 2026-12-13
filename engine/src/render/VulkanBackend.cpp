@@ -15,7 +15,7 @@
 #include "vulkan/passes/world/WorldBoxPass.hpp"
 #include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
 #include "vulkan/passes/compute/SkinningPass.hpp"
-#include "vulkan/passes/postprocessing/BloomPass.hpp"
+#include "vulkan/passes/postprocessing/PostProcessPass.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -61,7 +61,6 @@
 #include "VulkanGpuTimers.hpp"
 #include "VulkanFrameCapture.hpp"
 #include "VulkanPresentTiming.hpp"
-#include "VulkanBloom.hpp"
 #include "VulkanMeshBindings.hpp"
 
 #include <SDL3/SDL.h>
@@ -151,10 +150,9 @@ struct VulkanBackend::Impl final {
     platform::Window* ownerWindow = nullptr;
     VkPipelineLayout skyPipelineLayout = VK_NULL_HANDLE;
     VkPipeline skyPipeline = VK_NULL_HANDLE;
-    VulkanBloom bloom;
-    VkPipelineLayout bloomPipelineLayout = VK_NULL_HANDLE;
-    VkPipeline bloomPipeline = VK_NULL_HANDLE;
-    bool triedBloom = false;
+    detail::PostProcessPass postProcess;
+    bool fxaaSupported = false;
+    bool fxaaRequested = false;
     VkPipelineLayout contactShadowPipelineLayout = VK_NULL_HANDLE;
     VkPipeline contactShadowPipeline = VK_NULL_HANDLE;
     VkPipelineLayout worldBoxPipelineLayout = VK_NULL_HANDLE;
@@ -166,6 +164,7 @@ struct VulkanBackend::Impl final {
     VulkanDirectionalShadowMap directionalShadowMap;
     VulkanMaterialTextures materialTextureOwner;
     bool materialTextureOwnerInitialized = false;
+    std::uint64_t requestedImageBytes = 0;
     bool materialTexturesPrepared = false;
     bool materialTexturesReady = false;
     bool attemptedMaterialPipelines = false;
@@ -259,12 +258,6 @@ struct VulkanBackend::Impl final {
 
     [[nodiscard]] detail::PipelineBuildTarget pipelineBuildTarget() {
         return {deviceContext, renderTargets.worldPass(), swapchainResources.extent(), pipelineBuildCounters};
-    }
-
-    [[nodiscard]] bool createFullscreenPipeline(bool forBloom = false) {
-        auto& pipeline = forBloom ? bloomPipeline : skyPipeline;
-        auto& layout = forBloom ? bloomPipelineLayout : skyPipelineLayout;
-        return detail::createFullscreenPipeline(pipelineBuildTarget(), forBloom, bloom.descriptorLayout(), layout, pipeline);
     }
 
     [[nodiscard]] bool createWorldBoxPipeline(bool shadowed = false) {
@@ -582,8 +575,9 @@ struct VulkanBackend::Impl final {
         }
 
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
-        detail::recordBloom(commandBuffer, bloom, bloomPipeline, bloomPipelineLayout,
-            currentFrame, swapchainResources.image(imageIndex), renderTargets.hudPass(), renderPassInfo, frame);
+        fxaaRequested = frame.antiAliasing == RenderAntiAliasing::Fxaa;
+        postProcess.record(commandBuffer, currentFrame, swapchainResources.image(imageIndex),
+                           renderTargets.hudPass(), renderPassInfo, frame);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
         detail::recordDebugOverlay(deviceContext, commandBuffer, swapchainResources.extent(),
             {uiRectPipeline, uiRectPipelineLayout, uiLinePipeline, uiLinePipelineLayout},
@@ -605,13 +599,9 @@ struct VulkanBackend::Impl final {
         if (deviceContext.device() == VK_NULL_HANDLE) {
             return;
         }
-        vkDestroyPipeline(deviceContext.device(), bloomPipeline, nullptr);
-        vkDestroyPipelineLayout(deviceContext.device(), bloomPipelineLayout, nullptr);
+        fxaaRequested = fxaaSupported = false;
+        postProcess.destroy(deviceContext.device());
         renderTargets.destroyOverlayPass(deviceContext);
-        bloom.destroy(deviceContext.device());
-        bloomPipeline = VK_NULL_HANDLE;
-        bloomPipelineLayout = VK_NULL_HANDLE;
-        triedBloom = false;
 
         directionalShadowsPrepared = false;
         directionalShadowsReady = false;
@@ -736,7 +726,7 @@ struct VulkanBackend::Impl final {
 
         if (!materialTextureOwnerInitialized) {
             if (!materialTextureOwner.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight,
-                                             deviceContext.materialSamplerAnisotropyEnabled())) {
+                                             deviceContext.materialSamplerAnisotropyEnabled(), requestedImageBytes)) {
                 core::logWarning("render", "Vulkan world frame descriptors could not be created");
                 destroySwapchainResources();
                 return false;
@@ -744,7 +734,10 @@ struct VulkanBackend::Impl final {
             materialTextureOwnerInitialized = true;
         }
         (void)directionalShadowMap.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight);
-        (void)createFullscreenPipeline();
+        fxaaSupported = swapchainResources.readableSceneColor() &&
+            SceneColorCopy::supports(deviceContext.physicalDevice(), swapchainResources.format(), true);
+        (void)detail::createFullscreenPipeline(pipelineBuildTarget(), detail::FullscreenPass::Sky,
+                                               VK_NULL_HANDLE, skyPipelineLayout, skyPipeline);
         (void)createWorldBoxPipeline();
         (void)detail::createContactShadowPipeline(pipelineBuildTarget(), contactShadowPipelineLayout, contactShadowPipeline);
         (void)detail::createWorldLinePipeline(pipelineBuildTarget(), worldLinePipelineLayout, worldLinePipeline);
@@ -820,10 +813,12 @@ VulkanBackend& VulkanBackend::operator=(VulkanBackend&& other) noexcept {
     return *this;
 }
 
-bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearColor) {
+bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearColor,
+                std::uint64_t materialImageBudgetBytes) {
     impl_->clearColor = clearColor;
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    impl_->requestedImageBytes = materialImageBudgetBytes;
     impl_->ownerWindow = &window;
     if (window.isHeadless()) {
         core::logWarning("render", "Vulkan backend skipped because the window is headless");
@@ -848,6 +843,7 @@ bool VulkanBackend::create(platform::Window& window, std::array<float, 4> clearC
     return true;
 #else
     (void)window;
+    (void)materialImageBudgetBytes;
     core::logWarning("render", "Vulkan backend was not compiled into NovaCore");
     return false;
 #endif
@@ -917,14 +913,8 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->meshStore.processDynamicMeshUpdates(impl_->currentFrame);
         impl_->prepareDirectionalShadows(frame);
         impl_->prepareMaterialTextures(frame);
-        if (frame.camera3D.enabled && frame.debugView == RenderDebugView::Lit && frame.bloomStrength > 0.0F && !impl_->triedBloom) {
-            impl_->triedBloom = true;
-            if (!(impl_->swapchainResources.readableSceneColor() && impl_->bloom.create(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->swapchainResources.format(),
-                      impl_->swapchainResources.extent(), kMaxFramesInFlight) && impl_->renderTargets.createOverlayPass(impl_->deviceContext, impl_->swapchainResources.format()) && impl_->createFullscreenPipeline(true))) {
-                impl_->bloom.destroy(impl_->deviceContext.device());
-                core::logWarning("render", "SDR bloom unavailable on this swapchain; continuing with the world pass");
-            }
-        }
+        impl_->postProcess.prepare(impl_->deviceContext, impl_->pipelineBuildTarget(), impl_->renderTargets,
+            impl_->swapchainResources.format(), impl_->swapchainResources.readableSceneColor(), kMaxFramesInFlight, frame);
         (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->deviceContext.graphicsQueue());
     }
 
@@ -1154,6 +1144,9 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.materialTexturesReady = impl_->materialTexturesReady;
     stats.residentMaterialImageCount = impl_->materialTextureOwner.residentImageCount();
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
+    stats.fxaaSupported = impl_->fxaaSupported;
+    stats.fxaaRequested = impl_->fxaaRequested;
+    stats.fxaaActive = impl_->postProcess.fxaaActive();
     stats.materialImageBudgetBytes = impl_->materialTextureOwner.imageBudgetBytes();
     stats.materialImageBudgetRejectCount = impl_->materialTextureOwner.imageBudgetRejectCount();
     stats.lastMaterialTextureDrawCount = impl_->lastMaterialTextureDrawCount;

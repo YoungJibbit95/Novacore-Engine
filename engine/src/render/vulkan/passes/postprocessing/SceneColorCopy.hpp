@@ -8,12 +8,13 @@
 namespace novacore::render {
 
 // Each in-flight command buffer owns its sampled scene copy until its fence.
-class VulkanBloom final {
+class SceneColorCopy final {
 public:
+    [[nodiscard]] static bool supports(VkPhysicalDevice physical, VkFormat format, bool fullResolution);
     bool create(VkPhysicalDevice physical, VkDevice device, VkFormat format, VkExtent2D fullExtent,
-                std::uint32_t frameSlots);
+                std::uint32_t frameSlots, bool fullResolution);
     void destroy(VkDevice device);
-    void downsample(VkCommandBuffer command, std::uint32_t slot, VkImage source, VkImageLayout sourceLayout) const;
+    void capture(VkCommandBuffer command, std::uint32_t slot, VkImage source, VkImageLayout sourceLayout) const;
     void composite(VkCommandBuffer command, std::uint32_t slot, VkPipeline pipeline, VkPipelineLayout layout,
                    float intensity, float threshold) const;
     VkDescriptorSetLayout descriptorLayout() const { return descriptorLayout_; }
@@ -29,8 +30,9 @@ private:
     VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkSampler sampler_ = VK_NULL_HANDLE;
-    VkExtent2D fullExtent_{}, quarterExtent_{};
+    VkExtent2D fullExtent_{}, sampleExtent_{};
     bool displayEncoded_ = false;
+    bool fullResolution_ = false;
 };
 
 } // namespace novacore::render

@@ -14,7 +14,7 @@ class VulkanMaterialTextures final {
     VulkanMaterialTextures();
     ~VulkanMaterialTextures();
     [[nodiscard]] bool create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots,
-                              bool samplerAnisotropyEnabled);
+                              bool samplerAnisotropyEnabled, std::uint64_t requestedImageBytes);
     // Call before backend teardown/recreation destroys any Vulkan resources.
     // Unconfirmed completion after bounded retries is terminal, never cleanup.
     void finishPendingUpload();

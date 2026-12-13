@@ -1,6 +1,7 @@
 #include "VulkanPipelineBuilders.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../VulkanShaderInterfaces.hpp"
+#include "../resources/CreateDeviceObject.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../../ShaderModule.hpp"
 #include "../../VulkanDiagnostics.hpp"
@@ -16,12 +17,15 @@
 
 namespace novacore::render::detail {
 
-[[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, bool forBloom, VkDescriptorSetLayout descriptor,
+[[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, FullscreenPass pass, VkDescriptorSetLayout descriptor,
     VkPipelineLayout& layout, VkPipeline& pipeline) {
+    const bool forBloom = pass == FullscreenPass::Bloom;
+    const bool sky = pass == FullscreenPass::Sky;
+    const char* shaderName = sky ? "sky.frag.spv" : forBloom ? "bloom.frag.spv" : "fxaa.frag.spv";
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
     const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "sky.vert.spv");
-    const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (forBloom ? "bloom.frag.spv" : "sky.frag.spv"));
+    const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / shaderName);
     if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
         build.skipPipelineCreate();
         core::logWarning("render", "Fullscreen pipeline skipped because shader binaries are missing");
@@ -119,7 +123,7 @@ namespace novacore::render::detail {
 
     VkPipelineDepthStencilStateCreateInfo depthStencil{};
     depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depthStencil.depthTestEnable = forBloom ? VK_FALSE : VK_TRUE;
+    depthStencil.depthTestEnable = sky ? VK_TRUE : VK_FALSE;
     depthStencil.depthWriteEnable = VK_FALSE;
     depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     depthStencil.depthBoundsTestEnable = VK_FALSE;
@@ -128,24 +132,25 @@ namespace novacore::render::detail {
     VkPushConstantRange pushConstantRange{};
     pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     pushConstantRange.offset = 0;
-    if (forBloom) pushConstantRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    pushConstantRange.size = forBloom ? 2U * sizeof(float) : static_cast<std::uint32_t>(sizeof(SkyPushConstants));
+    if (!sky) pushConstantRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    pushConstantRange.size = !sky ? 2U * sizeof(float) : static_cast<std::uint32_t>(sizeof(SkyPushConstants));
 
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
     pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipelineLayoutInfo.pushConstantRangeCount = 1;
     pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-    if (forBloom) {
+    if (!sky) {
         pipelineLayoutInfo.setLayoutCount = 1;
         pipelineLayoutInfo.pSetLayouts = &descriptor;
     }
-    if (!vkOk(vkCreatePipelineLayout(build.device(), &pipelineLayoutInfo, nullptr, &layout), "vkCreatePipelineLayout(fullscreen)")) {
+    if (!vkOk(createDeviceObject(build.device(), pipelineLayoutInfo, layout, vkCreatePipelineLayout), "vkCreatePipelineLayout(fullscreen)")) {
         vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
         vkDestroyShaderModule(build.device(), vertexShader, nullptr);
         build.finishPipelineCreate(false);
         return false;
     }
-    build.setObjectName(vulkanObjectHandle(layout), VK_OBJECT_TYPE_PIPELINE_LAYOUT, forBloom ? "NovaCore Bloom Layout" : "NovaCore Sky Layout");
+    build.setObjectName(vulkanObjectHandle(layout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
+        sky ? "NovaCore Sky Layout" : forBloom ? "NovaCore Bloom Layout" : "NovaCore FXAA Layout");
 
     VkGraphicsPipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -162,16 +167,20 @@ namespace novacore::render::detail {
     pipelineInfo.renderPass = build.renderPass;
     pipelineInfo.subpass = 0;
 
+    VkPipeline candidate = VK_NULL_HANDLE;
     const bool success = vkOk(
-        vkCreateGraphicsPipelines(build.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline),
+        vkCreateGraphicsPipelines(build.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &candidate),
         "vkCreateGraphicsPipelines(fullscreen)");
 
     vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
     vkDestroyShaderModule(build.device(), vertexShader, nullptr);
 
     if (success) {
-        build.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE, forBloom ? "NovaCore Bloom Pipeline" : "NovaCore Sky Pipeline");
-        core::logInfo("render", forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan sky graphics pipeline created");
+        pipeline = candidate;
+        build.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE,
+            sky ? "NovaCore Sky Pipeline" : forBloom ? "NovaCore Bloom Pipeline" : "NovaCore FXAA Pipeline");
+        core::logInfo("render",
+            sky ? "Vulkan sky graphics pipeline created" : forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan FXAA pipeline created");
     }
     build.finishPipelineCreate(success);
     return success;

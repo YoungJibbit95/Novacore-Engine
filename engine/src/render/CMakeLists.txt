@@ -1,6 +1,6 @@
 # NovaCore Render subsystem sources
 target_sources(novacore_engine PRIVATE
-    engine/src/render/VulkanBloom.cpp
+    engine/src/render/vulkan/passes/postprocessing/SceneColorCopy.cpp
     engine/src/render/Mesh.cpp
     engine/src/render/UiDrawData.cpp
     engine/src/render/VulkanDiagnostics.cpp
@@ -15,7 +15,7 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
     engine/src/render/vulkan/passes/mesh/MeshPass.cpp
     engine/src/render/vulkan/passes/world/WorldBoxPass.cpp
-    engine/src/render/vulkan/passes/postprocessing/BloomPass.cpp
+    engine/src/render/vulkan/passes/postprocessing/PostProcessPass.cpp
     engine/src/render/vulkan/passes/compute/SkinningPass.cpp
     engine/src/render/vulkan/passes/shadows/DirectionalShadowPass.cpp
     engine/src/render/vulkan/pipelines/SkinningPipeline.cpp
@@ -29,7 +29,7 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/resources/VulkanTransferCommands.cpp
     engine/src/render/vulkan/device/VulkanDeviceCapabilities.cpp
     engine/src/render/vulkan/device/VulkanDeviceContext.cpp
-    engine/src/render/vulkan/pipelines/SkyPipelines.cpp
+    engine/src/render/vulkan/pipelines/FullscreenPipelines.cpp
     engine/src/render/vulkan/pipelines/ShadowPipelines.cpp
     engine/src/render/vulkan/pipelines/WorldGeometryPipelines.cpp
     engine/src/render/vulkan/pipelines/MeshPipelines.cpp

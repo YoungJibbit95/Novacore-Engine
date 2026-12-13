@@ -32,6 +32,12 @@ inline void packMetallicRoughness(std::vector<std::uint8_t>& rgba) {
     return std::clamp(deviceLimit, 1.0F, 4.0F);
 }
 
+[[nodiscard]] constexpr std::uint64_t materialImageLimit(std::uint64_t largestLocalHeap,
+                                                         std::uint64_t requestedBytes) {
+    constexpr std::uint64_t automatic = 1024ULL * 1024 * 1024;
+    return std::min(requestedBytes == 0 ? automatic : requestedBytes, largestLocalHeap / 4);
+}
+
 struct MaterialImageBudget final {
     std::uint64_t limit = 0;
     std::uint64_t used = 0;
