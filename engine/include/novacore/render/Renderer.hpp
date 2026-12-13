@@ -172,6 +172,11 @@ struct RenderBackendFrameStats final {
     bool fxaaRequested = false; // Last frame opted in, even if execution fell back.
     bool fxaaActive = false; // True when the last recorded world pass actually ran the filter.
     std::size_t lastAtmosphericParticleCount = 0; // Billboard instances in the last recorded world pass.
+    // Available device cap and startup policy cap. 1x means ordinary filtering.
+    float materialAnisotropySupported = 1.0F;
+    float materialAnisotropyEnabled = 1.0F;
+    // Recorded textured draws binding at least one anisotropic material sampler.
+    std::size_t lastMaterialAnisotropicDrawCount = 0;
 };
 
 struct MeshResourceView final {
@@ -206,6 +211,7 @@ struct DebugText final {
 };
 
 #define NOVACORE_RENDER_HAS_MATERIAL_IMAGE_BUDGET 1
+#define NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY 1
 struct RendererCreateInfo final {
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};
     bool preferVulkan = false;
@@ -214,6 +220,9 @@ struct RendererCreateInfo final {
     // 0 selects 1 GiB. Vulkan limits either choice to one quarter of the
     // largest device-local heap. The actual cap is in RenderBackendFrameStats.
     std::uint64_t materialImageBudgetBytes = 0;
+    // Startup cap for mipmapped trilinear material maps. 1 disables anisotropy.
+    // Choose 1, 4, 8 or 16. Invalid requests revert to 4 before device clamping.
+    std::uint32_t materialAnisotropy = 4;
 };
 
 // Public material-frame support for coloured illumination and bounded local emitters.

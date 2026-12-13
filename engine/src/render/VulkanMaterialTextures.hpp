@@ -11,10 +11,15 @@ namespace novacore::render {
 class VulkanMaterialTextures final {
   public:
     struct Asset;
+    struct MapUsage {
+        bool textured = false;
+        bool fallback = true;
+        bool anisotropic = false;
+    };
     VulkanMaterialTextures();
     ~VulkanMaterialTextures();
     [[nodiscard]] bool create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots,
-                              bool samplerAnisotropyEnabled, std::uint64_t requestedImageBytes);
+                              bool samplerAnisotropyEnabled, const RendererCreateInfo& info);
     // Call before backend teardown/recreation destroys any Vulkan resources.
     // Unconfirmed completion after bounded retries is terminal, never cleanup.
     void finishPendingUpload();
@@ -33,8 +38,9 @@ class VulkanMaterialTextures final {
                    RenderMeshLayer layer, bool skyPanorama = false) const;
     void bind(VkCommandBuffer command, VkPipelineLayout pipeline, const Asset& asset, int material,
               std::uint32_t slot, RenderMeshLayer layer, bool skyPanorama) const;
-    [[nodiscard]] bool hasTextures(const Asset& asset, int material) const;
-    [[nodiscard]] bool usesFallback(const Asset& asset, int material) const;
+    [[nodiscard]] MapUsage mapUsage(const Asset& asset, int material) const;
+    [[nodiscard]] float anisotropySupported() const;
+    [[nodiscard]] float anisotropyEnabled() const;
     [[nodiscard]] std::size_t residentImageCount() const;
     [[nodiscard]] std::uint64_t residentImageBytes() const;
     [[nodiscard]] std::uint64_t imageBudgetBytes() const;

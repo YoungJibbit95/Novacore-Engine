@@ -83,20 +83,38 @@ void testDecode(const std::vector<std::uint8_t>& png, const std::vector<std::uin
 void testMaterialUniformsAndBudget(const std::vector<std::uint8_t>& png) {
     namespace detail = novacore::render::detail;
     assets::GltfSamplerData sampler{};
-    expect(detail::materialSamplerAnisotropy(sampler, 8, 16.0F) == 4.0F &&
-               detail::materialSamplerAnisotropy(sampler, 8, 2.0F) == 2.0F,
-           "trilinear material samplers use the device limit up to the 4x budget");
-    expect(detail::materialSamplerAnisotropy(sampler, 1, 16.0F) == 1.0F &&
-               detail::materialSamplerAnisotropy(sampler, 8, 1.0F) == 1.0F &&
-               detail::materialSamplerAnisotropy(sampler, 8, std::numeric_limits<float>::infinity()) == 1.0F,
-           "single-level images or missing anisotropy support retain ordinary filtering");
+    const auto defaultTier = novacore::render::RendererCreateInfo{}.materialAnisotropy;
+    expect(defaultTier == 4 && detail::materialAnisotropyPolicy(true, 16.F, defaultTier).forSampler(sampler, 8) == 4.F &&
+               detail::materialAnisotropyPolicy(true, 2.F, defaultTier).forSampler(sampler, 8) == 2.F,
+           "trilinear material samplers still use the device limit up to 4x by default");
+    for (const auto tier : {1U, 4U, 8U, 16U}) {
+        const auto policy = detail::materialAnisotropyPolicy(true, 16.F, tier);
+        expect(policy.supported == 16.F && policy.enabled == static_cast<float>(tier) &&
+                   policy.forSampler(sampler, 8) == policy.enabled,
+               "supported, enabled and trilinear filtering reflect the requested tier");
+    }
+    for (const auto tier : {0U, 2U, 9U, 17U, std::numeric_limits<std::uint32_t>::max()}) {
+        expect(detail::materialAnisotropyPolicy(true, 16.F, tier).enabled == 4.F,
+               "invalid requests use the established default");
+    }
+    for (const float limit : {-1.F, 0.F, 1.F, std::numeric_limits<float>::infinity(),
+                              std::numeric_limits<float>::quiet_NaN()}) {
+        const auto policy = detail::materialAnisotropyPolicy(true, limit, 16);
+        expect(policy.supported == 1.F && policy.enabled == 1.F && policy.forSampler(sampler, 8) == 1.F,
+               "invalid or absent device anisotropy stays disabled");
+    }
+    const auto unavailable = detail::materialAnisotropyPolicy(false, 16.F, 16);
+    const auto high = detail::materialAnisotropyPolicy(true, 7.5F, 16);
+    expect(unavailable.supported == 1.F && unavailable.enabled == 1.F && high.enabled == 7.5F &&
+               high.forSampler(sampler, 8) == 7.5F && high.forSampler(sampler, 1) == 1.F,
+           "feature negotiation, fractional device limits and single-level images constrain filtering");
     sampler.magFilter = 9728;
-    expect(detail::materialSamplerAnisotropy(sampler, 8, 16.0F) == 1.0F,
+    expect(high.forSampler(sampler, 8) == 1.0F,
            "intentional nearest magnification keeps nearest texels");
     sampler.magFilter = 9729;
     for (const int minFilter : {9728, 9729, 9984, 9985, 9986}) {
         sampler.minFilter = minFilter;
-        expect(detail::materialSamplerAnisotropy(sampler, 8, 16.0F) == 1.0F,
+        expect(high.forSampler(sampler, 8) == 1.0F,
                "authored nearest or mipless minification is preserved");
     }
 

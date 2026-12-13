@@ -123,8 +123,7 @@ struct VulkanMaterialTextures::Asset final {
     std::unique_ptr<TextureBuffer> uniforms;
     std::vector<std::vector<VkDescriptorSet>> sets;
     std::vector<std::shared_ptr<TextureImage>> images;
-    std::vector<bool> textured;
-    std::vector<bool> fallback;
+    std::vector<MapUsage> usage;
     ~Asset() {
         if (pool) {
             vkDestroyDescriptorPool(device, pool, nullptr);
@@ -150,8 +149,13 @@ struct VulkanMaterialTextures::Impl final {
     std::vector<std::unique_ptr<TextureBuffer>> frames;
     std::array<std::shared_ptr<TextureImage>, 4> defaults;
     std::vector<std::weak_ptr<TextureImage>> cache;
-    std::map<std::array<int, 5>, VkSampler> samplers;
-    float materialAnisotropyLimit = 1.0F;
+    struct MaterialSampler {
+        VkSampler handle{};
+        bool anisotropic = false;
+    };
+    // The policy is fixed for the lifetime of this sampler cache and its descriptors.
+    std::map<std::array<int, 5>, MaterialSampler> samplers;
+    detail::MaterialAnisotropyPolicy anisotropy{};
     bool attemptedCore = false;
     bool ready = false;
     bool loggedOutputFormat = false;
@@ -571,9 +575,9 @@ struct VulkanMaterialTextures::Impl final {
                                     " shared_image_bytes=" + std::to_string(budget->used));
     }
 
-    VkSampler sampler(const assets::GltfSamplerData& source, std::uint32_t levels) {
+    MaterialSampler sampler(const assets::GltfSamplerData& source, std::uint32_t levels) {
         if (!validSampler(source)) {
-            return VK_NULL_HANDLE;
+            return {};
         }
         const std::array key{source.magFilter, source.minFilter, source.wrapS, source.wrapT, static_cast<int>(levels)};
         if (const auto it = samplers.find(key); it != samplers.end()) {
@@ -591,12 +595,13 @@ struct VulkanMaterialTextures::Impl final {
         info.addressModeV = addressMode(source.wrapT);
         info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         info.maxLod = detail::materialSamplerUsesMips(source) ? static_cast<float>(levels - 1) : 0;
-        info.maxAnisotropy = detail::materialSamplerAnisotropy(source, levels, materialAnisotropyLimit);
+        info.maxAnisotropy = anisotropy.forSampler(source, levels);
         info.anisotropyEnable = info.maxAnisotropy > 1.0F ? VK_TRUE : VK_FALSE;
-        VkSampler result{};
-        if (vkCreateSampler(device, &info, nullptr, &result) != VK_SUCCESS) {
-            return VK_NULL_HANDLE;
+        MaterialSampler result{};
+        if (vkCreateSampler(device, &info, nullptr, &result.handle) != VK_SUCCESS) {
+            return {};
         }
+        result.anisotropic = info.anisotropyEnable == VK_TRUE;
         samplers.emplace(key, result);
         return result;
     }
@@ -733,13 +738,14 @@ struct VulkanMaterialTextures::Impl final {
 VulkanMaterialTextures::VulkanMaterialTextures() : impl_(std::make_unique<Impl>()) {}
 VulkanMaterialTextures::~VulkanMaterialTextures() = default;
 bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots,
-                                    bool samplerAnisotropyEnabled, std::uint64_t requestedImageBytes) {
+                                    bool samplerAnisotropyEnabled, const RendererCreateInfo& info) {
     impl_->physical = physical;
     impl_->device = device;
     impl_->slotCount = slots;
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physical, &properties);
-    impl_->materialAnisotropyLimit = samplerAnisotropyEnabled ? properties.limits.maxSamplerAnisotropy : 1.0F;
+    impl_->anisotropy = detail::materialAnisotropyPolicy(samplerAnisotropyEnabled,
+        properties.limits.maxSamplerAnisotropy, info.materialAnisotropy);
     const auto alignment = std::max<VkDeviceSize>(1, properties.limits.minUniformBufferOffsetAlignment);
     impl_->materialStride = (sizeof(detail::MaterialTextureUniforms) + alignment - 1) / alignment * alignment;
     impl_->cameraStride = static_cast<std::uint32_t>(
@@ -753,13 +759,13 @@ bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, 
         }
     }
     impl_->budget = std::make_shared<detail::MaterialImageBudget>();
-    impl_->budget->limit = detail::materialImageLimit(largestLocalHeap, requestedImageBytes);
+    impl_->budget->limit = detail::materialImageLimit(largestLocalHeap, info.materialImageBudgetBytes);
     if (!impl_->createFrames()) {
         shutdown();
         return false;
     }
     core::logInfo("render", "Material trilinear sampler anisotropy cap: " +
-        std::to_string(detail::materialSamplerAnisotropy({}, 2, impl_->materialAnisotropyLimit)) + "x");
+        std::to_string(impl_->anisotropy.enabled) + "x (device " + std::to_string(impl_->anisotropy.supported) + "x)");
     return true;
 }
 void VulkanMaterialTextures::finishPendingUpload() {
@@ -806,7 +812,7 @@ void VulkanMaterialTextures::shutdown() {
     }
     impl_->frames.clear();
     for (const auto& [_, sampler] : impl_->samplers) {
-        vkDestroySampler(impl_->device, sampler, nullptr);
+        vkDestroySampler(impl_->device, sampler.handle, nullptr);
     }
     if (impl_->layout) {
         vkDestroyDescriptorSetLayout(impl_->device, impl_->layout, nullptr);
@@ -903,8 +909,7 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
     auto result = std::make_shared<Asset>();
     result->device = impl_->device;
     result->sets.resize(count);
-    result->textured.resize(count, false);
-    result->fallback.resize(count, true);
+    result->usage.resize(count);
     result->uniforms = impl_->buffer(impl_->materialStride * count, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (!result->uniforms) {
         return {};
@@ -936,7 +941,7 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
             impl_->defaults[0], impl_->defaults[1], impl_->defaults[2], impl_->defaults[3], impl_->defaults[1]};
         std::array<VkSampler, materialTextureCount> samplers{};
         for (auto& sampler : samplers) {
-            sampler = impl_->sampler({}, 1);
+            sampler = impl_->sampler({}, 1).handle;
             if (!sampler) {
                 return {};
             }
@@ -1000,22 +1005,23 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
                     if (impl_->pendingUpload) {
                         return {}; // Roll back descriptors; keep the submitted upload alive in Impl.
                     }
-                    const auto sampler = image ? impl_->sampler(texture->sampler, image->mipLevels) : VK_NULL_HANDLE;
-                    if (!image || !sampler) {
+                    const auto sampler = image ? impl_->sampler(texture->sampler, image->mipLevels) : Impl::MaterialSampler{};
+                    if (!sampler.handle) {
                         failed = true;
                         continue;
                     }
                     images[slot] = image;
-                    samplers[slot] = sampler;
+                    samplers[slot] = sampler.handle;
                     if (slot == detail::materialOcclusionSlot) {
                         constants.occlusion = {source.occlusionStrength, static_cast<float>(occlusionSource),
                                                static_cast<float>(source.occlusionTexCoord), source.baseColorTiling};
                     } else {
                         constants.mapEnabled[slot] = 1;
                     }
-                    result->textured[material] = true;
+                    result->usage[material].textured = true;
+                    result->usage[material].anisotropic |= sampler.anisotropic;
                 }
-                result->fallback[material] = failed || unsupportedOcclusion || !requested;
+                result->usage[material].fallback = failed || unsupportedOcclusion || !requested;
                 if (failed) {
                     core::logWarning("render", "glTF material " + std::to_string(material) +
                                                    " has an unavailable image/sampler; explicit per-map fallback");
@@ -1084,12 +1090,11 @@ void VulkanMaterialTextures::bind(VkCommandBuffer command, VkPipelineLayout pipe
     const auto cameraOffset = impl_->frameOffset(layer, skyPanorama);
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline, 1, 1, &descriptor, 1, &cameraOffset);
 }
-bool VulkanMaterialTextures::hasTextures(const Asset& asset, int material) const {
-    return asset.textured[asset.index(material)];
+VulkanMaterialTextures::MapUsage VulkanMaterialTextures::mapUsage(const Asset& asset, int material) const {
+    return asset.usage[asset.index(material)];
 }
-bool VulkanMaterialTextures::usesFallback(const Asset& asset, int material) const {
-    return asset.fallback[asset.index(material)];
-}
+float VulkanMaterialTextures::anisotropySupported() const { return impl_->anisotropy.supported; }
+float VulkanMaterialTextures::anisotropyEnabled() const { return impl_->anisotropy.enabled; }
 std::size_t VulkanMaterialTextures::residentImageCount() const {
     return impl_->budget ? impl_->budget->cachedImages : 0;
 }

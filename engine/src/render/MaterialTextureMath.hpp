@@ -19,17 +19,25 @@ inline void packMetallicRoughness(std::vector<std::uint8_t>& rgba) {
     rgba.resize(2 * texels);
 }
 
-[[nodiscard]] inline float materialSamplerAnisotropy(const assets::GltfSamplerData& source,
-                                                       std::uint32_t mipLevels, float deviceLimit) {
-    // Only extend the authored trilinear mode. Nearest texels, nearest mip
-    // transitions and mipless lookups retain the asset's sampling behavior.
-    constexpr int linear = 9729;
-    constexpr int linearMipmapLinear = 9987;
-    if (mipLevels <= 1 || source.magFilter != linear || source.minFilter != linearMipmapLinear ||
-        !std::isfinite(deviceLimit)) {
-        return 1.0F;
+struct MaterialAnisotropyPolicy final {
+    float supported = 1.F;
+    float enabled = 1.F;
+
+    [[nodiscard]] float forSampler(const assets::GltfSamplerData& source, std::uint32_t mipLevels) const {
+        // Nearest texels, nearest mip transitions and mipless lookups keep authored filtering.
+        constexpr int linear = 9729;
+        constexpr int linearMipmapLinear = 9987;
+        return mipLevels > 1 && source.magFilter == linear && source.minFilter == linearMipmapLinear ? enabled : 1.F;
     }
-    return std::clamp(deviceLimit, 1.0F, 4.0F);
+};
+
+[[nodiscard]] inline MaterialAnisotropyPolicy materialAnisotropyPolicy(bool deviceFeature, float deviceLimit,
+                                                                      std::uint32_t requested) {
+    if (!deviceFeature || !std::isfinite(deviceLimit) || deviceLimit <= 1.F) return {};
+    if (requested != 1 && requested != 4 && requested != 8 && requested != 16) {
+        requested = RendererCreateInfo{}.materialAnisotropy;
+    }
+    return {deviceLimit, std::min(deviceLimit, static_cast<float>(requested))};
 }
 
 [[nodiscard]] constexpr std::uint64_t materialImageLimit(std::uint64_t largestLocalHeap,

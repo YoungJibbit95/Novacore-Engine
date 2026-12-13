@@ -28,11 +28,15 @@ struct MeshPassResources {
     const VulkanMaterialTextures& textures;
     const VulkanDirectionalShadowMap& shadows;
 };
+struct MaterialDrawCounts {
+    std::size_t textured = 0;
+    std::size_t fallback = 0;
+    std::size_t anisotropic = 0;
+};
 struct MeshPassDiagnostics {
     WorldMeshVisibilityStats& visibility;
     std::size_t& environmentDraws;
-    std::size_t& texturedDraws;
-    std::size_t& fallbackDraws;
+    MaterialDrawCounts& materials;
     bool& loggedInvalidTransform;
     bool& loggedTexturedViewModel;
 };

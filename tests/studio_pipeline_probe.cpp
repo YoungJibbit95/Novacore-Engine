@@ -1,5 +1,6 @@
 #include "novacore/render/Renderer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <memory>
@@ -10,8 +11,13 @@ using namespace novacore;
 int main() {
     platform::Window window;
     render::Renderer renderer;
+    render::RendererCreateInfo settings{.preferVulkan = true, .requireVulkan = true};
+    // The pixel replay also compiles this probe against the previous engine.
+#if defined(NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY)
+    settings.materialAnisotropy = 16;
+#endif
     if (!window.create({"Studio pipeline fixture", 640, 360, true}) || window.isHeadless() ||
-        !renderer.create(window, {.preferVulkan = true, .requireVulkan = true}) ||
+        !renderer.create(window, settings) ||
         renderer.backendName() != "vulkan-world" || !renderer.supportsGpuSkinning()) return 1;
 
     assets::GltfMeshData source;
@@ -30,11 +36,11 @@ int main() {
     source.textures.emplace_back().imageIndex = 0;
     auto& png = source.images.emplace_back();
     png.mimeType = "image/png";
-    // Original 1x1 opaque sRGB texel (64,128,224).
+    // Repeat the original opaque sRGB texel (64,128,224) over a 2x2 image to exercise mip filtering.
     png.encodedBytes = std::make_shared<const std::vector<std::uint8_t>>(std::initializer_list<std::uint8_t>{
-        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,
-        0,0,0,13,73,68,65,84,120,156,99,112,104,120,240,31,0,5,68,2,160,94,247,108,101,0,0,0,0,
-        73,69,78,68,174,66,96,130});
+        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,
+        0,0,0,17,73,68,65,84,120,156,99,112,104,120,240,31,132,25,96,12,0,89,52,10,125,155,17,159,
+        193,0,0,0,0,73,69,78,68,174,66,96,130});
 
     const auto mesh = renderer.registerMeshResource("inspection-triangle", source, render::MeshResourceUsage::DynamicVertices);
     if (!mesh.isValid()) return 2;
@@ -90,6 +96,12 @@ int main() {
         dispatched = dispatched || (current.lastGpuSkinningDispatchCount > 0 && current.lastGpuSkinnedVertexCount == 3);
         if (index % 4 == 3) {
             const auto stats = renderer.backendFrameStats();
+#if defined(NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY)
+            const auto enabled = std::min(stats.materialAnisotropySupported, 16.F);
+            const auto expected = frame.materialTexturesEnabled && enabled > 1.F ? stats.lastMaterialTextureDrawCount : 0U;
+            if (stats.materialAnisotropySupported < 1.F || stats.materialAnisotropyEnabled != enabled ||
+                stats.lastMaterialAnisotropicDrawCount != expected) return 7;
+#endif
             std::cout << index << ' ' << static_cast<int>(frame.debugView) << ' '
                       << stats.lastMaterialTextureDrawCount << ' ' << stats.lastWorldBoxCount << '\n';
             if (!stats.swapchainReady || !stats.lastWorldBoxCount || stats.lastWorldMeshCount != 2 || stats.worldMeshVisibility.indexedDraws == 0 ||
