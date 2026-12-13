@@ -14,7 +14,7 @@
 
 ## Current standalone executable
 
-The inspected [server entry point](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/server/src/main.cpp) constructs `ServerWorld` and ticks it from an application delegate. The standalone process uses 60 Hz fixed ticks and exits after 120 frames unless `--forever` is supplied.
+The [server entry point](../../server/src/main.cpp) advances `ServerWorld` at 60 Hz using the headless application loop. By default it exits after 120 world ticks. Pass `--ticks N` to select a positive tick count. The shutdown log reports the number of completed world ticks.
 
 ```powershell
 cmake --preset windows-vs2022-no-deps
@@ -22,7 +22,7 @@ cmake --build --preset windows-vs2022-no-deps --target novacore_server
 .\build\windows-vs2022-no-deps\Debug\novacore_server.exe
 ```
 
-Use `--forever` only for an intentional long-running runtime check; stop the process when done.
+Use `--forever` for a continuous run. Press Ctrl+C to request a clean shutdown.
 
 > [!IMPORTANT]
 > `ServerConfig` and `ServerWorld` in [Server.hpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/include/novacore/net/Server.hpp) are a foundation, not a complete authoritative match host. The inspected class tracks configuration/ticks; do not infer a listening, authenticated, playable network service from the configured port or player capacity.
