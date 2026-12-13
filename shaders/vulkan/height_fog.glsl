@@ -24,7 +24,7 @@ vec4 heightFog(vec3 position, vec3 toSun) {
                                  : (1.0 - exp(-slope)) / slope;
     float opticalDepth = density * (distance - start) * exp(max(beginExponent, endExponent)) * integral;
     float sunVisibility = 1.0;
-    if (material_frame.solar_atmosphere.x >= 0.0) {
+    if (material_frame.inspection.y != 0u && material_frame.solar_atmosphere.x >= 0.0) {
         float lengthInFog = distance - start;
         if (lengthInFog <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
         opticalDepth *= driftingFog(material_frame.eye.xyz + direction * start,

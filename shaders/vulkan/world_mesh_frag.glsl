@@ -65,12 +65,13 @@ void main() {
         uv_base = panoramaUv(uv_base);
         uv_emissive = material.uv_sets.x == material.uv_sets.w ? uv_base : panoramaUv(uv_emissive);
     }
+    float geometricY = normal.y;
     float mapVariance;
     normal = materialNormal(v_world_position, normal, uv_normal, mapVariance);
     // The flag is constant over the entire draw. Evaluate derivatives before
     // the normal-dependent slope mask so edge pixels have valid footprints.
     if (v_material_response.x > 0.5) {
-        normal = rippleSurfaceNormal(normal, v_world_position.xz, v_material_response.y, mapVariance);
+        normal = rippleSurfaceNormal(normal, geometricY, v_world_position.xz, v_material_response.y, mapVariance);
     }
     float sampledOcclusion = 1.0;
     if (material.enabled_maps.y > 0.5) {

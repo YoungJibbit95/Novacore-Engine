@@ -239,6 +239,11 @@ int main() {
     expect(localFrame.fogColorDensity[3] == .015F && localFrame.fogHeightStartPhase[2] == 7.F &&
            frame.fogColorDensity[3] == 0.F && frame.panorama[3] == 0.F,
            "height fog uses the requested world parameters while default frames have no fog or panorama motion");
+    expect(localFrame.inspection[1] == 0, "ordinary height fog has no additional shadow samples");
+    lighting.heightFog.solarScattering = true;
+    detail::setMaterialFrameLights(localFrame, lighting);
+    expect(localFrame.inspection[1] == 1 && localFrame.inspection[0] == 0,
+           "solar fog can be enabled without changing material inspection");
     expect(localFrame.parameters[3] == 1 && localFrame.positionRadius[0][3] == 6.F &&
            localFrame.pointRadiance[0][1] == 16.F && frame.parameters[3] == 0,
            "local lights pack only finite active entries and default frames have no local cost");

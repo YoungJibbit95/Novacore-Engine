@@ -233,6 +233,10 @@ struct RenderHeightFog final {
     float heightFalloff = 0;
     float startDistance = 0;
     float anisotropy = 0.3F;
+#define NOVACORE_RENDER_HAS_SOLAR_FOG 1
+    // Opt in to drifting mist and up to six shadow gathers per fogged world
+    // fragment. Also requires a solar sky and nonzero height fog density.
+    bool solarScattering = false;
 };
 
 struct RenderWorldLighting final {

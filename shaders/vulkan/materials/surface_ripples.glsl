@@ -14,7 +14,7 @@ vec2 rippleSlope(vec2 p, float timePhase, vec4 kx, vec4 kz, vec4 cycles,
     return vec2(dot(kx, gradient), dot(kz, gradient));
 }
 
-vec3 rippleSurfaceNormal(vec3 normal, vec2 worldXZ, float timePhase, inout float mapVariance) {
+vec3 rippleSurfaceNormal(vec3 normal, float geometricY, vec2 worldXZ, float timePhase, inout float mapVariance) {
     float variance = 0.0;
     vec2 slope = rippleSlope(worldXZ, timePhase,
         vec4(3.2, 6.9, -5.3, 14.6), vec4(1.3, -3.4, 10.1, 8.7),
@@ -24,7 +24,7 @@ vec3 rippleSurfaceNormal(vec3 normal, vec2 worldXZ, float timePhase, inout float
         vec4(82, 95, 111, 134), vec4(0.00086, 0.00046, 0.00032, 0.00017), vec4(3.5, 0.7, 5.3, 2.6), variance);
     // Preserve authored side walls and undersides. Retain the normal map
     // detail by applying the perturbation in the existing tangent plane.
-    float mask = smoothstep(0.48, 0.88, normal.y);
+    float mask = smoothstep(0.48, 0.88, geometricY);
     vec3 tilt = vec3(slope.x, 0.0, slope.y);
     mapVariance += variance * mask * mask;
     return normalize(normal - mask * (tilt - normal * dot(tilt, normal)));
