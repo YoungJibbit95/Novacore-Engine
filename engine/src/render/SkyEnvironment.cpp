@@ -94,7 +94,10 @@ std::optional<SkyRadianceSnapshot> skyRadianceSnapshot(const RenderSky& sky) {
         result.horizon[i] = sky.horizonColor[i];
         result.ground[i] = sky.groundColor[i];
     }
-    for (const auto value : {sky.horizonHeight, sky.gradientPower, sky.exposure, sky.hazeStrength, sky.cloudStrength}) {
+    // Moving clouds and directional scatter are evaluated on reflected rays
+    // after prefiltering. Keep time, key light and dynamic cover out of the bake.
+    const float bakedClouds = sky.solarAtmosphere ? 0.0F : sky.cloudStrength;
+    for (const auto value : {sky.horizonHeight, sky.gradientPower, sky.exposure, sky.hazeStrength, bakedClouds}) {
         if (!std::isfinite(value)) {
             return std::nullopt;
         }
@@ -103,9 +106,7 @@ std::optional<SkyRadianceSnapshot> skyRadianceSnapshot(const RenderSky& sky) {
     result.gradientPower = std::clamp(sky.gradientPower, .2F, 5.0F);
     result.exposure = std::clamp(sky.exposure, 0.0F, 4.0F);
     result.haze = std::clamp(sky.hazeStrength, 0.0F, 1.0F);
-    // Moving clouds and directional scatter are evaluated on reflected rays
-    // after prefiltering. Keep time, key light and dynamic cover out of the bake.
-    result.clouds = sky.solarAtmosphere ? 0.0F : std::clamp(sky.cloudStrength, 0.0F, 1.0F);
+    result.clouds = std::clamp(bakedClouds, 0.0F, 1.0F);
     return result;
 }
 Vec3 skyRadiance(const SkyRadianceSnapshot& sky, Vec3 ray) {

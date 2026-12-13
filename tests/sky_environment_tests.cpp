@@ -52,6 +52,12 @@ void testSolarAtmosphere() {
     sky.cloudStrength = .25F;
     sky.cloudSeconds = 110;
     expect(detail::skyRadianceSnapshot(sky) == source, "cloud motion and cover changes cannot trigger a new IBL bake");
+    sky.cloudStrength = std::numeric_limits<float>::quiet_NaN();
+    expect(detail::solarAtmosphereParameters(sky)[1] == 0 && detail::skyRadianceSnapshot(sky) == source,
+           "invalid dynamic cover clears visible clouds without invalidating the cloud-free reflection bake");
+    auto legacySky = sky;
+    legacySky.solarAtmosphere = false;
+    expect(!detail::skyRadianceSnapshot(legacySky), "legacy baked cloud cover must remain finite");
     sky.hazeStrength = -1;
     sky.cloudStrength = 2;
     sky.sunIntensity = sky.sunAngularRadiusDegrees = std::numeric_limits<float>::quiet_NaN();
