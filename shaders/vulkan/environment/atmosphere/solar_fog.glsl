@@ -17,7 +17,9 @@ float driftingFog(vec3 origin, vec3 segment, float seconds) {
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
 float fogShaftVisibility(vec3 direction, float start, float lengthInFog, float densityChange, float depth) {
     float radius = shadow.camera_position_distance.w;
-    if (shadow.parameters.w < 0.5 || radius <= start) return 1.0;
+    // This variant always binds the shadow map. parameters.w controls the
+    // receiving surface only. Air in front of it uses the same visibility.
+    if (radius <= start) return 1.0;
     float covered = min(lengthInFog, radius - start);
     float coverage = covered / lengthInFog;
     // The light projection is orthographic. Transform the ray once, then
