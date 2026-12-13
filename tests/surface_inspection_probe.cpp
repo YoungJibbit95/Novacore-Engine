@@ -3,11 +3,18 @@
 #include <array>
 #include <iostream>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 using namespace novacore;
 
-int main() {
+int main(int argc, [[maybe_unused]] char** argv) {
+    // Keep the default replay identical when this fixture is built against the previous SDK.
+    bool pbr = false;
+#if defined(NOVACORE_RENDER_HAS_PBR_INSPECTION)
+    pbr = argc == 2 && std::string_view(argv[1]) == "--pbr";
+#endif
+    if (argc != 1 && !pbr) return 5;
     platform::Window window;
     render::Renderer renderer;
     if (!window.create({"Surface inspection fixture", 640, 360, true}) ||
@@ -22,6 +29,14 @@ int main() {
     triangle.indices = {0, 1, 2};
     auto& material = source.materials.emplace_back();
     material.baseColorTextureIndex = 0;
+    if (pbr) {
+        // The same texel is also sampled as linear ORM data in this fixture.
+        material.metallicRoughnessTextureIndex = 0;
+        material.occlusionTextureIndex = 0;
+        material.roughnessFactor = 0.5F;
+        material.metallicFactor = 0.75F;
+        material.occlusionStrength = 0.5F;
+    }
     material.emissiveFactor = {1.0F, 0.10F, 0.15F};
     source.textures.emplace_back().imageIndex = 0;
     auto& png = source.images.emplace_back();
@@ -44,11 +59,14 @@ int main() {
     draw.color = {1, 1, 1, 1};
     frame.debugRects.push_back({12, 12, 32, 16, {1, 0, 1, 1}});
     using enum render::RenderDebugView;
-    constexpr std::array phases{Lit, Lit, WorldNormals, BaseColor, Lit, BaseColor, WorldNormals, Lit};
+    std::array phases{Lit, Lit, WorldNormals, BaseColor, Lit, BaseColor, WorldNormals, Lit};
+#if defined(NOVACORE_RENDER_HAS_PBR_INSPECTION)
+    if (pbr) phases = {Lit, Roughness, Metallic, Occlusion, Lit, Roughness, Metallic, Occlusion};
+#endif
     for (std::size_t index = 0; index < phases.size() * 4; ++index) {
         const auto phase = index / 4;
         frame.debugView = phases[phase];
-        frame.materialTexturesEnabled = phase != 5 && phase != 6;
+        frame.materialTexturesEnabled = pbr ? phase < 5 : phase != 5 && phase != 6;
         frame.directionalShadows.enabled = frame.materialTexturesEnabled;
         renderer.beginFrame(frame);
         renderer.endFrame();

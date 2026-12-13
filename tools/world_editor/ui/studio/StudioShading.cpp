@@ -86,10 +86,22 @@ namespace {
 using View = render::RenderDebugView;
 using Quality = StudioPreviewQuality;
 
-constexpr struct ViewOption { View value; const char* label; const char* id; } views[] = {
-    {View::Lit, "Lit", "render-view-lit"},
-    {View::BaseColor, "Base color", "render-view-base-color"},
-    {View::WorldNormals, "World normals", "render-view-normals"}
+constexpr struct ViewOption { View value; const char* label; const char* id; const char* description; } views[] = {
+    {View::Lit, "Lit", "render-view-lit", "Preview the scene with the selected lighting and effects."},
+    {View::BaseColor, "Base color", "render-view-base-color", "Surface color before lighting and emission."},
+    {View::WorldNormals, "World normals", "render-view-normals", "World-space normals including active normal maps."},
+    {View::Roughness, "Roughness", "render-view-roughness",
+        "Darker surfaces are smoother. White is fully rough.\n"
+        "Perceptual roughness includes the green channel and normal filtering (minimum 0.04).\n"
+        "Meshes without maps use the roughness factor. Boxes appear white."},
+    {View::Metallic, "Metallic", "render-view-metallic",
+        "Black is nonmetallic. White is fully metallic.\n"
+        "The blue channel scales the metallic factor. Without a map only the factor applies.\n"
+        "Boxes appear black."},
+    {View::Occlusion, "Occlusion", "render-view-occlusion",
+        "Darker surfaces receive less indirect light. White means unoccluded.\n"
+        "The red channel is blended with white using the material's occlusion strength.\n"
+        "Surfaces without an occlusion map appear white."}
 };
 constexpr struct QualityOption { Quality value; const char* label; const char* id; const char* description; } qualities[] = {
     {Quality::Fast, "Fast", "render-quality-fast", "Material maps with the basic editor lighting."},
@@ -97,9 +109,9 @@ constexpr struct QualityOption { Quality value; const char* label; const char* i
     {Quality::Detail, "Detail", "render-quality-detail", "2048 px shadows, sky reflections and highlight bloom."}
 };
 
-const char* viewLabel(View view) {
-    for (const auto& option : views) if (option.value == view) return option.label;
-    return views[0].label;
+const ViewOption& viewOption(View view) {
+    for (const auto& option : views) if (option.value == view) return option;
+    return views[0];
 }
 
 const char* qualityLabel(Quality quality) {
@@ -134,16 +146,19 @@ void probeRenderControl(StudioPanelState& panels, const char* id, bool inSetting
 void viewCombo(StudioPanelState& panels, float width, bool inSettings = false) {
     auto& view = panels.shading.view;
     ImGui::SetNextItemWidth(width);
-    const bool open = ImGui::BeginCombo("##render-view", viewLabel(view));
-    if (!open) probeRenderControl(panels, "render-view", inSettings);
-    if (open) {
+    const auto& selected = viewOption(view);
+    const bool open = ImGui::BeginCombo("##render-view", selected.label);
+    if (!open) {
+        probeRenderControl(panels, "render-view", inSettings);
+        ImGui::SetItemTooltip("%s", selected.description);
+    } else {
         for (const auto& option : views) {
             if (ImGui::Selectable(option.label, view == option.value)) view = option.value;
             probeRenderControl(panels, option.id, inSettings);
+            ImGui::SetItemTooltip("%s", option.description);
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("Viewport shading mode");
 }
 
 void qualityCombo(StudioPanelState& panels, float width, bool inSettings = false) {
@@ -411,6 +426,7 @@ void drawStudioShading(StudioPanelState& panels) {
     auto& shading = panels.shading;
     for (const auto& option : views) {
         if (ImGui::MenuItem(option.label, nullptr, shading.view == option.value)) shading.view = option.value;
+        ImGui::SetItemTooltip("%s", option.description);
     }
     ImGui::Separator();
     ImGui::BeginDisabled(shading.view != View::Lit);

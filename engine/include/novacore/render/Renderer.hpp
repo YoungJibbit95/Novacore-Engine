@@ -412,7 +412,15 @@ struct RenderDirectionalShadows final {
 };
 
 #define NOVACORE_RENDER_HAS_DEBUG_VIEW 1
-enum class RenderDebugView : std::uint8_t { Lit = 0, WorldNormals = 1, BaseColor = 2 };
+#define NOVACORE_RENDER_HAS_PBR_INSPECTION 1
+// Roughness, Metallic and Occlusion show display-encoded grayscale before lighting and post-processing.
+// Without maps, meshes use their scalar factors. Boxes are rough, nonmetallic and unoccluded.
+enum class RenderDebugView : std::uint8_t {
+    Lit = 0, WorldNormals = 1, BaseColor = 2,
+    Roughness = 3, // Perceptual roughness after normal variance, minimum 0.04.
+    Metallic = 4,  // Metallic factor times map blue.
+    Occlusion = 5  // Ambient visibility after occlusion strength, white means unoccluded.
+};
 
 struct RenderFrameInfo final {
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};

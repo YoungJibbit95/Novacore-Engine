@@ -23,6 +23,7 @@ using std::abs;
 using std::clamp;
 using std::max;
 using std::min;
+using std::sqrt;
 #include "../shaders/vulkan/material_filter.glsl"
 } // namespace material_filter
 int failures = 0;
@@ -189,6 +190,11 @@ void testMaterialFiltering() {
     const float authoredLobe = materialGgxAlphaSquared(roughness, 0.0F);
     expect(std::abs(authoredLobe - .0016F) < 0.000001F,
            "GGX receives the fourth power of authored perceptual roughness");
+    expect(materialEffectiveRoughness(roughness, 0.0F, authoredLobe) == roughness &&
+               std::abs(materialEffectiveRoughness(roughness, .0609F,
+                   materialGgxAlphaSquared(roughness, .0609F)) - .5F) < .000001F &&
+               materialEffectiveRoughness(1.0F, .125F, materialGgxAlphaSquared(1.0F, .125F)) == 1.0F,
+           "inspection and environment use perceptual roughness after GGX variance and saturation");
     expect(materialNormalMapVariance(1.0F, 1.0F) == 0.0F &&
                materialNormalMapVariance(.975F, 1.0F) == 0.0F &&
                materialNormalMapVariance(.55F, 0.0F) == 0.0F,

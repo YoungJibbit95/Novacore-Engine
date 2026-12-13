@@ -28,11 +28,22 @@ vec3 materialEncodeSrgb(vec3 linear_color) {
 
 const uint debugWorldNormals = 1u;
 const uint debugBaseColor = 2u;
+const uint debugRoughness = 3u;
+const uint debugMetallic = 4u;
+const uint debugOcclusion = 5u;
 
 // Capture the surface signal before illumination, tone mapping, atmosphere and bloom.
-vec3 inspectionColor(vec3 worldNormal, vec3 baseColor) {
+vec3 inspectionColor(vec3 worldNormal, vec3 baseColor, float roughness, float metallic, float visibility) {
     vec3 color = material_frame.inspection.x == debugWorldNormals
         ? 0.5 * worldNormal + 0.5 : baseColor;
+    if (material_frame.inspection.x == debugRoughness) color = vec3(roughness);
+    if (material_frame.inspection.x == debugMetallic) color = vec3(metallic);
+    if (material_frame.inspection.x == debugOcclusion) color = vec3(visibility);
     color = clamp(color, vec3(0.0), vec3(1.0));
     return material_frame.parameters.x > 0.5 ? materialEncodeSrgb(color) : color;
+}
+
+// World boxes have no glTF surface data.
+vec3 inspectionColor(vec3 worldNormal, vec3 baseColor) {
+    return inspectionColor(worldNormal, baseColor, 1.0, 0.0, 1.0);
 }

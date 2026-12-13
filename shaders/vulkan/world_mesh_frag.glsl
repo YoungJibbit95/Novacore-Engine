@@ -91,12 +91,17 @@ void main() {
 
     if (material_frame.inspection.x != 0u) {
         vec3 baseColor = v_color.rgb;
+        float surfaceRoughness = roughness;
 #ifdef MATERIAL_TEXTURES
         if (material_frame.inspection.x == debugBaseColor) {
             baseColor = materialBaseColor(v_color.rgb, uv_base);
+        } else if (material_frame.inspection.x == debugRoughness) {
+            surfaceRoughness = materialEffectiveRoughness(roughness, mapVariance, alphaSquared);
         }
+#else
+        const float ambientVisibility = 1.0;
 #endif
-        out_color = vec4(inspectionColor(normal, baseColor), v_color.a);
+        out_color = vec4(inspectionColor(normal, baseColor, surfaceRoughness, metallic, ambientVisibility), v_color.a);
         return;
     }
 
@@ -134,7 +139,7 @@ void main() {
     vec3 indirect = albedo * (1.0 - metallic) * ambient * material_frame.ambient_radiance.rgb;
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
-        float environmentRoughness = mapVariance > 0.0 ? sqrt(sqrt(alphaSquared)) : roughness;
+        float environmentRoughness = materialEffectiveRoughness(roughness, mapVariance, alphaSquared);
         indirect *= skyAmbientTint(normal);
         indirect += materialSkyEnvironment(normal, view, albedo, metallic, environmentRoughness, lightDir);
     }

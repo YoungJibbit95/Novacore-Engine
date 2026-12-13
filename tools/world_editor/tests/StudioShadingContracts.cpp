@@ -204,6 +204,20 @@ bool studioRenderBarContract() {
     if (!click("render-view") || !click("render-view-base-color") ||
         panels.shading.view != render::RenderDebugView::BaseColor) return false;
     if (!click("render-sky") || !panels.shading.sky.enabled) return false;
+    constexpr struct { const char* id; render::RenderDebugView view; } materialViews[] = {
+        {"render-view-roughness", render::RenderDebugView::Roughness},
+        {"render-view-metallic", render::RenderDebugView::Metallic},
+        {"render-view-occlusion", render::RenderDebugView::Occlusion}
+    };
+    for (const auto& option : materialViews) {
+        if (!click("render-view") || !click(option.id)) return false;
+        preview = {};
+        preview.materialTexturesEnabled = true;
+        panels.shading.apply(preview);
+        if (preview.debugView != option.view || !preview.materialTexturesEnabled || preview.sky.enabled ||
+            preview.skyEnvironmentReflectionsEnabled || preview.bloomStrength != 0 ||
+            preview.antiAliasing != render::RenderAntiAliasing::Off) return false;
+    }
     if (!click("render-view") || !click("render-view-lit")) return false;
     if (!click("render-settings") || probe("settings-render-shadows") == panels.probes.end()) return false;
     for (const auto& widget : panels.probes)
