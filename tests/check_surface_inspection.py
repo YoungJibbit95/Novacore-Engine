@@ -1,4 +1,4 @@
-"""Check the seven SDK P6 images produced by novacore_surface_inspection_probe."""
+"""Check SDK P6 images, or the 32-frame BGRA capture from novacore_surface_inspection_probe --pbr."""
 import argparse
 from collections import Counter
 import hashlib
@@ -43,7 +43,39 @@ def check(directory):
         print(index, hashlib.sha256(pixels).hexdigest())
 
 
+def check_pbr(path):
+    stride = 640 * 360 * 4
+    data = path.read_bytes()
+    if len(data) != 32 * stride:
+        raise ValueError("Expected 32 BGRA frames at 640x360")
+
+    def frame(index):
+        return data[index * stride:(index + 1) * stride]
+
+    def gray(linear):
+        return round(255 * (1.055 * linear ** (1 / 2.4) - 0.055)) if linear else 0
+
+    # Identify both surfaces once. When occlusion is unavailable both must be white.
+    rough = gray(0.5 * 128 / 255)
+    first = frame(7)
+    for surface, expected in (
+        ("triangle", (rough, gray(0.75 * 224 / 255), gray(0.5 + 0.5 * 64 / 255), gray(0.5), gray(0.75), 255)),
+        ("box", (255, 0, 255, 255, 0, 255)),
+    ):
+        offsets = [i for i in range(0, stride, 4)
+                   if all(abs(c - expected[0]) <= 1 for c in first[i:i + 3])]
+        if len(offsets) < 8000:
+            raise ValueError(f"Missing {surface} in roughness view")
+        for index, value in zip((7, 11, 15, 23, 27, 31), expected):
+            pixels = frame(index)
+            if any(abs(c - value) > 1 for i in offsets for c in pixels[i:i + 3]):
+                raise ValueError(f"Expected {surface} gray {value} in frame {index}")
+        print(surface, len(offsets), "pixels verified with and without maps")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    check(parser.parse_args().directory)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--pbr", action="store_true")
+    args = parser.parse_args()
+    (check_pbr if args.pbr else check)(args.path)

@@ -139,9 +139,12 @@ void testPostProcessPlan() {
     plan = detail::postProcessPlan(frame);
     expect(plan.fxaa && plan.bloom == 0, "invalid bloom does not suppress AA");
     frame.bloomStrength = 1;
-    frame.debugView = RenderDebugView::BaseColor;
-    plan = detail::postProcessPlan(frame);
-    expect(!plan.fxaa && plan.bloom == 0, "inspection colour remains unchanged");
+    for (auto view : {RenderDebugView::BaseColor, RenderDebugView::WorldNormals, RenderDebugView::Roughness,
+                      RenderDebugView::Metallic, RenderDebugView::Occlusion}) {
+        frame.debugView = view;
+        plan = detail::postProcessPlan(frame);
+        expect(!plan.fxaa && plan.bloom == 0, "inspection colour remains unchanged");
+    }
     frame.debugView = RenderDebugView::Lit;
     frame.camera3D.enabled = false;
     plan = detail::postProcessPlan(frame);

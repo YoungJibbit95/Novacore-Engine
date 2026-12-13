@@ -13,6 +13,10 @@ float materialGgxAlphaSquared(float perceptualRoughness, float normalVariance) {
     return min(alpha * alpha + normalVariance, 1.0F);
 }
 
+float materialEffectiveRoughness(float roughness, float normalVariance, float alphaSquared) {
+    return normalVariance > 0.0F ? sqrt(sqrt(alphaSquared)) : roughness;
+}
+
 float materialFallbackDetailWeight(float cellsPerPixel) {
     // The grain has two cells per weave period. Fade before either becomes
     // a subpixel pattern, leaving its average albedo in distant fragments.
