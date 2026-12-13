@@ -10,6 +10,8 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/VulkanMaterialTextures.cpp
     engine/src/render/SkyEnvironment.cpp
     engine/src/render/Renderer.cpp
+    engine/src/render/effects/AtmosphericParticles.cpp
+    engine/src/render/vulkan/passes/effects/AtmosphericParticlePass.cpp
     engine/src/render/VulkanBackend.cpp
     engine/src/render/vulkan/passes/DebugOverlayPass.cpp
     engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp

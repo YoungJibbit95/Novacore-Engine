@@ -8,6 +8,11 @@ endif()
 
 # --- Rendering tests ---
 
+add_executable(novacore_atmospheric_particle_tests tests/atmospheric_particle_tests.cpp)
+target_link_libraries(novacore_atmospheric_particle_tests PRIVATE novacore_engine)
+novacore_copy_mingw_runtime(novacore_atmospheric_particle_tests)
+add_test(NAME novacore_atmospheric_particle_tests COMMAND novacore_atmospheric_particle_tests)
+
 add_executable(novacore_vulkan_transfer_completion_tests tests/vulkan_transfer_completion_tests.cpp)
 novacore_copy_mingw_runtime(novacore_vulkan_transfer_completion_tests)
 add_test(NAME novacore_vulkan_transfer_completion_tests COMMAND novacore_vulkan_transfer_completion_tests)
