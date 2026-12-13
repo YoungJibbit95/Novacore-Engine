@@ -58,6 +58,7 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioNumericField.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioAssetBrowser.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioUi.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioLightingPreview.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioShading.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/WorkspaceTabs.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterPreview.cpp"
@@ -68,6 +69,7 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/diagnostics/DiagnosticsWorkspace.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/platform/StudioEventQueue.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioUiContracts.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/tests/StudioLightingContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioShadingContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/CharacterPoseContracts.cpp"
     )

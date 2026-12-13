@@ -26,6 +26,8 @@ namespace novacore::editor {
 bool studioShadingContract();
 bool studioShadingMenuContract();
 bool studioRenderBarContract();
+bool studioLightingPreviewContract();
+bool studioLightingButtonsContract();
 
 namespace {
 bool workspaceTabPressContract() {
@@ -348,6 +350,10 @@ bool assetInspectorContract() {
 }
 
 int studioUiTest() {
+    if (!studioLightingPreviewContract()) {
+        std::cerr << "World lighting presets did not produce distinct frames at fixed exposure\n";
+        return 22;
+    }
     if (!studioShadingContract()) {
         std::cerr << "World shading preview or reset did not produce the expected render frame\n";
         return 16;
@@ -458,6 +464,10 @@ int studioUiTest() {
     if (!studioRenderBarContract()) {
         std::cerr << "World render bar layout, input or preview frame contract failed\n";
         return 20;
+    }
+    if (!studioLightingButtonsContract()) {
+        std::cerr << "World lighting controls lost preview state or did not fit the render toolbar\n";
+        return 23;
     }
     if (!assetInspectorContract()) {
         std::cerr<<"Asset browser selection, dependency navigation or dock sizing failed\n";

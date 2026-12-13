@@ -278,6 +278,10 @@ Use **Base color** or **World normals** to inspect surfaces.
 
 The toolbar toggles shadows, sky, height haze, FXAA, material maps and sky
 reflections. **Render settings** opens the same controls on narrow windows.
+Choose **Day**, **Sunset** or **Night** next to **Lighting** to compare surfaces
+with different directional light, sky and haze colors at the same camera and
+sky exposure. **Scene** restores the original lighting for the viewport.
+The lighting selection keeps the current quality and effect settings.
 Use **Lighting** for the sun's azimuth, elevation and radiance and **Atmosphere**
 for cloud animation, sun disc, sky exposure and fog density. Use **Shadows**
 to adjust the resolution and receiver distance independently. Sky reflections

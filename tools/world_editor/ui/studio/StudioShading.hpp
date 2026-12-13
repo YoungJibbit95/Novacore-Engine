@@ -1,6 +1,7 @@
 #pragma once
 
 #include "novacore/render/Renderer.hpp"
+#include "ui/studio/StudioLightingPreview.hpp"
 
 #include <array>
 
@@ -13,6 +14,7 @@ enum class StudioPreviewQuality { Fast, Balanced, Detail, Custom };
 struct StudioShading {
     render::RenderDebugView view = render::RenderDebugView::Lit;
     StudioPreviewQuality quality = StudioPreviewQuality::Balanced;
+    StudioLightingPreset lightingPreset = StudioLightingPreset::Scene;
     float sunYawDegrees = 0;
     float sunElevationDegrees = 0;
     float ambientScale = 1;

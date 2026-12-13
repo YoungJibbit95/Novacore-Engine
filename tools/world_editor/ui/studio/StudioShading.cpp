@@ -11,9 +11,11 @@ namespace novacore::editor {
 void StudioShading::setQuality(StudioPreviewQuality next) {
     if (next == StudioPreviewQuality::Custom) return;
     const auto previousView = view;
+    const auto previousLighting = lightingPreset;
     const float clock = sky.cloudSeconds;
     *this = {};
     view = previousView;
+    lightingPreset = previousLighting;
     quality = next;
     sky.cloudSeconds = clock;
     if (next == StudioPreviewQuality::Fast) {
@@ -39,6 +41,13 @@ void StudioShading::apply(render::RenderFrameInfo& frame) const {
     if (view != render::RenderDebugView::Lit) return;
 
     auto& light = frame.lighting;
+    frame.sky = sky;
+    light.heightFog = {};
+    if (heightHaze) {
+        light.heightFog = {{0.48F, 0.58F, 0.70F}, hazeDensity, 1, 0.15F, 3, 0.38F};
+        light.heightFog.solarScattering = sky.enabled && sky.solarAtmosphere;
+    }
+    applyStudioLightingPreset(lightingPreset, light, frame.sky);
     const auto sun = light.sunDirection;
     constexpr float radians = std::numbers::pi_v<float> / 180;
     const float yaw = sunYawDegrees * radians;
@@ -67,17 +76,10 @@ void StudioShading::apply(render::RenderFrameInfo& frame) const {
         light.keyRadiance.y * keyRadianceScale * sunTint[1], light.keyRadiance.z * keyRadianceScale * sunTint[2]};
 
     frame.directionalShadows = shadows;
-    frame.sky = sky;
     frame.materialTexturesEnabled = frame.materialTexturesEnabled && materialMaps;
     frame.skyEnvironmentReflectionsEnabled = frame.materialTexturesEnabled && sky.enabled && skyReflections;
     frame.antiAliasing = fxaa ? render::RenderAntiAliasing::Fxaa : render::RenderAntiAliasing::Off;
     frame.bloomStrength = bloomStrength;
-    if (heightHaze) {
-        light.heightFog = {{0.48F, 0.58F, 0.70F}, hazeDensity, 1, 0.15F, 3, 0.38F};
-        light.heightFog.solarScattering = sky.enabled && sky.solarAtmosphere;
-    } else {
-        light.heightFog = {};
-    }
 }
 
 namespace {
@@ -158,6 +160,41 @@ void qualityCombo(StudioPanelState& panels, float width, bool inSettings = false
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("Preview quality");
+}
+
+constexpr struct LightingOption { StudioLightingPreset value; const char* id; const char* description; } lightingOptionsList[] = {
+    {StudioLightingPreset::Scene, "render-light-scene", "Restore the viewport's original light."},
+    {StudioLightingPreset::Day, "render-light-day", "Direct daylight and cool sky fill."},
+    {StudioLightingPreset::Sunset, "render-light-sunset", "Warm, low-angle sun and longer shadows."},
+    {StudioLightingPreset::Night, "render-light-night", "Low, cool light with a moonlit sky."}
+};
+
+float lightingPresetsWidth() {
+    const auto& style = ImGui::GetStyle();
+    float width = ImGui::CalcTextSize("Lighting").x;
+    for (const auto& option : lightingOptionsList) {
+        width += style.ItemSpacing.x + 2 * style.FramePadding.x +
+            ImGui::CalcTextSize(studioLightingPresetLabel(option.value)).x;
+    }
+    return width;
+}
+
+void lightingPresets(StudioPanelState& panels, bool inSettings = false) {
+    auto& shading = panels.shading;
+    ImGui::BeginDisabled(shading.view != View::Lit);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Lighting");
+    for (const auto& option : lightingOptionsList) {
+        ImGui::SameLine();
+        const bool active = shading.lightingPreset == option.value;
+        if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_TabSelected));
+        if (ImGui::Button(studioLightingPresetLabel(option.value))) shading.lightingPreset = option.value;
+        if (active) ImGui::PopStyleColor();
+        probeRenderControl(panels, option.id, inSettings);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", shading.view == View::Lit ? option.description : "Switch to Lit to preview lighting.");
+    }
+    ImGui::EndDisabled();
 }
 
 void effectCheckbox(StudioPanelState& panels, const Effect& effect, bool inSettings = false) {
@@ -273,7 +310,11 @@ void renderSettings(StudioPanelState& panels, const render::RenderBackendFrameSt
             ImGui::EndDisabled();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Lighting")) {
+        const bool lightingOpen = ImGui::BeginTabItem("Lighting");
+        probeStudioWidget(panels, "render-lighting-tab");
+        if (lightingOpen) {
+            lightingPresets(panels, true);
+            ImGui::Separator();
             ImGui::BeginDisabled(shading.view != View::Lit);
             ImGui::PushItemWidth(-ImGui::GetContentRegionAvail().x * 0.46F);
             lightingOptions(panels);
@@ -316,7 +357,9 @@ void drawStudioRenderControls(StudioPanelState& panels, const render::RenderBack
     const float qualityWidth = ImGui::CalcTextSize("Balanced").x + 2 * style.FramePadding.x + ImGui::GetFrameHeight();
     const float available = ImGui::GetContentRegionAvail().x;
     const float settingsWidth = ImGui::CalcTextSize("Render settings").x + 2 * style.FramePadding.x;
-    const float selectorsWidth = settingsWidth + viewWidth + qualityWidth + 2 * gap;
+    const float lightWidth = 2 * gap + lightingPresetsWidth();
+    const bool showLighting = available >= settingsWidth + lightWidth;
+    const float selectorsWidth = settingsWidth + (showLighting ? lightWidth : 0) + viewWidth + qualityWidth + 2 * gap;
     float effectsWidth = selectorsWidth;
     for (const auto& effect : effects(panels.shading)) {
         effectsWidth += gap + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(effect.label).x;
@@ -326,6 +369,11 @@ void drawStudioRenderControls(StudioPanelState& panels, const render::RenderBack
     if (ImGui::Button("Render settings")) panels.openRenderSettings = true;
     ImGui::PopStyleColor();
     probeStudioWidget(panels, "render-settings");
+
+    if (showLighting) {
+        ImGui::SameLine(0, 2 * gap);
+        lightingPresets(panels);
+    }
 
     if (available >= selectorsWidth) {
         ImGui::SameLine();
