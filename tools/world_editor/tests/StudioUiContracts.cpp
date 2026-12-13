@@ -180,7 +180,10 @@ bool assetInspectorContract() {
         fs::path root;
         ~Fixture(){std::error_code e;fs::remove(root/"catalog.json",e);fs::remove(root,e);}
     } fixture{root};
-    std::ofstream(root/"catalog.json")<<R"({"assets":[{"id":"crate","kind":"mesh","cooked":"crate.glb","dependencies":["paint"]},{"id":"paint","kind":"material","source":"paint.json","tags":["surface"],"estimated_bytes":128}]})";
+    std::ofstream(root/"catalog.json")<<R"({"assets":[
+        {"id":"crate","kind":"mesh","cooked":"crate.glb","dependencies":["paint"]},
+        {"id":"paint","kind":"material","source":"paint.json","tags":["surface","category:Surfaces/Paint"],"estimated_bytes":128}
+    ]})";
     AssetBrowser browser;
     if (browser.load("catalog.json",root)) return false;
 
@@ -231,6 +234,20 @@ bool assetInspectorContract() {
     };
     io.DisplaySize={1280,800};
     frame();frame();
+    const auto pick=[&](std::string_view menu,std::string_view row) {
+        if (!click(menu)) return false;
+        frame();
+        if (!click(row)) return false;
+        frame();
+        return true;
+    };
+    if (!pick("asset-category","asset-category.Surfaces")||state.matches.size()!=1||
+        !pick("asset-subcategory","asset-category.Surfaces/Paint")||state.category!="Surfaces/Paint"||
+        !widget("asset.paint")||!click("asset-clear")||state.matches.size()!=2||!state.category.empty()) {
+        std::cerr<<"Category selection or reset failed in World\n";
+        return false;
+    }
+    frame();
     if (!widget("asset-preview")||!widget("asset-place")||!click("asset-search")) return false;
     io.AddInputCharactersUTF8("crate");
     frame();frame();
@@ -262,6 +279,8 @@ bool assetInspectorContract() {
     if (!widget("asset-preview")||!widget("asset-place")||state.selected!="paint") return false;
     catalogWorkspace=true;
     dock={1024,800};frame();frame();
+    if (!pick("asset-category","asset-category.Uncategorized")||state.matches.size()!=1||
+        !widget("asset.crate")||!pick("asset-category","asset-category.all")||state.matches.size()!=2) return false;
     if (!click("asset.crate")||!click("asset-place")||placed||resources.error().empty()) return false;
     const auto source=widget("asset.crate");
     if (!source) return false;
@@ -271,11 +290,12 @@ bool assetInspectorContract() {
     io.AddMousePosEvent(x+18,y);frame();
     if (drag) return false;
     io.AddMouseButtonEvent(0,false);frame();
+    if (!pick("asset-category","asset-category.Surfaces")) return false;
     // Replacing a catalog under unchanged filters must invalidate the result indices.
     std::ofstream(root/"catalog.json")<<R"({"assets":[{"id":"wood","kind":"material"}]})";
     if (browser.load("catalog.json",root)) return false;
     frame();
-    return state.matches.size()==1&&widget("asset.wood").has_value()&&!drag&&!preview.active()&&
+    return state.category.empty()&&state.matches.size()==1&&widget("asset.wood").has_value()&&!drag&&!preview.active()&&
         !editor.pendingMesh&&editor.revision==initialRevision;
 }
 }

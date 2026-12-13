@@ -5,6 +5,7 @@
 #include "novacore/assets/StaticWorldMesh.hpp"
 #include "novacore/math/Types.hpp"
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,10 @@ namespace novacore::assets { struct GltfMeshData; struct GltfImageData; }
 namespace novacore::editor {
 
 using PreviewBounds=assets::StaticMeshBounds;
+
+// Paths are "Group" or "Group/Child". The empty key counts all records
+// matching the other active filters, including uncategorized records.
+using AssetCategoryCounts=std::map<std::string,std::size_t,std::less<>>;
 
 // View of the project's existing asset manifest, not a second asset registry.
 // A single explicitly selected project root resolves cooked project paths.
@@ -28,8 +33,11 @@ public:
     [[nodiscard]] const assets::AssetRecord* find(std::string_view id) const { return manifest_.find(id); }
     [[nodiscard]] const std::vector<assets::AssetRecord>& records() const { return manifest_.records(); }
     [[nodiscard]] const std::vector<std::string>& tags() const { return tags_; }
+    static constexpr std::string_view categoryPrefix="category:";
+    [[nodiscard]] static std::string_view categoryPath(const assets::AssetRecord& record);
     [[nodiscard]] std::vector<std::size_t> filter(std::string_view query,
-        std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder={}) const;
+        std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder={},
+        std::string_view category={},AssetCategoryCounts* counts=nullptr) const;
     [[nodiscard]] std::vector<std::string> childFolders(std::string_view folder,std::optional<assets::AssetKind> kind) const;
     [[nodiscard]] const CatalogThumbnails& thumbnails() const { return thumbnails_; }
     [[nodiscard]] std::optional<std::string> loadStaticPreview(std::string_view id,
@@ -40,7 +48,7 @@ private:
     assets::AssetManifest manifest_;
     std::filesystem::path root_;
     CatalogThumbnails thumbnails_;
-    std::vector<std::string> searchable_,folders_;
+    std::vector<std::string> searchable_,folders_,categories_;
     std::vector<std::string> tags_;
     std::size_t revision_=0;
 };
