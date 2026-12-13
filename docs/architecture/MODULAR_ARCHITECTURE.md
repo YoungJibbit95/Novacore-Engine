@@ -8,6 +8,11 @@
 
 ## Purpose
 
+The [engine implementation plan](../development/nexus/engine/README.md) maps
+these module boundaries to concrete work packages and acceptance tests.
+The [integration register](../development/nexus/README.md#revisionen) records
+the versions used by the game and editor.
+
 This document defines the permanent modular engine architecture workflow for NovaCore. It applies to all future engine feature development, not only the current modularization initiative. It supplements, and does not replace, the existing repository architecture, ownership, and contract rules in `docs/00_REPOSITORY_ARCHITECTURE.md`, `docs/01_ENGINE_ARCHITECTURE.md`, and `AGENTS.md`.
 
 NovaCore remains a reusable C++23 engine consumed by Nemisis. Dependency direction is always `Nemisis -> NovaCore`. NovaCore must never depend on Nemisis or any game-specific logic.

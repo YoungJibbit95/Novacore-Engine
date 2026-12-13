@@ -1,5 +1,14 @@
 # NovaCore Studio — integrated game-development environment
 
+## Authoring priorities · 13 December 2026
+
+Start with the [Studio development plan](../../development/nexus/studio/README.md).
+It connects the existing five workspaces to the planned document, transaction,
+preview and playtest services. The first independent editing task is ordered
+multi-selection with one group undo. Before adopting schema 4, verify the
+[game and editor revisions](../../development/nexus/README.md#revisionen).
+The older checkpoints below record the capabilities available at each review.
+
 ## Native workspaces after the reference review
 
 The functioning surfaces in [#108](https://github.com/YoungJibbit95/Novacore-Engine/pull/108)

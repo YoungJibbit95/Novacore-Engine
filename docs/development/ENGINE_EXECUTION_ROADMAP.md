@@ -1,5 +1,9 @@
 # NovaCore Engine Execution Roadmap
 
+For the December architecture work, use the [engine work packages](nexus/engine/README.md)
+and [shared dependency order](nexus/ORDER.md). The July audit below supplies
+historical measurements for comparison.
+
 Truth audit: 2026-07-11  
 Baseline HEAD: `dbdfc38d092e018952ead43d9cb669333ebf70bc`  
 Repository role: reusable C++23 FPS engine; never depends on Nemisis

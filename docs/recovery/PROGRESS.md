@@ -1,5 +1,15 @@
 # Recovery progress
 
+## Architecture planning · 13 December 2026
+
+The [development plan](../development/nexus/README.md) connects 288 engine,
+94 Studio and four integration tasks to 155 game tasks. The source export
+contains 2,940 subtasks and 1,863 acyclic dependencies. At intake engine
+`b1d639714f68d0d472e1cf8e9c56786522a390ef` supports schema 4. Nemisis
+`2abcee7e51987c221c7bb60c9b6f2874d54ce116` still consumes
+`4957f2de14a10a8a49c74bc18d77e3904e5375bf` for both targets. Next, record
+candidate results for both consumers before considering a pin update.
+
 ## glTF accessor decoding - 4 December 2026
 
 Runtime commit `a20cf8152498edf8a33cda89867d2a9ceed0f1ee` moves the shared

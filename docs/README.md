@@ -6,6 +6,8 @@ Start with the [**NovaCore Engine Handbook**](wiki/Home.md). It is the navigable
 
 | Developer resources | Engineering records |
 | :--- | :--- |
+| [NovaCore architecture plan](development/nexus/engine/README.md) | [Cross-project integration and prerequisites](development/nexus/README.md) |
+| [Studio development plan](development/nexus/studio/README.md) | [Work packages in dependency order](development/nexus/ORDER.md) |
 | [Getting started](wiki/Getting-Started.md) | [Active roadmap](recovery/ROADMAP.md) |
 | [Architecture](wiki/Architecture.md) | [Recovery progress](recovery/PROGRESS.md) |
 | [World Editor](wiki/World-Editor.md) | [Modular architecture rules](architecture/MODULAR_ARCHITECTURE.md) |
