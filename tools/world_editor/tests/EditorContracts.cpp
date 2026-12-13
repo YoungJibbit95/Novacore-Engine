@@ -2,6 +2,7 @@
 #include "document/EditorSession.hpp"
 #include "project/PlaytestLaunch.hpp"
 #include "ui/EditorPanels.hpp"
+#include "viewport/EditorCamera.hpp"
 #include "viewport/EditorViewport.hpp"
 #include "novacore/render/CameraProjection.hpp"
 #include "novacore/render/Renderer.hpp"
@@ -16,7 +17,53 @@ namespace novacore::editor {
 using namespace world;
 using math::Vec3;
 
+namespace {
+bool playerStartCameraContract() {
+    WorldDocument map{kWorldSchemaVersion,"start-view",{
+        {"team", "Team position", {55,0,55}, WorldMarker{"match-spawn"}},
+        {"entry", "Entrance", {12,0,30}, WorldMarker{"spawn"}},
+        {"play-area", "Floor", {40,-0.2F,30}, WorldBox{{30,0.2F,25}}}
+    }};
+    std::string before;
+    if (serializeWorldJson(map,before)) return false;
+    auto camera=initialCamera();
+    camera.verticalFovDegrees=54;
+    camera.farPlane=310;
+    if (!playerStart(map)||playerStart(map)->id!="entry"||!framePlayerStart(camera,map)) return false;
+    const auto spawn=map.objects[1].position;
+    auto forward=render::cameraFrame(camera).forward;
+    if (camera.position.x>=spawn.x||camera.position.y<4||camera.position.y>10||
+        math::length(camera.position-spawn)>12||forward.x<0.7F||
+        forward.y>=0||camera.verticalFovDegrees!=54||camera.farPlane!=310) return false;
+    std::string after;
+    if (serializeWorldJson(map,after)||before!=after) return false;
+
+    // A block exactly at the default elevated eye requires a different view.
+    const auto blockedEye=camera.position;
+    map.objects.push_back({"at-camera","Overlook obstruction",blockedEye,WorldBox{{1,1,1}}});
+    if (!framePlayerStart(camera,map)||math::length(camera.position-blockedEye)<1.5F||
+        pickWorldBox(map,camera.position,render::cameraFrame(camera).forward,3)) return false;
+
+    // Keep an indoor start under its ceiling when an overhead view hides it.
+    map.objects.back()={"ceiling","Low ceiling",{12,3,30},WorldBox{{8,0.2F,8}}};
+    if (!framePlayerStart(camera,map)||camera.position.y!=1.65F||
+        render::cameraFrame(camera).forward.x<0.9F) return false;
+
+    const auto previous=camera;
+    map.objects.back()={"sealed","Solid obstruction",spawn,WorldBox{{20,20,20}}};
+    if (framePlayerStart(camera,map)) return false;
+    map.objects.erase(map.objects.begin()+1);
+    if (playerStart(map)||framePlayerStart(camera,map)) return false;
+    return math::length(camera.position-previous.position)==0&&camera.yawDegrees==previous.yawDegrees&&
+        camera.pitchDegrees==previous.pitchDegrees;
+}
+}
+
 int selfTest() {
+    if (!playerStartCameraContract()) {
+        std::cerr<<"Player start overview failed its framing and clearance contract\n";
+        return 87;
+    }
     EditorSession surfaces;
     surfaces.select("floor");
     if (!surfaces.setTexture("stone",4)||surfaces.doc.schemaVersion!=kWorldSurfaceSchemaVersion) return 80;

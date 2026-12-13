@@ -19,6 +19,7 @@ struct StudioPanelState {
     bool help=false;
     StudioShading shading;
     bool openRenderSettings=false;
+    bool framePlayerStartRequested=false;
     bool probe=false;
     std::vector<StudioWidgetProbe> probes;
 };

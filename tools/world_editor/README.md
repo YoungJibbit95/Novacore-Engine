@@ -289,6 +289,13 @@ Changing the preview leaves the document, imported materials and Play Map
 settings intact. **Reset preview** restores Lit mode and Balanced quality.
 The **Shading** menu also links to the render settings.
 
+When Studio opens a native project map with a player start, the viewport frames
+the approach to the playable area from near that marker. If a nearby box proxy
+obstructs the overview, Studio tries alternatives including player height.
+Decorative meshes do not participate in this camera check.
+Use **Window → Frame Player Start** to return to this view while editing.
+Reload keeps the current camera.
+
 In **Engine Diagnostics → Project & device**, the selected adapter reports its
 Vulkan acceleration-structure and ray-tracing-pipeline feature bits. The active
 Studio shading path uses rasterization.
