@@ -46,7 +46,7 @@ public:
     bool build(EditorSession& editor,const EditorKeymap& keys,const NativeInput& native,
                bool navigating,bool help,StudioFrame& frame,std::string& error,
                const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,
-               bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character);
+               bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character,float dt);
     void discardInput();
 private:
     struct Impl;

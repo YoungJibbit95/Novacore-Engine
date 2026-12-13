@@ -1,3 +1,7 @@
+#include "document/EditorSession.hpp"
+#include "input/EditorKeymap.hpp"
+#include "novacore/world/WorldJson.hpp"
+#include "ui/studio/StudioChrome.hpp"
 #include "ui/studio/StudioPanels.hpp"
 #include "imgui.h"
 
@@ -44,17 +48,55 @@ bool studioShadingContract() {
         return false;
 
     shading = {};
+    shading.setQuality(StudioPreviewQuality::Fast);
     for (bool hasMaps : {false, true}) {
         scene.materialTexturesEnabled = hasMaps;
         preview = scene;
         shading.apply(preview);
         if (preview.debugView != render::RenderDebugView::Lit || preview.materialTexturesEnabled != hasMaps ||
-            preview.directionalShadows.enabled || preview.lighting.sunDirection.x != 1 ||
+            preview.directionalShadows.enabled || preview.sky.enabled || preview.lighting.heightFog.density != 0 ||
+            preview.antiAliasing != render::RenderAntiAliasing::Off || preview.lighting.sunDirection.x != 1 ||
             preview.lighting.sunDirection.y != 0.7F || preview.lighting.sunDirection.z != 0 ||
             preview.lighting.keyRadiance.y != 0.5F ||
             preview.lighting.ambientIntensity != scene.lighting.ambientIntensity ||
             preview.lighting.fillIntensity != scene.lighting.fillIntensity) return false;
     }
+
+    shading.setQuality(StudioPreviewQuality::Detail);
+    shading.advance(0.125F);
+    shading.sunElevationDegrees = -35;
+    preview = scene;
+    shading.apply(preview);
+    if (!preview.sky.enabled || !preview.sky.solarAtmosphere || preview.sky.cloudSeconds != 0.125F ||
+        !preview.skyEnvironmentReflectionsEnabled || !preview.materialTexturesEnabled ||
+        preview.lighting.heightFog.density <= 0 || !preview.lighting.heightFog.solarScattering ||
+        preview.antiAliasing != render::RenderAntiAliasing::Fxaa || preview.bloomStrength <= 0 ||
+        !preview.directionalShadows.enabled || preview.directionalShadows.resolution != 2048 ||
+        std::abs(preview.lighting.sunDirection.y) > 0.01F) return false;
+
+    shading.animateClouds = false;
+    shading.advance(1);
+    shading.sky.enabled = false;
+    preview = scene;
+    shading.apply(preview);
+    if (preview.sky.enabled || preview.sky.cloudSeconds != 0.125F ||
+        preview.skyEnvironmentReflectionsEnabled || preview.lighting.heightFog.solarScattering ||
+        preview.lighting.heightFog.density <= 0) return false;
+
+    shading.sky.enabled = true;
+    preview = scene;
+    preview.materialTexturesEnabled = false;
+    shading.apply(preview);
+    if (preview.skyEnvironmentReflectionsEnabled || preview.materialTexturesEnabled) return false;
+
+    shading.view = render::RenderDebugView::WorldNormals;
+    shading.advance(1);
+    preview = scene;
+    shading.apply(preview);
+    if (preview.debugView != render::RenderDebugView::WorldNormals || preview.sky.enabled ||
+        preview.directionalShadows.enabled || preview.bloomStrength != 0 || preview.skyEnvironmentReflectionsEnabled ||
+        preview.antiAliasing != render::RenderAntiAliasing::Off || shading.sky.cloudSeconds != 0.125F)
+        return false;
     return true;
 }
 
@@ -86,9 +128,111 @@ bool studioShadingMenuContract() {
     };
     frame();
     frame();
-    if (!click("shading-menu") || !click("shading-shadows") || !panels.shading.shadows.enabled) return false;
+    if (!click("shading-menu") || !click("shading-shadows") || panels.shading.shadows.enabled) return false;
     panels.shading.sunYawDegrees = 35;
-    return click("shading-reset") && !panels.shading.shadows.enabled && panels.shading.sunYawDegrees == 0;
+    return click("shading-reset") && panels.shading.shadows.enabled && panels.shading.sunYawDegrees == 0;
+}
+
+bool studioRenderBarContract() {
+    StudioPanelState panels;
+    panels.probe = true;
+    EditorSession editor;
+    EditorKeymap keys;
+    std::string before;
+    if (world::serializeWorldJson(editor.doc, before)) return false;
+
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {1280, 800};
+    bool enabled = true;
+    const render::RenderBackendFrameStats stats{};
+    const auto frame = [&] {
+        ImGui::NewFrame();
+        panels.probes.clear();
+        drawStudioHeader(editor, keys, Workspace::World, nullptr, nullptr, panels, enabled, enabled);
+        drawStudioRenderBar(panels, stats, enabled);
+        ImGui::Render();
+    };
+    const auto probe = [&](const char* id) {
+        return std::ranges::find(panels.probes, id, &StudioWidgetProbe::id);
+    };
+    const auto click = [&](const char* id) {
+        const auto item = probe(id);
+        if (item == panels.probes.end()) return false;
+        const auto rect = item->logicalRect;
+        io.AddMousePosEvent(rect.x + rect.w / 2, rect.y + rect.h / 2);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+        return true;
+    };
+    frame();
+    frame();
+    float rowY = -1;
+    float right = 0;
+    for (const char* id : {"render-settings", "render-view", "render-quality", "render-shadows", "render-sky",
+            "render-haze", "render-fxaa", "render-maps", "render-reflections"}) {
+        const auto item = probe(id);
+        if (item == panels.probes.end()) return false;
+        const auto rect = item->logicalRect;
+        if (rowY < 0) rowY = rect.y;
+        if (std::abs(rect.y - rowY) > 1 || rect.x < right || rect.w <= 0 || rect.h <= 0 ||
+            rect.x + rect.w > io.DisplaySize.x || rect.y + rect.h > io.DisplaySize.y)
+            return false;
+        right = rect.x + rect.w;
+    }
+
+    // Click through the normal widget path and assemble the resulting frame.
+    if (!click("render-quality") || !click("render-quality-detail") ||
+        panels.shading.quality != StudioPreviewQuality::Detail) return false;
+    if (!click("render-shadows") || !click("render-fxaa") || panels.shading.quality != StudioPreviewQuality::Custom)
+        return false;
+    render::RenderFrameInfo preview;
+    preview.materialTexturesEnabled = true;
+    panels.shading.apply(preview);
+    if (preview.directionalShadows.enabled || preview.antiAliasing != render::RenderAntiAliasing::Off ||
+        !preview.skyEnvironmentReflectionsEnabled) return false;
+
+    if (!click("render-maps") || !click("render-reflections") || !panels.shading.skyReflections) return false;
+    preview = {};
+    preview.materialTexturesEnabled = true;
+    panels.shading.apply(preview);
+    if (preview.materialTexturesEnabled || preview.skyEnvironmentReflectionsEnabled) return false;
+
+    if (!click("render-view") || !click("render-view-base-color") ||
+        panels.shading.view != render::RenderDebugView::BaseColor) return false;
+    if (!click("render-sky") || !panels.shading.sky.enabled) return false;
+    if (!click("render-view") || !click("render-view-lit")) return false;
+    if (!click("render-settings") || probe("settings-render-shadows") == panels.probes.end()) return false;
+    for (const auto& widget : panels.probes)
+        if (std::ranges::count(panels.probes, widget.id, &StudioWidgetProbe::id) != 1) return false;
+    if (!click("render-atmosphere-tab") || !click("render-animate-clouds") ||
+        panels.shading.animateClouds) return false;
+    if (!click("render-reset") || panels.shading.quality != StudioPreviewQuality::Balanced ||
+        !panels.shading.materialMaps || !panels.shading.shadows.enabled || !panels.shading.animateClouds) return false;
+    io.AddMousePosEvent(5, 725);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+
+    const float previousWidth = io.DisplaySize.x;
+    io.DisplaySize.x = 480;
+    frame();
+    frame();
+    const bool compact = probe("render-settings") != panels.probes.end() &&
+        probe("render-reflections") == panels.probes.end();
+    io.DisplaySize.x = previousWidth;
+    enabled = false;
+    frame();
+    if (!compact || !click("render-sky") || !panels.shading.sky.enabled) return false;
+
+    std::string after;
+    return !world::serializeWorldJson(editor.doc, after) && before == after &&
+        !editor.dirty && editor.revision == 0 && editor.history.empty() && editor.request == FileRequest::None;
 }
 
 } // namespace novacore::editor

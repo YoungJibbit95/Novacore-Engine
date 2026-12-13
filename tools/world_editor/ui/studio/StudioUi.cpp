@@ -108,7 +108,8 @@ void StudioFrame::readKeyboardCapture(bool popup,bool navigating,bool dragging) 
 
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
-    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character) {
+    const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,
+    const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character,float dt) {
     auto& p=*impl_;
     ImGui::SetCurrentContext(p.context);
     auto& io=ImGui::GetIO();
@@ -148,8 +149,12 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         if (frame.workspace!=Workspace::Character&&frame.workspace!=Workspace::Animation) character.suspend();
         else (void)character.resume();
     }
-    drawStudioToolbar(e,frame.workspace,preview,character,p.panels,
-        accept&&!placingDrag&&!frame.workspaceChanged&&!p.panels.help,mapEditing);
+    const bool toolbarEnabled=accept&&!placingDrag&&!frame.workspaceChanged&&!p.panels.help;
+    drawStudioToolbar(e,frame.workspace,preview,character,p.panels,toolbarEnabled,mapEditing);
+    if (frame.workspace==Workspace::World) {
+        drawStudioRenderBar(p.panels,renderer.backendFrameStats(),toolbarEnabled);
+        p.panels.shading.advance(dt);
+    }
     drawStudioStatus(e,frame.workspace,renderer.backendName());
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;
