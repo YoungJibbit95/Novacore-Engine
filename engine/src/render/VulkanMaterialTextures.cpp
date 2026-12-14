@@ -6,6 +6,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../assets/ImageDecoder.hpp"
 #include "DirectionalShadowMath.hpp"
+#include "MaterialBaseMip.hpp"
 #include "MaterialScalarPacking.hpp"
 #include "MaterialTextureMath.hpp"
 #include "SkyEnvironment.hpp"
@@ -608,11 +609,13 @@ struct VulkanMaterialTextures::Impl final {
         return result;
     }
 
-    std::shared_ptr<TextureImage> image(const assets::GltfImageData& source, VkFormat format, bool mips,
+    std::shared_ptr<TextureImage> image(const assets::GltfImageData& source, VkFormat format,
+                                        detail::MaterialMipRequest request,
                                         VkCommandPool pool, VkQueue queue) {
         if (pendingUpload || !source.encodedBytes || source.encodedBytes->empty()) {
             return {};
         }
+        const bool mips = request.generateChain;
         if (format == VK_FORMAT_R8G8_UNORM && !supportsFilteredTexture(format, mips)) {
             format = VK_FORMAT_R8G8B8A8_UNORM;
         }
@@ -622,7 +625,8 @@ struct VulkanMaterialTextures::Impl final {
             const auto candidate = entry.lock();
             const bool compatibleFormat = candidate && (candidate->sourceFormat == format ||
                 (format == VK_FORMAT_R8G8_UNORM && candidate->sourceFormat == VK_FORMAT_R8G8B8A8_UNORM));
-            if (compatibleFormat && (!mips || candidate->completeMipChain) &&
+            // A non-mip sampler must still see the source at level zero.
+            if (compatibleFormat && request.accepts(candidate->completeMipChain, candidate->allocation.reduced()) &&
                 candidate->hash == hash && candidate->source &&
                 detail::sameImageContent(candidate->source, source.encodedBytes)) {
                 return candidate;
@@ -637,6 +641,8 @@ struct VulkanMaterialTextures::Impl final {
             decoded.width = decoded.height = 1;
             decoded.pixels.resize(4);
         }
+        const bool reduced = budget && budget->preferLowerBaseMip(decoded.width, decoded.height, request.allowReduction) &&
+            detail::reduceMaterialBaseMip(decoded.pixels, decoded.width, decoded.height, format == VK_FORMAT_R8G8B8A8_SRGB);
         VkComponentMapping components{};
         const auto sourceFormat = format;
         const bool mr = format == VK_FORMAT_R8G8_UNORM;
@@ -665,7 +671,7 @@ struct VulkanMaterialTextures::Impl final {
             result->hash = hash;
             result->source = source.encodedBytes;
             cache.push_back(result);
-            result->allocation.markCached();
+            result->allocation.markCached(reduced);
         }
         return result;
     }
@@ -1020,9 +1026,9 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
                                                  VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB,
                                                  VK_FORMAT_R8G8B8A8_UNORM};
                     const auto format = slot == 1 && usage.preserveRed ? VK_FORMAT_R8G8B8A8_UNORM : formats[slot];
-                    const bool mips = detail::materialSamplerUsesMips(texture->sampler) ||
-                        (format == VK_FORMAT_R8G8B8A8_UNORM && usage.preserveRed && usage.needsMipChain);
-                    const auto image = impl_->image(mesh.images[texture->imageIndex], format, mips, pool, queue);
+                    const auto request = usage.mipRequest(detail::materialSamplerUsesMips(texture->sampler),
+                                                          format == VK_FORMAT_R8G8B8A8_UNORM);
+                    const auto image = impl_->image(mesh.images[texture->imageIndex], format, request, pool, queue);
                     if (impl_->pendingUpload) {
                         return {}; // Roll back descriptors; keep the submitted upload alive in Impl.
                     }
@@ -1118,6 +1124,9 @@ float VulkanMaterialTextures::anisotropySupported() const { return impl_->anisot
 float VulkanMaterialTextures::anisotropyEnabled() const { return impl_->anisotropy.enabled; }
 std::size_t VulkanMaterialTextures::residentImageCount() const {
     return impl_->budget ? impl_->budget->cachedImages : 0;
+}
+std::size_t VulkanMaterialTextures::residentReducedImageCount() const {
+    return impl_->budget ? impl_->budget->reducedImages : 0;
 }
 std::uint64_t VulkanMaterialTextures::residentImageBytes() const { return impl_->budget ? impl_->budget->used : 0; }
 std::uint64_t VulkanMaterialTextures::imageBudgetBytes() const { return impl_->budget ? impl_->budget->limit : 0; }

@@ -1151,6 +1151,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.debugLabelsAvailable = impl_->deviceContext.debugLabelsAvailable();
     stats.materialTexturesReady = impl_->materialTexturesReady;
     stats.residentMaterialImageCount = impl_->materialTextureOwner.residentImageCount();
+    stats.residentReducedMaterialImageCount = impl_->materialTextureOwner.residentReducedImageCount();
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
     stats.fxaaSupported = impl_->fxaaSupported;
     stats.fxaaRequested = impl_->fxaaRequested;

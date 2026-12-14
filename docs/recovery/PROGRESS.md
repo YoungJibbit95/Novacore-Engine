@@ -1,5 +1,29 @@
 # Recovery progress
 
+## Material budgets · 14 December 2026
+
+[RND-01](../development/nexus/engine/tasks/RND.md#eng-7a184f4b) and
+[RND-02](../development/nexus/engine/tasks/RND.md#eng-c963a833) remain open.
+The first upload of an eligible material may use a single coarser mip on
+effective budgets below 1 GiB. Keep non-mipmapped consumers at their original
+level zero, including shared occlusion and metallic/roughness images. Charge
+the real allocation and retain the explicit fallback on exhaustion. The choice
+depends on load order and lasts for the image's lifetime. Dynamic eviction,
+re-promotion and geometry streaming remain future work.
+
+On RTX 3070 Ti at 512 MiB the Nemisis development menu flow retained 69 images
+with 461.5 MiB allocated and zero rejected requests. The same flow previously
+rejected 49 requests. Verify with a 512 MiB start, then Automatic. Compare the
+active cap and reduced-image count in Graphics. Run the glTF material tests
+and inspect a mixed-sampler scene under Vulkan validation before changing the
+policy. The default 1 GiB tier keeps full detail after [#142](https://github.com/YoungJibbit95/Novacore-Engine/pull/142).
+
+[#143](https://github.com/YoungJibbit95/Novacore-Engine/pull/143) handles one
+transient device loss during creation. Runtime loss remains a separate failure.
+[#144](https://github.com/YoungJibbit95/Novacore-Engine/pull/144) exposes current
+image use in Studio. [#145](https://github.com/YoungJibbit95/Novacore-Engine/pull/145)
+adds approximate cloud attenuation to direct sunlight in the opt-in solar sky.
+
 ## Native pose publication · 13 December 2026
 
 [eng-dcb03efd](../development/nexus/engine/tasks/ANM.md#eng-dcb03efd) on

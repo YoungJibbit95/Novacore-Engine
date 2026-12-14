@@ -51,6 +51,19 @@ struct MaterialImageBudget final {
     std::uint64_t used = 0;
     std::uint64_t rejected = 0;
     std::size_t cachedImages = 0;
+    std::size_t reducedImages = 0;
+
+    // First upload only. Under the standard 1 GiB tier, leave room for
+    // subsequent maps by dropping one level when fewer than 16 RGBA bases
+    // would fit (64 MiB for 1K, capped at 256 MiB for 2K+). This is a quality
+    // decision. The actual Vulkan allocation still has to pass reserve().
+    [[nodiscard]] constexpr bool preferLowerBaseMip(std::uint32_t width, std::uint32_t height, bool mips) const {
+        constexpr std::uint64_t mib = 1024ULL * 1024;
+        if (!mips || limit >= 1024 * mib || used >= limit || width % 2 || height % 2) return false;
+        const auto texels = std::uint64_t{width} * height;
+        const auto headroom = std::min(texels, 4 * mib) * 4 * 16;
+        return texels >= mib && limit - used < headroom;
+    }
 
     bool reserve(std::uint64_t bytes) {
         if (bytes == 0 || used > limit || bytes > limit - used) {
@@ -84,6 +97,10 @@ public:
         if (cached_) {
             assert(budget_->cachedImages > 0);
             --budget_->cachedImages;
+            if (reduced_) {
+                assert(budget_->reducedImages > 0);
+                --budget_->reducedImages;
+            }
         }
         (void)budget_->release(bytes_);
     }
@@ -97,9 +114,13 @@ public:
         return true;
     }
 
-    void markCached() noexcept {
+    [[nodiscard]] bool reduced() const noexcept { return reduced_; }
+
+    void markCached(bool reduced = false) noexcept {
         assert(budget_ && !cached_);
         ++budget_->cachedImages;
+        if (reduced) ++budget_->reducedImages;
+        reduced_ = reduced;
         cached_ = true;
     }
 
@@ -107,6 +128,7 @@ private:
     std::shared_ptr<MaterialImageBudget> budget_;
     std::uint64_t bytes_ = 0;
     bool cached_ = false;
+    bool reduced_ = false;
 };
 
 struct MaterialTextureUniforms final {
@@ -222,9 +244,31 @@ materialOcclusionPlan(const assets::GltfMeshData& mesh, const assets::GltfMateri
     };
 }
 
+struct MaterialMipRequest final {
+    bool generateChain;
+    bool allowReduction;
+
+    [[nodiscard]] constexpr bool accepts(bool completeChain, bool reduced) const {
+        return (!generateChain || completeChain) && (!reduced || allowReduction);
+    }
+};
+
 struct MaterialImageRequirements final {
     bool preserveRed = false;
     bool needsMipChain = false;
+    bool needsOriginalBase = false;
+
+    void includeSampler(bool usesMips) {
+        needsMipChain |= usesMips;
+        needsOriginalBase |= !usesMips;
+    }
+
+    // One linear image may need both a full chain for AO and the original
+    // level zero for a separate, non-mipmapped metallic/roughness sampler.
+    [[nodiscard]] MaterialMipRequest mipRequest(bool samplerMips, bool linearRgba) const {
+        const bool shared = linearRgba && preserveRed;
+        return {samplerMips || (shared && needsMipChain), samplerMips && !(shared && needsOriginalBase)};
+    }
 };
 
 // Share one linear image when multiple glTF texture objects refer to the same
@@ -241,11 +285,11 @@ materialImageRequirements(const assets::GltfMeshData& mesh, const std::vector<bo
         if (const auto ao = materialOcclusionPlan(mesh, material); ao && ao->mode != MaterialOcclusionMode::Disabled) {
             auto& usage = requirements[ao->texture.imageIndex];
             usage.preserveRed = true;
-            usage.needsMipChain |= materialSamplerUsesMips(ao->texture.sampler);
+            usage.includeSampler(materialSamplerUsesMips(ao->texture.sampler));
         }
         for (const auto index : {material.metallicRoughnessTextureIndex, material.normalTextureIndex}) {
             if (const auto texture = resolveMaterialTexture(mesh, index)) {
-                requirements[texture->imageIndex].needsMipChain |= materialSamplerUsesMips(texture->sampler);
+                requirements[texture->imageIndex].includeSampler(materialSamplerUsesMips(texture->sampler));
             }
         }
     }
