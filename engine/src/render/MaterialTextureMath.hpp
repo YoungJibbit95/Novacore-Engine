@@ -53,16 +53,20 @@ struct MaterialImageBudget final {
     std::size_t cachedImages = 0;
     std::size_t reducedImages = 0;
 
-    // First upload only. Under the standard 1 GiB tier, leave room for
-    // subsequent maps by dropping one level when fewer than 16 RGBA bases
-    // would fit (64 MiB for 1K, capped at 256 MiB for 2K+). This is a quality
-    // decision. The actual Vulkan allocation still has to pass reserve().
+    // First upload only. Keep room for late material and sky uploads.
+    // Small tiers start reducing below 16 RGBA bases, larger tiers below
+    // eight (32 MiB at 1K, capped at 128 MiB at 2K+). The actual Vulkan
+    // allocation, including mip levels and alignment, still passes reserve().
     [[nodiscard]] constexpr bool preferLowerBaseMip(std::uint32_t width, std::uint32_t height, bool mips) const {
         constexpr std::uint64_t mib = 1024ULL * 1024;
-        if (!mips || limit >= 1024 * mib || used >= limit || width % 2 || height % 2) return false;
+        if (!mips || used >= limit || width % 2 || height % 2) return false;
         const auto texels = std::uint64_t{width} * height;
-        const auto headroom = std::min(texels, 4 * mib) * 4 * 16;
-        return texels >= mib && limit - used < headroom;
+        const auto remaining = limit - used;
+        // Even a single-channel base cannot fit after halving both dimensions.
+        if (texels < mib || texels / 4 > remaining) return false;
+        const auto bases = limit < 1024 * mib ? 16ULL : 8ULL;
+        const auto headroom = std::min(texels, 4 * mib) * 4 * bases;
+        return remaining < headroom;
     }
 
     bool reserve(std::uint64_t bytes) {
