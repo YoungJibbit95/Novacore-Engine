@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 
 namespace novacore::editor {
@@ -277,6 +278,53 @@ void atmosphereOptions(StudioPanelState& panels) {
     slider(shading, "Highlight bloom", shading.bloomStrength, 0, 0.6F, "%.2f");
 }
 
+const char* imageState(const render::RenderBackendFrameStats& stats) {
+    if (!stats.submittedFrames) return "Waiting";
+    if (!stats.materialTexturesReady) return "Unavailable";
+    if (stats.lastMaterialFallbackDrawCount) return "Fallback";
+    return "Ready";
+}
+
+void imageResidency(StudioPanelState& panels, const render::RenderBackendFrameStats& stats, bool inSettings = false) {
+    constexpr double mib = 1024.0 * 1024.0;
+    char label[128];
+    if (!stats.submittedFrames)
+        std::snprintf(label, sizeof(label), "Images: Waiting###image-residency");
+    else
+        std::snprintf(label, sizeof(label), "Images: %s %.1f/%.1f MiB###image-residency", imageState(stats),
+            static_cast<double>(stats.residentMaterialImageBytes) / mib,
+            static_cast<double>(stats.materialImageBudgetBytes) / mib);
+    if (ImGui::Button(label)) ImGui::OpenPopup("##image-residency-detail");
+    probeStudioWidget(panels, inSettings ? "settings-image-residency" : "image-residency");
+    ImGui::SetItemTooltip("Material image residency and controls");
+    const auto viewportSize = ImGui::GetMainViewport()->Size;
+    const float width = std::max(1.0F, std::min(ImGui::GetFontSize() * 25, viewportSize.x - 12));
+    ImGui::SetNextWindowSizeConstraints({width, 0}, {width, viewportSize.y * 0.72F});
+    if (ImGui::BeginPopup("##image-residency-detail")) {
+        ImGui::Text("Material images: %s", imageState(stats));
+        if (stats.submittedFrames) {
+            ImGui::Text("Resident: %llu / %llu bytes",
+                static_cast<unsigned long long>(stats.residentMaterialImageBytes),
+                static_cast<unsigned long long>(stats.materialImageBudgetBytes));
+            ImGui::Text("Resident images: %zu", stats.residentMaterialImageCount);
+            ImGui::Text("Last submission: %zu mapped, %zu fallback draws",
+                stats.lastMaterialTextureDrawCount, stats.lastMaterialFallbackDrawCount);
+            ImGui::Text("Budget rejections since startup: %llu",
+                static_cast<unsigned long long>(stats.materialImageBudgetRejectCount));
+            ImGui::TextWrapped("Allocation includes shared material images and optional sky environment images. "
+                "Rejections are cumulative and do not necessarily indicate current pressure.");
+        } else ImGui::TextWrapped("Waiting for the first renderer submission.");
+        ImGui::Separator();
+        ImGui::BeginDisabled(panels.shading.view != View::Lit);
+        if (ImGui::Checkbox("Use material maps in Lit preview", &panels.shading.materialMaps))
+            panels.shading.quality = Quality::Custom;
+        probeStudioWidget(panels, "residency-maps");
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("Preview only; does not change the map.");
+        ImGui::EndPopup();
+    }
+}
+
 void renderStatus(const render::RenderBackendFrameStats& stats) {
     if (!stats.submittedFrames) {
         ImGui::TextDisabled("Waiting for the first Vulkan submission");
@@ -318,6 +366,7 @@ void renderSettings(StudioPanelState& panels, const render::RenderBackendFrameSt
     probeStudioWidget(panels, "render-reset");
 
     ImGui::TextDisabled("Viewport preview only");
+    imageResidency(panels, stats, true);
     if (ImGui::BeginTabBar("##render-settings-sections")) {
         if (ImGui::BeginTabItem("Effects")) {
             ImGui::BeginDisabled(shading.view != View::Lit);
@@ -372,9 +421,18 @@ void drawStudioRenderControls(StudioPanelState& panels, const render::RenderBack
     const float qualityWidth = ImGui::CalcTextSize("Balanced").x + 2 * style.FramePadding.x + ImGui::GetFrameHeight();
     const float available = ImGui::GetContentRegionAvail().x;
     const float settingsWidth = ImGui::CalcTextSize("Render settings").x + 2 * style.FramePadding.x;
+    constexpr double mib = 1024.0 * 1024.0;
+    char imageLabel[128];
+    if (!stats.submittedFrames) std::snprintf(imageLabel, sizeof(imageLabel), "Images: Waiting");
+    else std::snprintf(imageLabel, sizeof(imageLabel), "Images: %s %.1f/%.1f MiB", imageState(stats),
+        static_cast<double>(stats.residentMaterialImageBytes) / mib,
+        static_cast<double>(stats.materialImageBudgetBytes) / mib);
+    const float imageWidth = ImGui::CalcTextSize(imageLabel).x + 2 * style.FramePadding.x;
+    const bool showImages = available >= settingsWidth + gap + imageWidth;
+    const float baseWidth = settingsWidth + (showImages ? gap + imageWidth : 0);
     const float lightWidth = 2 * gap + lightingPresetsWidth();
-    const bool showLighting = available >= settingsWidth + lightWidth;
-    const float selectorsWidth = settingsWidth + (showLighting ? lightWidth : 0) + viewWidth + qualityWidth + 2 * gap;
+    const bool showLighting = available >= baseWidth + lightWidth;
+    const float selectorsWidth = baseWidth + (showLighting ? lightWidth : 0) + viewWidth + qualityWidth + 2 * gap;
     float effectsWidth = selectorsWidth;
     for (const auto& effect : effects(panels.shading)) {
         effectsWidth += gap + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(effect.label).x;
@@ -384,6 +442,11 @@ void drawStudioRenderControls(StudioPanelState& panels, const render::RenderBack
     if (ImGui::Button("Render settings")) panels.openRenderSettings = true;
     ImGui::PopStyleColor();
     probeStudioWidget(panels, "render-settings");
+
+    if (showImages) {
+        ImGui::SameLine();
+        imageResidency(panels, stats);
+    }
 
     if (showLighting) {
         ImGui::SameLine(0, 2 * gap);

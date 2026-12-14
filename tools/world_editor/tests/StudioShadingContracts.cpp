@@ -142,9 +142,15 @@ bool studioRenderBarContract() {
     if (world::serializeWorldJson(editor.doc, before)) return false;
 
     auto& io = ImGui::GetIO();
-    io.DisplaySize = {1280, 800};
+    io.DisplaySize = {1600, 800};
     bool enabled = true;
-    const render::RenderBackendFrameStats stats{};
+    render::RenderBackendFrameStats stats{};
+    stats.submittedFrames = 1;
+    stats.materialTexturesReady = true;
+    stats.residentMaterialImageBytes = 12 * 1024 * 1024;
+    stats.materialImageBudgetBytes = 256 * 1024 * 1024;
+    stats.lastMaterialTextureDrawCount = 3;
+    stats.materialImageBudgetRejectCount = 1;
     const auto frame = [&] {
         ImGui::NewFrame();
         panels.probes.clear();
@@ -172,7 +178,7 @@ bool studioRenderBarContract() {
     frame();
     float rowY = -1;
     float right = 0;
-    for (const char* id : {"render-settings", "render-view", "render-quality", "render-shadows", "render-sky",
+    for (const char* id : {"render-settings", "image-residency", "render-view", "render-quality", "render-shadows", "render-sky",
             "render-haze", "render-fxaa", "render-maps", "render-reflections"}) {
         const auto item = probe(id);
         if (item == panels.probes.end()) return false;
@@ -183,6 +189,15 @@ bool studioRenderBarContract() {
             return false;
         right = rect.x + rect.w;
     }
+
+    // The residency popup uses the same preview setting as the render tools.
+    if (!click("image-residency") || !click("residency-maps") || panels.shading.materialMaps ||
+        panels.shading.quality != StudioPreviewQuality::Custom) return false;
+    if (!click("residency-maps") || !panels.shading.materialMaps) return false;
+    io.AddMousePosEvent(5, 725);
+    frame();
+    io.AddMouseButtonEvent(0, true); frame();
+    io.AddMouseButtonEvent(0, false); frame();
 
     // Click through the normal widget path and assemble the resulting frame.
     if (!click("render-quality") || !click("render-quality-detail") ||
@@ -237,8 +252,39 @@ bool studioRenderBarContract() {
     io.DisplaySize.x = 480;
     frame();
     frame();
-    const bool compact = probe("render-settings") != panels.probes.end() &&
+    const auto settings = probe("render-settings");
+    const auto images = probe("image-residency");
+    const bool compact = settings != panels.probes.end() && images != panels.probes.end() &&
+        settings->logicalRect.x + settings->logicalRect.w <= images->logicalRect.x &&
+        images->logicalRect.x + images->logicalRect.w <= io.DisplaySize.x &&
         probe("render-reflections") == panels.probes.end();
+    stats.lastMaterialFallbackDrawCount = 2;
+    frame();
+    const auto fallback = probe("image-residency");
+    if (fallback == panels.probes.end() || fallback->logicalRect.x + fallback->logicalRect.w > io.DisplaySize.x ||
+        !click("image-residency") || probe("residency-maps") == panels.probes.end()) return false;
+    io.AddMousePosEvent(5, 725); frame();
+    io.AddMouseButtonEvent(0, true); frame();
+    io.AddMouseButtonEvent(0, false); frame();
+    stats.submittedFrames = 0;
+    frame();
+    if (probe("image-residency") == panels.probes.end()) return false;
+    // Scaled and narrow layouts may move the indicator into Render settings.
+    for (const float scale : {1.0F, 1.5F}) {
+        io.FontGlobalScale = scale;
+        for (const float width : {320.0F, 480.0F, 720.0F}) {
+            io.DisplaySize.x = width;
+            frame(); frame();
+            const auto renderSettings = probe("render-settings");
+            if (renderSettings == panels.probes.end() ||
+                renderSettings->logicalRect.x + renderSettings->logicalRect.w > width) return false;
+            const auto indicator = probe("image-residency");
+            if (indicator != panels.probes.end() &&
+                (indicator->logicalRect.x < renderSettings->logicalRect.x + renderSettings->logicalRect.w ||
+                 indicator->logicalRect.x + indicator->logicalRect.w > width)) return false;
+        }
+    }
+    io.FontGlobalScale = 1.0F;
     io.DisplaySize.x = previousWidth;
     enabled = false;
     frame();
