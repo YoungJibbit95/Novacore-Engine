@@ -8,6 +8,10 @@
 #include <limits>
 
 namespace {
+namespace cloud {
+using std::clamp;
+#include "../shaders/vulkan/environment/atmosphere/cloud_shadow_math.glsl"
+} // namespace cloud
 namespace fog {
 using std::clamp;
 using std::exp;
@@ -50,6 +54,27 @@ void testFogTransport() {
             if (depth > slope) expect(nearHalf > total * .5F, "extinction prioritizes the nearest air");
         }
     }
+}
+
+void testCloudShadow() {
+    expect(near(cloud::cloudWindX(2048), 128) && near(cloud::cloudWindY(2048), 64),
+           "both cloud wind coordinates wrap by whole 64-cell sky noise periods");
+    expect(near(cloud::cloudShadowHeight(0), 1) && near(cloud::cloudShadowHeight(1000), 0),
+           "cloud projection is bounded at and above its virtual layer");
+    for (float density : {0.F, .5F, 1.F}) {
+        for (float cover : {0.F, .5F, 1.F}) {
+            for (float sun : {-1.F, .03F, .1F, .2F, 1.F}) {
+                const float visibility = cloud::cloudShadowVisibility(density, cover, sun, 1);
+                expect(visibility >= .76F && visibility <= 1.F,
+                       "cloud visibility remains a subtle bounded sunlight multiplier");
+                if (density == 0 || cover == 0 || sun <= .03F)
+                    expect(near(visibility, 1), "clear or below-horizon sunlight is unchanged");
+            }
+        }
+    }
+    expect(near(cloud::cloudShadowVisibility(1, 1, 1, 1), .76F) &&
+           near(cloud::cloudShadowVisibility(1, 1, 1, 0), 1),
+           "cloud shadow fades continuously out at the layer");
 }
 
 void testSolarAtmosphere() {
@@ -105,6 +130,7 @@ int main() {
     using namespace novacore::render;
     testSolarAtmosphere();
     testFogTransport();
+    testCloudShadow();
     expect(!RenderFrameInfo{}.skyEnvironmentReflectionsEnabled, "specular sky IBL is opt-in");
     expect(!RenderBackendFrameStats{}.skyEnvironmentReflectionsReady &&
                RenderBackendFrameStats{}.lastSkyEnvironmentDrawCount == 0,

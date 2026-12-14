@@ -18,6 +18,8 @@ layout(location = 6) in vec3 v_world_position;
 #include "material_textures.glsl"
 #include "materials/surface_ripples.glsl"
 #include "material_direct_light.glsl"
+#include "environment/atmosphere/solar_atmosphere.glsl"
+#include "environment/atmosphere/cloud_shadow_math.glsl"
 #ifdef MATERIAL_ENVIRONMENT
 #include "material_environment.glsl"
 #endif
@@ -25,6 +27,21 @@ layout(location = 7) in vec2 v_uv1;
 #endif
 
 #ifdef MATERIAL_TEXTURES
+float cloudSunVisibility(vec3 position, vec3 sun) {
+    vec4 atmosphere = material_frame.solar_atmosphere;
+    if (atmosphere.x < 0.0 || atmosphere.y <= 0.0 || sun.y <= 0.03
+        || position.y >= 1000.0 || material_frame.panorama.w > 0.5) return 1.0;
+    float height = cloudShadowHeight(position.y);
+    // At ground level the sunward offset uses the sky's own curved-layer
+    // projection. Both wind components wrap by whole 64-cell noise tiles.
+    vec2 p = position.xz * 0.00265 + sun.xz * (2.65 * height / (sun.y + 0.16))
+        + vec2(7.4, 18.2) - vec2(cloudWindX(atmosphere.x), cloudWindY(atmosphere.x));
+    const mat2 octave = mat2(2.0, 1.0, -1.0, 2.0);
+    float field = (0.52 * skyNoise(p) + 0.26 * skyNoise(octave * p)) / 0.78;
+    float density = smoothstep(0.42, 0.68, field);
+    return cloudShadowVisibility(density, atmosphere.y, sun.y, height);
+}
+
 vec2 panoramaUv(vec2 uv) {
     float elevationMask = smoothstep(0.06, 0.32, 0.5 - uv.y);
     float longitude = uv.x * 6.2831853;
@@ -119,6 +136,7 @@ void main() {
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
     keyVisibility = directionalVisibility(v_world_position, normal);
 #endif
+    keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
     vec3 lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
         * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
     lit += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared)
