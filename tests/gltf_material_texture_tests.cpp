@@ -401,7 +401,20 @@ void testMaterialAllocationLifetime() {
     constexpr auto reduce = [](std::uint64_t cap, std::uint64_t free, std::uint32_t edge, bool mips = true) {
         return MaterialImageBudget{cap, cap - free}.preferLowerBaseMip(edge, edge, mips);
     };
+    // Standard/large tiers retain full quality until half the small-tier
+    // headroom. Exhaustion and images without a usable lower mip stay explicit.
     static_assert(!reduce(1024 * mib, 1, 2048));
+    static_assert(!reduce(1024 * mib, mib - 1, 2048));
+    static_assert(!reduce(1024 * mib, 128 * mib, 2048));
+    static_assert(reduce(1024 * mib, 128 * mib - 1, 2048));
+    static_assert(!reduce(1536 * mib, 32 * mib, 1024));
+    static_assert(reduce(1536 * mib, 32 * mib - 1, 1024));
+    static_assert(!reduce(2048 * mib, 128 * mib, 4096));
+    static_assert(reduce(2048 * mib, 127 * mib, 4096));
+    static_assert(!reduce(1024 * mib, 64 * mib, 2048, false));
+    static_assert(!reduce(1024 * mib, 64 * mib, 2049));
+    static_assert(!reduce(1024 * mib, 4 * mib, 512));
+    static_assert(!MaterialImageBudget{1024 * mib, 1023 * mib}.preferLowerBaseMip(UINT32_MAX-1, UINT32_MAX-1, true));
     static_assert(!reduce(512 * mib, 256 * mib, 2048));
     static_assert(reduce(512 * mib, 256 * mib - 1, 2048));
     static_assert(!reduce(768 * mib, 64 * mib, 1024));

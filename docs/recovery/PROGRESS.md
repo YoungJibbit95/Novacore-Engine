@@ -1,5 +1,22 @@
 # Recovery progress
 
+## Late material uploads on Nysa · 14 December 2026
+
+[RND-02](../development/nexus/engine/tasks/RND.md#eng-c963a833) remains open.
+The 1 GiB and larger tiers now use one coarser base on eligible first uploads
+when less than eight RGBA bases remain, capped at 128 MiB of headroom.
+Smaller tiers retain their earlier threshold. Skip downsampling when even a
+single-channel reduced base could not fit. Vulkan allocation requirements
+still determine admission. No forced eviction or automatic promotion.
+
+A local MinGW Release comparison on RTX 3070 Ti, 1280 × 720, used the edited
+Nysa layout with 219 Studio placements and the private 2v2 menu flow. Compared
+with the prior policy at the same 1 GiB cap, rejected allocations fell from
+14 to zero, resident images rose from 149 to 152 and tracked image memory
+fell from 1,073,639,936 to 1,014,242,816 bytes. Both runs presented three
+remote operators through tick 960 and released them on exit. The local map
+overlay is excluded from distribution. Results depend on content and order.
+
 ## Material budgets · 14 December 2026
 
 [RND-01](../development/nexus/engine/tasks/RND.md#eng-7a184f4b) and
