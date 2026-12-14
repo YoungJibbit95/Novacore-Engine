@@ -85,6 +85,7 @@ void StudioShading::apply(render::RenderFrameInfo& frame) const {
 
 const char* studioMaterialImageState(const render::RenderBackendFrameStats& stats) {
     if (!stats.submittedFrames) return "Waiting";
+    if (stats.lastMaterialFallbackDrawCount && stats.lastMaterialTextureDrawCount) return "Mixed";
     if (stats.lastMaterialFallbackDrawCount) return "Fallback";
     if (stats.lastMaterialTextureDrawCount) return "Mapped";
     return "Inactive";
@@ -305,6 +306,15 @@ void imageResidency(StudioPanelState& panels, const render::RenderBackendFrameSt
     if (ImGui::BeginPopup("##image-residency-detail")) {
         ImGui::TextWrapped("Material images: %s", studioMaterialImageState(stats));
         if (stats.submittedFrames) {
+            if (const auto limit = stats.materialImageBudgetBytes) {
+                const auto used = stats.residentMaterialImageBytes;
+                const auto available = limit > used ? limit - used : 0;
+                const double fraction = static_cast<double>(used) / static_cast<double>(limit);
+                std::snprintf(label, sizeof(label), "%.1f%% used  /  %.1f MiB free",
+                    fraction * 100.0, static_cast<double>(available) / mib);
+                ImGui::ProgressBar(static_cast<float>(std::min(fraction, 1.0)), {-1, 0}, "");
+                ImGui::TextWrapped("%s", label);
+            }
             ImGui::TextWrapped("Resident bytes: %llu", static_cast<unsigned long long>(stats.residentMaterialImageBytes));
             ImGui::TextWrapped("Limit bytes: %llu", static_cast<unsigned long long>(stats.materialImageBudgetBytes));
             ImGui::TextWrapped("Resident images: %zu", stats.residentMaterialImageCount);

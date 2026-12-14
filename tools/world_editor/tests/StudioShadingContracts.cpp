@@ -20,7 +20,7 @@ bool studioShadingContract() {
     stats.lastMaterialFallbackDrawCount = 1;
     if (state() != "Fallback") return false;
     stats.lastMaterialTextureDrawCount = 2;
-    if (state() != "Fallback") return false; // Counts can overlap.
+    if (state() != "Mixed") return false; // Both counters are active, even if they overlap.
     stats.lastMaterialFallbackDrawCount = 0;
     if (state() != "Mapped") return false;
     stats.lastMaterialTextureDrawCount = 0;
