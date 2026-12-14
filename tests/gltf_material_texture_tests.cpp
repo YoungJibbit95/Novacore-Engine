@@ -307,6 +307,11 @@ void testMaterialFiltering() {
     expect(materialFallbackDetailWeight(.08F) == 1.0F && partialDetail > 0.0F && partialDetail < 1.0F &&
                materialFallbackDetailWeight(.40F) == 0.0F,
            "fallback detail preserves the near pattern and vanishes smoothly at small screen sizes");
+    expect(materialHorizonVisibility(1.0F) == 1.0F && materialHorizonVisibility(0.0F) == 1.0F &&
+               materialHorizonVisibility(-.5F) == .25F && materialHorizonVisibility(-1.0F) == 0.0F,
+           "specular sky is retained above the mesh horizon and attenuated into the surface");
+    expect(materialHorizonVisibility(-1.001F) == 0.0F && materialHorizonVisibility(1.001F) == 1.0F,
+           "horizon visibility stays bounded at floating-point endpoints");
     for (const float cosine : {0.0F, .001F, .25F, .75F, 1.0F}) {
         expect(std::abs(materialSchlickWeight(cosine) - std::pow(1.0F - cosine, 5.0F)) < .000001F,
                "fixed Schlick multiplications match the BRDF reference exponent");

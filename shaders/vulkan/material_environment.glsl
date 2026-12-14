@@ -4,7 +4,8 @@
 layout(set = 2, binding = 0) uniform samplerCube sky_environment;
 layout(set = 2, binding = 1) uniform sampler2D sky_brdf;
 
-vec3 materialSkyEnvironment(vec3 normal, vec3 view, vec3 albedo, float metallic, float roughness, vec3 sun) {
+vec3 materialSkyEnvironment(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
+                            float metallic, float roughness, vec3 sun) {
     float nv = clamp(dot(normal, view), 0.0, 1.0);
     // A coincident eye produces zero V; back-facing/invalid pairs have no
     // reflected contribution. Never sample a cube with a zero direction.
@@ -20,7 +21,8 @@ vec3 materialSkyEnvironment(vec3 normal, vec3 view, vec3 albedo, float metallic,
     }
     vec2 ab = texture(sky_brdf, vec2(nv, roughness)).rg;
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
-    return radiance * (f0 * ab.x + ab.y);
+    float visibility = materialHorizonVisibility(dot(reflection, surfaceNormal));
+    return radiance * (f0 * ab.x + ab.y) * visibility;
 }
 
 // The broadest GGX mip approximates hemispherical irradiance. Modulate only
