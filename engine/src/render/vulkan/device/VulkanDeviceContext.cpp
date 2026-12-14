@@ -3,6 +3,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
 #include "VulkanDeviceCapabilities.hpp"
+#include "VulkanDeviceCreation.hpp"
 #include "../../VulkanDiagnostics.hpp"
 #include "../../VulkanPresentTiming.hpp"
 #include "novacore/core/Log.hpp"
@@ -12,6 +13,8 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <vector>
 
 namespace novacore::render::detail {
@@ -122,25 +125,43 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
     createInfo.enabledExtensionCount = 1;
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
+    const VkDeviceCreateInfo* withTiming = nullptr;
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    VkDeviceCreateInfo timingInfo = createInfo;
     if (presentTiming && presentTiming->prepareDevice(physicalDevice_)) {
         std::ranges::copy(detail::VulkanPresentTiming::deviceExtensions, deviceExtensions.begin() + 1);
-        createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
-        createInfo.pNext = presentTiming->enabledFeatures();
+        timingInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+        timingInfo.pNext = presentTiming->enabledFeatures();
+        withTiming = &timingInfo;
     }
 #endif
-    auto deviceResult = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
+    const auto creation = createStartupDevice(
+        physicalDevice_, createInfo, withTiming, vkCreateDevice, [this](VkResult reason) {
+            const auto context = "vkCreateDevice on " + selectedDeviceName_ + " returned " + vkResultName(reason);
+            if (reason == VK_ERROR_DEVICE_LOST) {
+                constexpr auto delay = std::chrono::milliseconds{250};
+                core::logWarning("render", context + ". Retrying startup once on the same GPU in " +
+                    std::to_string(delay.count()) + " ms.");
+                std::this_thread::sleep_for(delay);
+            } else {
+                core::logWarning("render", context + ". Retrying without optional present timing capture.");
+            }
+        });
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    if (deviceResult != VK_SUCCESS && createInfo.pNext) {
-        core::logWarning("render", "Present timing device creation failed; retrying without capture extensions");
+    if (withTiming && !creation.presentTiming) {
         presentTiming->disableDevice();
-        createInfo.enabledExtensionCount = 1;
-        createInfo.pNext = nullptr;
-        deviceResult = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
     }
 #endif
-    if (!vkOk(deviceResult, "vkCreateDevice")) {
+    if (!vkOk(creation.result, "vkCreateDevice")) {
+        if (creation.retriedLoss) {
+            core::logWarning("render", "Vulkan startup retry exhausted on " + selectedDeviceName_ +
+                ". Relaunch the application. If device loss persists, check the GPU driver and system logs.");
+        }
         return false;
+    }
+    device_ = creation.device;
+    if (creation.retriedLoss) {
+        core::logInfo("render", "vkCreateDevice succeeded after startup retry on " + selectedDeviceName_);
     }
     materialSamplerAnisotropyEnabled_ = features.samplerAnisotropy != VK_FALSE;
 
