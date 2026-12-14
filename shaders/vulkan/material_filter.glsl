@@ -17,6 +17,13 @@ float materialEffectiveRoughness(float roughness, float normalVariance, float al
     return normalVariance > 0.0F ? sqrt(sqrt(alphaSquared)) : roughness;
 }
 
+// A perturbed shading normal can reflect the sky through the smooth surface.
+// Fade that part of the specular lobe below the local mesh horizon.
+float materialHorizonVisibility(float reflectionElevation) {
+    float visibility = clamp(1.0F + reflectionElevation, 0.0F, 1.0F);
+    return visibility * visibility;
+}
+
 float materialFallbackDetailWeight(float cellsPerPixel) {
     // The grain has two cells per weave period. Fade before either becomes
     // a subpixel pattern, leaving its average albedo in distant fragments.

@@ -82,6 +82,9 @@ void main() {
         uv_base = panoramaUv(uv_base);
         uv_emissive = material.uv_sets.x == material.uv_sets.w ? uv_base : panoramaUv(uv_emissive);
     }
+#ifdef MATERIAL_ENVIRONMENT
+    vec3 surfaceNormal = normal;
+#endif
     float geometricY = normal.y;
     float mapVariance;
     normal = materialNormal(v_world_position, normal, uv_normal, mapVariance);
@@ -159,7 +162,7 @@ void main() {
     if (material_frame.parameters.y > 0.5) {
         float environmentRoughness = materialEffectiveRoughness(roughness, mapVariance, alphaSquared);
         indirect *= skyAmbientTint(normal);
-        indirect += materialSkyEnvironment(normal, view, albedo, metallic, environmentRoughness, lightDir);
+        indirect += materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic, environmentRoughness, lightDir);
     }
 #endif
     lit += indirect * ambientVisibility;
