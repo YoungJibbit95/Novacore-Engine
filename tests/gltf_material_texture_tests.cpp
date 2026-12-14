@@ -415,6 +415,21 @@ void testMaterialAllocationLifetime() {
     static_assert(!reduce(1024 * mib, 64 * mib, 2049));
     static_assert(!reduce(1024 * mib, 4 * mib, 512));
     static_assert(!MaterialImageBudget{1024 * mib, 1023 * mib}.preferLowerBaseMip(UINT32_MAX-1, UINT32_MAX-1, true));
+    constexpr auto dense = [](std::uint64_t cap, std::uint64_t used, std::size_t images) {
+        MaterialImageBudget budget{cap, used};
+        budget.cachedImages = images;
+        return budget;
+    };
+    constexpr auto crowded = dense(512 * mib, 192 * mib, 64);
+    static_assert(crowded.preferLowerBaseMip(1024, 1024, true));
+    static_assert(crowded.preferLowerBaseMip(2048, 2048, true));
+    static_assert(!crowded.preferLowerBaseMip(1024, 1024, false));
+    static_assert(!crowded.preferLowerBaseMip(1024, 1023, true));
+    static_assert(!crowded.preferLowerBaseMip(512, 512, true));
+    static_assert(!dense(512 * mib, 192 * mib - 1, 64).preferLowerBaseMip(1024, 1024, true));
+    static_assert(!dense(512 * mib, 192 * mib, 63).preferLowerBaseMip(1024, 1024, true));
+    static_assert(!dense(768 * mib, 400 * mib, 100).preferLowerBaseMip(2048, 2048, true));
+    static_assert(!dense(512 * mib, 512 * mib - 1, 100).preferLowerBaseMip(2048, 2048, true));
     static_assert(!reduce(512 * mib, 256 * mib, 2048));
     static_assert(reduce(512 * mib, 256 * mib - 1, 2048));
     static_assert(!reduce(768 * mib, 64 * mib, 1024));
