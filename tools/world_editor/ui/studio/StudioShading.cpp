@@ -318,6 +318,8 @@ void imageResidency(StudioPanelState& panels, const render::RenderBackendFrameSt
             ImGui::TextWrapped("Resident bytes: %llu", static_cast<unsigned long long>(stats.residentMaterialImageBytes));
             ImGui::TextWrapped("Limit bytes: %llu", static_cast<unsigned long long>(stats.materialImageBudgetBytes));
             ImGui::TextWrapped("Resident images: %zu", stats.residentMaterialImageCount);
+            if (stats.residentReducedMaterialImageCount)
+                ImGui::TextWrapped("One mip lower: %zu images", stats.residentReducedMaterialImageCount);
             ImGui::TextWrapped("Mapped draws: %zu", stats.lastMaterialTextureDrawCount);
             ImGui::TextWrapped("Fallback draws: %zu", stats.lastMaterialFallbackDrawCount);
             ImGui::TextWrapped("Budget rejections since startup: %llu",

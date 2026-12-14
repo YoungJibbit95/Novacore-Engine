@@ -1,4 +1,5 @@
 #include "../engine/src/assets/ImageDecoder.hpp"
+#include "../engine/src/render/MaterialBaseMip.hpp"
 #include "../engine/src/render/MaterialTextureMath.hpp"
 #include "../engine/src/render/MaterialScalarPacking.hpp"
 #include "novacore/assets/GltfAnimationBridge.hpp"
@@ -234,6 +235,49 @@ void testScalarStorage() {
            "truncation, one-byte deviations and nonendpoint constants preserve the source for fallback");
 }
 
+void testBaseMip() {
+    using novacore::render::detail::reduceMaterialBaseMip;
+    using Bytes = std::vector<std::uint8_t>;
+    const Bytes checker{0, 0, 0, 255, 255, 0, 1, 0,
+                        255, 0, 1, 0, 0, 255, 0, 255};
+    for (bool srgb : {false, true}) {
+        Bytes image = checker;
+        std::uint32_t width = 2, height = 2;
+        expect(reduceMaterialBaseMip(image, width, height, srgb) && width == 1 && height == 1 &&
+                   image == (srgb ? Bytes{188, 137, 1, 128} : Bytes{128, 64, 1, 128}),
+               "base mip averages RGB in linear light and alpha independently, rounding half steps up");
+    }
+
+    Bytes rows;
+    for (std::uint8_t i = 0; i < 24; ++i) rows.insert(rows.end(), {i, 42, 0, 255});
+    std::uint32_t width = 6, height = 4;
+    expect(reduceMaterialBaseMip(rows, width, height, false) && width == 3 && height == 2 &&
+               rows == Bytes{4,42,0,255, 6,42,0,255, 8,42,0,255, 16,42,0,255, 18,42,0,255, 20,42,0,255},
+           "in-place reduction preserves row order and stride across a rectangular image");
+
+    for (unsigned i = 0; i < 256; ++i) {
+        const auto value = static_cast<std::uint8_t>(i);
+        Bytes image(16, value);
+        width = height = 2;
+        expect(reduceMaterialBaseMip(image, width, height, true) && image == Bytes(4, value),
+               "all uniform sRGB code values survive reduction");
+    }
+    const auto reject = [](std::uint32_t w, std::uint32_t h, Bytes image) {
+        const auto before = image;
+        auto x = w, y = h;
+        expect(!reduceMaterialBaseMip(image, x, y, true) && image == before && x == w && y == h,
+               "unsuitable image leaves dimensions and pixels unchanged");
+    };
+    reject(0, 2, {});
+    reject(2, 0, {});
+    reject(1, 4, checker);
+    reject(2, 3, Bytes(24));
+    reject(2, 2, Bytes(15));
+    reject(2, 2, Bytes(17));
+    reject(2, 2, {});
+    reject(1U << 31, 1U << 31, {}); // RGBA byte count would wrap to zero.
+}
+
 void testMaterialFiltering() {
     using namespace material_filter;
     constexpr float roughness = 0.20F;
@@ -310,6 +354,18 @@ void testOcclusionTexturePlanning() {
                sharedImageMips[0].preserveRed && sharedImageMips[0].needsMipChain,
            "different AO samplers share the full mip chain instead of duplicating the linear image");
 
+    for (bool samplerMips : {false, true}) {
+        const auto request = sharedImageMips[0].mipRequest(samplerMips, true);
+        expect(request.generateChain && !request.allowReduction && !request.accepts(true, true) &&
+                   !request.accepts(false, false) && request.accepts(true, false),
+               "mixed MR and AO samplers share an original base and reject reduced cache hits in either order");
+    }
+    const auto unshared = sharedImageMips[0].mipRequest(true, false);
+    expect(unshared.allowReduction && unshared.accepts(true, true) && !unshared.accepts(false, false),
+           "a mipmapped color texture remains independent of the shared linear image");
+    expect(!sharedImageMips[0].mipRequest(false, false).accepts(true, true),
+           "non-mipmapped color lookups cannot reuse a reduced cache entry");
+
     material.occlusionTextureIndex = 3;
     const auto separateImage = materialOcclusionPlan(mesh, material);
     const auto splitUse = materialImageRequirements(mesh, {true, true});
@@ -337,6 +393,21 @@ void testMaterialAllocationLifetime() {
     static_assert(materialImageLimit(0, 1) == 0);
     using novacore::render::detail::MaterialImageAllocation;
     using novacore::render::detail::MaterialImageBudget;
+    constexpr auto reduce = [](std::uint64_t cap, std::uint64_t free, std::uint32_t edge, bool mips = true) {
+        return MaterialImageBudget{cap, cap - free}.preferLowerBaseMip(edge, edge, mips);
+    };
+    static_assert(!reduce(1024 * mib, 1, 2048));
+    static_assert(!reduce(512 * mib, 256 * mib, 2048));
+    static_assert(reduce(512 * mib, 256 * mib - 1, 2048));
+    static_assert(!reduce(768 * mib, 64 * mib, 1024));
+    static_assert(reduce(768 * mib, 64 * mib - 1, 1024));
+    static_assert(!reduce(512 * mib, 1, 512));
+    static_assert(!reduce(512 * mib, 1, 2048, false));
+    static_assert(!reduce(512 * mib, 1, 2049));
+    static_assert(!reduce(512 * mib, 0, 2048));
+    static_assert(!MaterialImageBudget{256, 257}.preferLowerBaseMip(2048, 2048, true));
+    static_assert(!MaterialImageBudget{512 * mib, 0}.preferLowerBaseMip(UINT32_MAX-1, UINT32_MAX-1, true));
+
     auto budget = std::make_shared<MaterialImageBudget>(MaterialImageBudget{100});
     {
         MaterialImageAllocation fallback;
@@ -355,11 +426,12 @@ void testMaterialAllocationLifetime() {
             expect(false, "material upload fits in the restored capacity");
             return;
         }
-        imported->markCached();
+        imported->markCached(true);
+        expect(imported->reduced(), "a coarser base cannot serve full-resolution non-mip samplers");
         auto duplicate = imported;
         auto retiredMeshImage = imported;
         imported.reset();
-        expect(budget->cachedImages == 1 && budget->used == 95,
+        expect(budget->cachedImages == 1 && budget->reducedImages == 1 && budget->used == 95,
                "multiple descriptors sharing one image reserve and count it only once");
         {
             MaterialImageAllocation rejected;
@@ -367,10 +439,10 @@ void testMaterialAllocationLifetime() {
                    "budget rejection leaves image count and byte usage intact");
         }
         duplicate.reset();
-        expect(budget->cachedImages == 1 && budget->used == 95,
+        expect(budget->cachedImages == 1 && budget->reducedImages == 1 && budget->used == 95,
                "the deferred mesh continues to own its shared cached image");
         retiredMeshImage.reset();
-        expect(budget->cachedImages == 0 && budget->used == 20,
+        expect(budget->cachedImages == 0 && budget->reducedImages == 0 && budget->used == 20,
                "retiring the last shared owner releases just its cached image");
     }
     expect(budget->cachedImages == 0 && budget->used == 0, "destroying the last owners releases counts and bytes");
@@ -641,6 +713,7 @@ int main() {
     testDecode(png, jpeg);
     testMaterialUniformsAndBudget(png);
     testScalarStorage();
+    testBaseMip();
     testMaterialFiltering();
     testOcclusionTexturePlanning();
     testMaterialAllocationLifetime();

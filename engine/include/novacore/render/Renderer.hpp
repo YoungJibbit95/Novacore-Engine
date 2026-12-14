@@ -177,6 +177,8 @@ struct RenderBackendFrameStats final {
     float materialAnisotropyEnabled = 1.0F;
     // Recorded textured draws binding at least one anisotropic material sampler.
     std::size_t lastMaterialAnisotropicDrawCount = 0;
+    // Subset of resident material images uploaded one mip lower due to budget pressure.
+    std::size_t residentReducedMaterialImageCount = 0;
 };
 
 struct MeshResourceView final {
@@ -211,6 +213,7 @@ struct DebugText final {
 };
 
 #define NOVACORE_RENDER_HAS_MATERIAL_IMAGE_BUDGET 1
+#define NOVACORE_RENDER_HAS_MATERIAL_MIP_REDUCTION 1
 #define NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY 1
 struct RendererCreateInfo final {
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};

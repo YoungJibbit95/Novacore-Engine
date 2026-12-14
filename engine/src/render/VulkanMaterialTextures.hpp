@@ -42,6 +42,7 @@ class VulkanMaterialTextures final {
     [[nodiscard]] float anisotropySupported() const;
     [[nodiscard]] float anisotropyEnabled() const;
     [[nodiscard]] std::size_t residentImageCount() const;
+    [[nodiscard]] std::size_t residentReducedImageCount() const;
     [[nodiscard]] std::uint64_t residentImageBytes() const;
     [[nodiscard]] std::uint64_t imageBudgetBytes() const;
     [[nodiscard]] std::uint64_t imageBudgetRejectCount() const;
