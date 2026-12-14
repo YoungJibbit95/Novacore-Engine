@@ -7,6 +7,9 @@
 
 namespace novacore::editor {
 
+// Counts describe the last submission, not renderer capability or a failure.
+[[nodiscard]] const char* studioMaterialImageState(const render::RenderBackendFrameStats& stats);
+
 enum class StudioPreviewQuality { Fast, Balanced, Detail, Custom };
 
 // Applied once to the freshly assembled viewport frame. Preview settings never
