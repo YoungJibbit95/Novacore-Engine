@@ -633,7 +633,7 @@ struct VulkanMaterialTextures::Impl final {
             core::logWarning("render", "glTF image fallback: " + decoded.error);
             return {};
         }
-        if (detail::uniformRgba(decoded.pixels)) {
+        if (detail::collapseUniformMaterial(decoded.pixels)) {
             decoded.width = decoded.height = 1;
             decoded.pixels.resize(4);
         }

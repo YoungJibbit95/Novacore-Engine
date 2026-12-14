@@ -192,6 +192,12 @@ void testScalarStorage() {
     expect(uniformRgba(flat) && uniformRgba(std::span{flat}.first<4>()) &&
                !uniformRgba(std::span{flat}.first<7>()) && !uniformRgba({}),
            "only whole, nonempty RGBA texels qualify for a single-texel image");
+    std::vector<std::uint8_t> constant(64 * 64 * 4, 192);
+    expect(!collapseUniformMaterial(std::span{constant}.first<16>()) &&
+               !collapseUniformMaterial(std::span{constant}.first<4096>()) && collapseUniformMaterial(constant),
+           "preserve small mip chains and collapse large constant textures");
+    constant.back() ^= 1;
+    expect(!collapseUniformMaterial(constant), "retain a varying alpha in the final texel");
     for (auto& channel : flat) {
         channel ^= 1;
         expect(!uniformRgba(flat), "one bit at any position retains the complete texture");

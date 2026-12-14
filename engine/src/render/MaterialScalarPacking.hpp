@@ -18,6 +18,12 @@ namespace novacore::render::detail {
            std::memcmp(pixels.data(), pixels.data() + 4, pixels.size() - 4) == 0;
 }
 
+// Keep small images on the normal mip and anisotropy path. Collapsing at
+// most 4 KiB of base texels offers little benefit after allocation alignment.
+[[nodiscard]] inline bool collapseUniformMaterial(std::span<const std::uint8_t> pixels) {
+    return pixels.size() > 4096 && uniformRgba(pixels);
+}
+
 enum class MaterialChannels { Rgba, GreenBlue };
 enum class ScalarChannel { Sample, Zero, One };
 using ScalarMapping = std::array<ScalarChannel, 4>;
