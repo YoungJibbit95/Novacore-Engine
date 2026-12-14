@@ -1,5 +1,6 @@
 #include "../engine/src/assets/ImageDecoder.hpp"
 #include "../engine/src/render/MaterialTextureMath.hpp"
+#include "../engine/src/render/MaterialScalarPacking.hpp"
 #include "novacore/assets/GltfAnimationBridge.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 
@@ -182,6 +183,49 @@ void testMaterialUniformsAndBudget(const std::vector<std::uint8_t>& png) {
                detail::imageContentHash(*first) == detail::imageContentHash(*second) &&
                !detail::sameImageContent(first, third),
            "distinct body/arm payload objects deduplicate by actual content, with byte equality after the hash");
+}
+
+void testScalarStorage() {
+    using namespace novacore::render::detail;
+    using enum ScalarChannel;
+    std::array<std::uint8_t, 12> flat{166,158,156,255, 166,158,156,255, 166,158,156,255};
+    expect(uniformRgba(flat) && uniformRgba(std::span{flat}.first<4>()) &&
+               !uniformRgba(std::span{flat}.first<7>()) && !uniformRgba({}),
+           "only whole, nonempty RGBA texels qualify for a single-texel image");
+    for (auto& channel : flat) {
+        channel ^= 1;
+        expect(!uniformRgba(flat), "one bit at any position retains the complete texture");
+        channel ^= 1;
+    }
+    // A black first texel cannot by itself distinguish a constant from a copy.
+    std::vector<std::uint8_t> mono{0,0,0,255, 64,64,64,255, 255,255,255,255};
+    const auto full = packScalarMaterial(mono, MaterialChannels::Rgba);
+    expect(full && *full == ScalarMapping{Sample,Sample,Sample,One} &&
+               mono == std::vector<std::uint8_t>{0,64,255}, "R8 reconstructs all RGBA channels of linear gray maps");
+    std::vector<std::uint8_t> normal{127,127,255,0, 127,127,255,0};
+    const auto fixed = packScalarMaterial(normal, MaterialChannels::Rgba);
+    expect(fixed && *fixed == ScalarMapping{Sample,Sample,One,Zero} && normal.size() == 2,
+           "constant endpoints retain alpha and blue without quantization");
+    for (auto metal : {0, 255}) {
+        const auto value = static_cast<std::uint8_t>(metal);
+        std::vector<std::uint8_t> pixels{31,0,value,240, 33,211,value,17, 91,253,value,124};
+        auto fullPixels = pixels;
+        expect(!packScalarMaterial(fullPixels, MaterialChannels::Rgba) && fullPixels == pixels,
+               "shared AO/red cannot be discarded by the full-channel path");
+        const auto mr = packScalarMaterial(pixels, MaterialChannels::GreenBlue);
+        expect(mr && *mr == ScalarMapping{Zero,Sample,metal ? One : Zero,One} &&
+                   pixels == std::vector<std::uint8_t>{0,211,253}, "metallic endpoints reconstruct the RG path");
+    }
+    const auto unchanged = [](std::vector<std::uint8_t> pixels, MaterialChannels kind) {
+        const auto original = pixels;
+        return !packScalarMaterial(pixels, kind) && pixels == original;
+    };
+    expect(unchanged({}, MaterialChannels::GreenBlue) && unchanged({1,1,1}, MaterialChannels::Rgba) &&
+               unchanged({0,0,0,255, 6,6,6,254}, MaterialChannels::Rgba) &&
+               unchanged({0,0,0,255, 6,5,6,255}, MaterialChannels::Rgba) &&
+               unchanged({0,21,0,0, 0,38,1,0}, MaterialChannels::GreenBlue) &&
+               unchanged({0,21,17,0, 0,38,17,0}, MaterialChannels::GreenBlue),
+           "truncation, one-byte deviations and nonendpoint constants preserve the source for fallback");
 }
 
 void testMaterialFiltering() {
@@ -590,6 +634,7 @@ int main() {
     }
     testDecode(png, jpeg);
     testMaterialUniformsAndBudget(png);
+    testScalarStorage();
     testMaterialFiltering();
     testOcclusionTexturePlanning();
     testMaterialAllocationLifetime();
