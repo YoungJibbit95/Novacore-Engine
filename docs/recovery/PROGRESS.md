@@ -1,5 +1,23 @@
 # Recovery progress
 
+## Dense scenes on small texture budgets · 14 December 2026
+
+[RND-02](../development/nexus/engine/tasks/RND.md#eng-c963a833) remains open.
+A 512 MiB match can consume most of its space on 1K materials before 2K
+character and environment assets arrive. At up to 512 MiB, once 64 images
+are cached and at least three eighths of the budget is used, eligible new
+images of at least one megapixel may start one mip lower. Smaller, odd-sized
+and original-level-zero inputs keep their previous behavior. The original
+headroom rule also applies. Resident textures are never rewritten.
+
+In the local 245-placement Nysa private match on Nemisis 5974e30, a MinGW
+Release RTX 3070 Ti comparison at 1280 × 720 recorded 51 rejected allocations
+before the change and zero after it. Tracked image memory fell from
+536,745,472 to 481,205,760 bytes with 152 cached images instead of 136.
+Both runs reached tick 960 with three remote operators. This is a trade of
+some near detail for more complete materials. It cannot guarantee that
+arbitrary layouts or a sequence of different maps will fit.
+
 ## Late material uploads on Nysa · 14 December 2026
 
 [RND-02](../development/nexus/engine/tasks/RND.md#eng-c963a833) remains open.

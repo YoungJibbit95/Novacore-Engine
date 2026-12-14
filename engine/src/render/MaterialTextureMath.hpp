@@ -64,6 +64,10 @@ struct MaterialImageBudget final {
         const auto remaining = limit - used;
         // Even a single-channel base cannot fit after halving both dimensions.
         if (texels < mib || texels / 4 > remaining) return false;
+        // On small heaps many 1K maps can fill the cache before a second
+        // batch of 2K assets arrives. Require both a substantial working
+        // set and actual pressure so tiny images alone never trigger it.
+        if (limit <= 512 * mib && cachedImages >= 64 && used >= limit * 3 / 8) return true;
         const auto bases = limit < 1024 * mib ? 16ULL : 8ULL;
         const auto headroom = std::min(texels, 4 * mib) * 4 * bases;
         return remaining < headroom;
