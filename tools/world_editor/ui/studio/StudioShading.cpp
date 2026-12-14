@@ -83,6 +83,13 @@ void StudioShading::apply(render::RenderFrameInfo& frame) const {
     frame.bloomStrength = bloomStrength;
 }
 
+const char* studioMaterialImageState(const render::RenderBackendFrameStats& stats) {
+    if (!stats.submittedFrames) return "Waiting";
+    if (stats.lastMaterialFallbackDrawCount) return "Fallback";
+    if (stats.lastMaterialTextureDrawCount) return "Mapped";
+    return "Inactive";
+}
+
 namespace {
 using View = render::RenderDebugView;
 using Quality = StudioPreviewQuality;
@@ -278,20 +285,15 @@ void atmosphereOptions(StudioPanelState& panels) {
     slider(shading, "Highlight bloom", shading.bloomStrength, 0, 0.6F, "%.2f");
 }
 
-const char* imageState(const render::RenderBackendFrameStats& stats) {
-    if (!stats.submittedFrames) return "Waiting";
-    if (!stats.materialTexturesReady) return "Unavailable";
-    if (stats.lastMaterialFallbackDrawCount) return "Fallback";
-    return "Ready";
-}
-
 void imageResidency(StudioPanelState& panels, const render::RenderBackendFrameStats& stats, bool inSettings = false) {
     constexpr double mib = 1024.0 * 1024.0;
     char label[128];
-    if (!stats.submittedFrames)
+    if (inSettings)
+        std::snprintf(label, sizeof(label), "Image details###image-residency");
+    else if (!stats.submittedFrames)
         std::snprintf(label, sizeof(label), "Images: Waiting###image-residency");
     else
-        std::snprintf(label, sizeof(label), "Images: %s %.1f/%.1f MiB###image-residency", imageState(stats),
+        std::snprintf(label, sizeof(label), "Images: %s %.1f/%.1f MiB###image-residency", studioMaterialImageState(stats),
             static_cast<double>(stats.residentMaterialImageBytes) / mib,
             static_cast<double>(stats.materialImageBudgetBytes) / mib);
     if (ImGui::Button(label)) ImGui::OpenPopup("##image-residency-detail");
@@ -301,26 +303,26 @@ void imageResidency(StudioPanelState& panels, const render::RenderBackendFrameSt
     const float width = std::max(1.0F, std::min(ImGui::GetFontSize() * 25, viewportSize.x - 12));
     ImGui::SetNextWindowSizeConstraints({width, 0}, {width, viewportSize.y * 0.72F});
     if (ImGui::BeginPopup("##image-residency-detail")) {
-        ImGui::Text("Material images: %s", imageState(stats));
+        ImGui::TextWrapped("Material images: %s", studioMaterialImageState(stats));
         if (stats.submittedFrames) {
-            ImGui::Text("Resident: %llu / %llu bytes",
-                static_cast<unsigned long long>(stats.residentMaterialImageBytes),
-                static_cast<unsigned long long>(stats.materialImageBudgetBytes));
-            ImGui::Text("Resident images: %zu", stats.residentMaterialImageCount);
-            ImGui::Text("Last submission: %zu mapped, %zu fallback draws",
-                stats.lastMaterialTextureDrawCount, stats.lastMaterialFallbackDrawCount);
-            ImGui::Text("Budget rejections since startup: %llu",
+            ImGui::TextWrapped("Resident bytes: %llu", static_cast<unsigned long long>(stats.residentMaterialImageBytes));
+            ImGui::TextWrapped("Limit bytes: %llu", static_cast<unsigned long long>(stats.materialImageBudgetBytes));
+            ImGui::TextWrapped("Resident images: %zu", stats.residentMaterialImageCount);
+            ImGui::TextWrapped("Mapped draws: %zu", stats.lastMaterialTextureDrawCount);
+            ImGui::TextWrapped("Fallback draws: %zu", stats.lastMaterialFallbackDrawCount);
+            ImGui::TextWrapped("Budget rejections since startup: %llu",
                 static_cast<unsigned long long>(stats.materialImageBudgetRejectCount));
+            ImGui::TextWrapped("Mapped and fallback counts can overlap. Fallback includes draws without maps.");
             ImGui::TextWrapped("Allocation includes shared material images and optional sky environment images. "
                 "Rejections are cumulative and do not necessarily indicate current pressure.");
         } else ImGui::TextWrapped("Waiting for the first renderer submission.");
         ImGui::Separator();
         ImGui::BeginDisabled(panels.shading.view != View::Lit);
-        if (ImGui::Checkbox("Use material maps in Lit preview", &panels.shading.materialMaps))
+        if (ImGui::Checkbox("Material maps", &panels.shading.materialMaps))
             panels.shading.quality = Quality::Custom;
         probeStudioWidget(panels, "residency-maps");
         ImGui::EndDisabled();
-        ImGui::TextDisabled("Preview only; does not change the map.");
+        ImGui::TextWrapped("Lit preview only; does not change the map.");
         ImGui::EndPopup();
     }
 }
@@ -424,13 +426,18 @@ void drawStudioRenderControls(StudioPanelState& panels, const render::RenderBack
     constexpr double mib = 1024.0 * 1024.0;
     char imageLabel[128];
     if (!stats.submittedFrames) std::snprintf(imageLabel, sizeof(imageLabel), "Images: Waiting");
-    else std::snprintf(imageLabel, sizeof(imageLabel), "Images: %s %.1f/%.1f MiB", imageState(stats),
+    else std::snprintf(imageLabel, sizeof(imageLabel), "Images: %s %.1f/%.1f MiB", studioMaterialImageState(stats),
         static_cast<double>(stats.residentMaterialImageBytes) / mib,
         static_cast<double>(stats.materialImageBudgetBytes) / mib);
     const float imageWidth = ImGui::CalcTextSize(imageLabel).x + 2 * style.FramePadding.x;
-    const bool showImages = available >= settingsWidth + gap + imageWidth;
-    const float baseWidth = settingsWidth + (showImages ? gap + imageWidth : 0);
     const float lightWidth = 2 * gap + lightingPresetsWidth();
+    float fullRowWidth = settingsWidth + lightWidth + viewWidth + qualityWidth + 2 * gap;
+    for (const auto& effect : effects(panels.shading))
+        fullRowWidth += gap + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(effect.label).x;
+    // Keep the existing complete render toolbar when adding this control would displace it.
+    const bool preserveFullRow = available >= fullRowWidth && available < fullRowWidth + gap + imageWidth;
+    const bool showImages = !preserveFullRow && available >= settingsWidth + gap + imageWidth;
+    const float baseWidth = settingsWidth + (showImages ? gap + imageWidth : 0);
     const bool showLighting = available >= baseWidth + lightWidth;
     const float selectorsWidth = baseWidth + (showLighting ? lightWidth : 0) + viewWidth + qualityWidth + 2 * gap;
     float effectsWidth = selectorsWidth;

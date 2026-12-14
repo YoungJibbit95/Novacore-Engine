@@ -7,10 +7,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace novacore::editor {
 
 bool studioShadingContract() {
+    render::RenderBackendFrameStats stats;
+    const auto state = [&] { return std::string_view(studioMaterialImageState(stats)); };
+    if (state() != "Waiting") return false;
+    stats.submittedFrames = 1;
+    if (state() != "Inactive") return false;
+    stats.lastMaterialFallbackDrawCount = 1;
+    if (state() != "Fallback") return false;
+    stats.lastMaterialTextureDrawCount = 2;
+    if (state() != "Fallback") return false; // Counts can overlap.
+    stats.lastMaterialFallbackDrawCount = 0;
+    if (state() != "Mapped") return false;
+    stats.lastMaterialTextureDrawCount = 0;
+    stats.materialTexturesReady = true;
+    if (state() != "Inactive") return false;
     render::RenderFrameInfo scene;
     scene.materialTexturesEnabled = true;
     scene.lighting.sunDirection = {1, 0.7F, 0};
