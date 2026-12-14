@@ -6,6 +6,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../assets/ImageDecoder.hpp"
 #include "DirectionalShadowMath.hpp"
+#include "MaterialScalarPacking.hpp"
 #include "MaterialTextureMath.hpp"
 #include "SkyEnvironment.hpp"
 #include "novacore/core/Log.hpp"
@@ -40,7 +41,8 @@ struct TextureImage final {
     VkImage image{};
     VkDeviceMemory memory{};
     VkImageView view{};
-    VkFormat format{};
+    // Cache by channel contract, not the physical format of a compact backing image.
+    VkFormat sourceFormat{};
     std::uint32_t mipLevels = 1;
     bool completeMipChain = false;
     std::uint64_t hash = 0;
@@ -255,7 +257,7 @@ struct VulkanMaterialTextures::Impl final {
         }
         auto result = std::make_shared<TextureImage>();
         result->device = device;
-        result->format = format;
+        result->sourceFormat = format;
         result->mipLevels =
             suppliedMipLevels
                 ? suppliedMipLevels
@@ -618,8 +620,8 @@ struct VulkanMaterialTextures::Impl final {
         std::erase_if(cache, [](const auto& entry) { return entry.expired(); });
         for (const auto& entry : cache) {
             const auto candidate = entry.lock();
-            const bool compatibleFormat = candidate && (candidate->format == format ||
-                (format == VK_FORMAT_R8G8_UNORM && candidate->format == VK_FORMAT_R8G8B8A8_UNORM));
+            const bool compatibleFormat = candidate && (candidate->sourceFormat == format ||
+                (format == VK_FORMAT_R8G8_UNORM && candidate->sourceFormat == VK_FORMAT_R8G8B8A8_UNORM));
             if (compatibleFormat && (!mips || candidate->completeMipChain) &&
                 candidate->hash == hash && candidate->source &&
                 detail::sameImageContent(candidate->source, source.encodedBytes)) {
@@ -631,7 +633,25 @@ struct VulkanMaterialTextures::Impl final {
             core::logWarning("render", "glTF image fallback: " + decoded.error);
             return {};
         }
+        if (detail::collapseUniformMaterial(decoded.pixels)) {
+            decoded.width = decoded.height = 1;
+            decoded.pixels.resize(4);
+        }
         VkComponentMapping components{};
+        const auto sourceFormat = format;
+        const bool mr = format == VK_FORMAT_R8G8_UNORM;
+        if ((mr || format == VK_FORMAT_R8G8B8A8_UNORM) && supportsFilteredTexture(VK_FORMAT_R8_UNORM, mips)) {
+            const auto channels = mr ? detail::MaterialChannels::GreenBlue : detail::MaterialChannels::Rgba;
+            if (const auto channelMap = detail::packScalarMaterial(decoded.pixels, channels)) {
+                const auto swizzle = [](detail::ScalarChannel channel) {
+                    if (channel == detail::ScalarChannel::Sample) return VK_COMPONENT_SWIZZLE_R;
+                    return channel == detail::ScalarChannel::One ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_ZERO;
+                };
+                components = {swizzle((*channelMap)[0]), swizzle((*channelMap)[1]),
+                              swizzle((*channelMap)[2]), swizzle((*channelMap)[3])};
+                format = VK_FORMAT_R8_UNORM;
+            }
+        }
         if (format == VK_FORMAT_R8G8_UNORM) {
             detail::packMetallicRoughness(decoded.pixels);
             // Preserve glTF G/B sampling for every mip using a view of the RG image.
@@ -641,6 +661,7 @@ struct VulkanMaterialTextures::Impl final {
         const auto result = uploadPixels(decoded.width, decoded.height, decoded.pixels, format, mips, pool, queue,
                                          components);
         if (result) {
+            result->sourceFormat = sourceFormat;
             result->hash = hash;
             result->source = source.encodedBytes;
             cache.push_back(result);
