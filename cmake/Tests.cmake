@@ -33,6 +33,13 @@ add_executable(novacore_vulkan_enumeration_tests tests/vulkan_enumeration_tests.
 novacore_copy_mingw_runtime(novacore_vulkan_enumeration_tests)
 add_test(NAME novacore_vulkan_enumeration_tests COMMAND novacore_vulkan_enumeration_tests)
 
+if(NOVACORE_HAS_VULKAN)
+    add_executable(novacore_vulkan_device_creation_tests tests/vulkan_device_creation_tests.cpp)
+    target_link_libraries(novacore_vulkan_device_creation_tests PRIVATE Vulkan::Headers)
+    novacore_copy_mingw_runtime(novacore_vulkan_device_creation_tests)
+    add_test(NAME novacore_vulkan_device_creation_tests COMMAND novacore_vulkan_device_creation_tests)
+endif()
+
 # Manual device fixture, run with the Vulkan SDK screenshot layer on a private test display.
 add_executable(novacore_surface_inspection_probe EXCLUDE_FROM_ALL tests/surface_inspection_probe.cpp)
 target_link_libraries(novacore_surface_inspection_probe PRIVATE novacore_engine)
