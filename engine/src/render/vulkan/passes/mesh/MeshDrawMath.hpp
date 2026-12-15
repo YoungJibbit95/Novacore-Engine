@@ -8,7 +8,7 @@
 
 namespace novacore::render::detail::mesh_draw {
 
-// Identical transform and LOD arithmetic shared by the color and shadow passes.
+// Shared instance transforms and LOD dispatch for color and shadow passes.
 [[nodiscard]] inline Mat4 translation(novacore::math::Vec3 value) {
     Mat4 result = identity();
     result.at(0, 3) = value.x;
@@ -77,19 +77,22 @@ namespace novacore::render::detail::mesh_draw {
 
 [[nodiscard]] inline detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
     const GpuMeshAsset& asset, const Mat4& model, std::size_t slot, VkExtent2D extent,
-    bool shadow, float& pixelsAtOneMeter) {
+    const Mat4* cameraClip, float& pixelsAtOneMeter) {
     const bool nominal = mesh.geometryLodHeightMeters > 0.0F;
     const bool fromBounds = mesh.geometryLodFromBounds && asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(slot);
     if (!asset.hasIndexLods || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
+    if (!nominal && cameraClip) {
+        return geometryLodForScreenBounds(asset.cameraBounds[slot], *cameraClip, extent.width, extent.height);
+    }
     if (pixelsAtOneMeter == 0.0F) {
         const auto projection = detail::cameraProjection(camera, extent.width, extent.height);
         pixelsAtOneMeter = static_cast<float>(extent.height) / (2.0F * projection.verticalRayScale);
     }
-    if (!nominal) return geometryLodForBounds(asset.cameraBounds[slot], model, mesh.scale,
-                                               camera.position, pixelsAtOneMeter, shadow);
+    if (!nominal) return geometryLodForShadowBounds(asset.cameraBounds[slot], model, mesh.scale,
+                                                     camera.position, pixelsAtOneMeter);
     const auto center = mesh.position + math::Vec3{0.0F, mesh.geometryLodHeightMeters * 0.5F, 0.0F};
     return detail::geometryLodForCoverage(center - camera.position, mesh.geometryLodHeightMeters,
-                                          pixelsAtOneMeter, shadow);
+                                          pixelsAtOneMeter, cameraClip == nullptr);
 }
 
 

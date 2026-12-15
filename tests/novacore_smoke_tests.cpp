@@ -1,5 +1,6 @@
 #include "novacore/Novacore.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
+#include "../engine/src/render/CameraMath.hpp"
 #include "../engine/src/render/DynamicMeshUpdates.hpp"
 #include "../engine/src/render/visibility/GeometryLod.hpp"
 #include "../engine/src/render/GpuMeshResidency.hpp"
@@ -888,13 +889,36 @@ void testProjectedMeshLod() {
     auto model = identity();
     model.at(0, 3) = 100;
     model.at(1, 1) = -2;
-    expect(geometryLodForBounds(local, model, {1,-2,1}, {100,-4,0}, 720, false) == Full &&
-           geometryLodForBounds(local, model, {1,-2,1}, {100,-4,24}, 720, false) == Medium &&
-           geometryLodForBounds(local, model, {1,-2,1}, {100,-4,45}, 720, false) == Far,
+    const auto clipAt = [&](float x, float depth) {
+        novacore::render::RenderCamera3D camera{};
+        camera.position = {x, -4, depth};
+        camera.yawDegrees = 180.0F;
+        camera.verticalFovDegrees = 90.0F;
+        return multiply(cameraViewProjection(camera, 2560, 1440), model);
+    };
+    expect(geometryLodForScreenBounds(local, clipAt(100, 0), 2560, 1440) == Full &&
+           geometryLodForScreenBounds(local, clipAt(100, 24), 2560, 1440) == Medium &&
+           geometryLodForScreenBounds(local, clipAt(100, 45), 2560, 1440) == Far,
            "mirrored, offset authored mesh selects all tiers around its transformed center");
-    expect(geometryLodForBounds({}, model, {1,1,1}, {}, 720, false) == Full &&
-           geometryLodForBounds(local, model, {1,-2,1}, {100,-4,24}, 720, true) == Medium,
+    expect(geometryLodForScreenBounds({}, clipAt(100, 45), 2560, 1440) == Full &&
+           geometryLodForShadowBounds(local, model, {1,-2,1}, {100,-4,24}, 720) == Medium,
            "unknown bounds retain detail and shadow tiers use their own thresholds");
+    const CameraBounds sign{{0,2,0}, {1,0.2F,0.05F}, true};
+    expect(geometryLodForScreenBounds(sign, clipAt(100, 15), 2560, 1440) == Medium &&
+           geometryLodForScreenBounds(sign, clipAt(80, 15), 2560, 1440) == Medium &&
+           geometryLodForScreenBounds(sign, clipAt(80, 15), 1280, 720) == Far,
+           "a 96 pixel wide sign retains its tier at the edge until the viewport shrinks");
+    const CameraBounds beam{{0,2,0}, {0.3F,0.15F,5}, true};
+    expect(geometryLodForScreenBounds(beam, clipAt(100, 20), 2560, 1440) == Far &&
+           geometryLodForScreenBounds(beam, clipAt(90, 20), 2560, 1440) == Full &&
+           geometryLodForShadowBounds(beam, model, {1,-2,1}, {100,-4,20}, 720) == Full,
+           "long beams simplify end-on but perspective reveals their length off-axis and casters stay radial");
+    auto invalidClip = clipAt(100, 45);
+    invalidClip.at(1,2) = std::numeric_limits<float>::quiet_NaN();
+    expect(geometryLodForScreenBounds(beam, clipAt(100, 4), 2560, 1440) == Full &&
+           geometryLodForScreenBounds(beam, clipAt(100, 45), 0, 1440) == Full &&
+           geometryLodForScreenBounds(beam, invalidClip, 2560, 1440) == Full,
+           "bounds crossing the eye plane and invalid projection inputs retain full detail");
     expect(geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, false) == Full &&
            geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, true) == Full,
            "close actors keep full detail in both passes");

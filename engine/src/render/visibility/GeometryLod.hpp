@@ -3,6 +3,7 @@
 #include "novacore/math/Types.hpp"
 #include "../CameraCulling.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -27,10 +28,40 @@ enum class GeometryLod : std::uint8_t { Full, Medium, Far };
     return geometryLodForProjectedSize(projectedHeight * projectedHeight, toCenter.lengthSquared(), shadow);
 }
 
-// Use the enclosing sphere of the scaled box. Its diameter stays constant
-// as an instance turns and also covers long, thin or off-origin meshes.
-[[nodiscard]] inline GeometryLod geometryLodForBounds(const CameraBounds& local, const Mat4& model,
-    math::Vec3 scale, math::Vec3 eye, float pixelsAtOneMeter, bool shadow) {
+// A radial sphere underestimates coverage near the edge of a wide view
+// and overestimates it along the length of a narrow prop. Bound both
+// projected spans directly in the same clip transform used for drawing.
+[[nodiscard]] inline GeometryLod geometryLodForScreenBounds(const CameraBounds& local, const Mat4& clip,
+    std::uint32_t width, std::uint32_t height) {
+    if (!local.valid || !width || !height) return GeometryLod::Full;
+    const auto row = [&](int axis) { return math::Vec3{clip.at(axis,0), clip.at(axis,1), clip.at(axis,2)}; };
+    const auto support = [&](math::Vec3 v) {
+        return dotVec3({std::abs(v.x), std::abs(v.y), std::abs(v.z)}, local.extent);
+    };
+    const auto depthAxis = row(3);
+    const float w = dotVec3(depthAxis, local.center) + clip.at(3,3);
+    const float nearest = w - support(depthAxis);
+    if (!(nearest > 0.0F)) return GeometryLod::Full;
+
+    // For center (x,w) and any box offset (dx,dw), the NDC offset is
+    // (w*dx - x*dw) / (w*(w+dw)). Bound the numerator over the box and
+    // take the nearest denominator. The factor 2 cancels the half viewport.
+    const auto span = [&](int axis, std::uint32_t pixels) {
+        const auto direction = row(axis);
+        const float center = dotVec3(direction, local.center) + clip.at(axis,3);
+        return static_cast<float>(pixels) * support(direction * w - depthAxis * center);
+    };
+    const float x = span(0, width);
+    const float y = span(1, height);
+    if (!std::isfinite(x) || !std::isfinite(y)) return GeometryLod::Full;
+    const float projected = std::max(x, y);
+    const float denominator = w * nearest;
+    return geometryLodForProjectedSize(projected * projected, denominator * denominator, false);
+}
+
+// Off-screen casters retain a rotation-independent scaled sphere.
+[[nodiscard]] inline GeometryLod geometryLodForShadowBounds(const CameraBounds& local, const Mat4& model,
+    math::Vec3 scale, math::Vec3 eye, float pixelsAtOneMeter) {
     if (!local.valid || !(pixelsAtOneMeter > 0.0F)) return GeometryLod::Full;
     const math::Vec3 radius{local.extent.x * scale.x, local.extent.y * scale.y, local.extent.z * scale.z};
     const auto toCenter = transformAffinePoint(model, local.center) - eye;
@@ -38,7 +69,7 @@ enum class GeometryLod : std::uint8_t { Full, Medium, Far };
     const float distanceSquared = toCenter.lengthSquared();
     if (!std::isfinite(radiusSquared) || distanceSquared <= radiusSquared) return GeometryLod::Full;
     return geometryLodForProjectedSize(4.0F * radiusSquared * pixelsAtOneMeter * pixelsAtOneMeter,
-                                       distanceSquared, shadow);
+                                       distanceSquared, true);
 }
 
 } // namespace novacore::render::detail

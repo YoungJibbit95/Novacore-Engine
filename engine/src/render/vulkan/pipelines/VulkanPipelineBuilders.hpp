@@ -45,7 +45,7 @@ private:
     PipelineBuildCounters& counters_;
 };
 
-enum class FullscreenPass { Sky, Bloom, Fxaa };
+enum class FullscreenPass { Sky, Bloom, Fxaa, Gtao };
 [[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, FullscreenPass pass, VkDescriptorSetLayout descriptor,
     VkPipelineLayout& layout, VkPipeline& pipeline);
 [[nodiscard]] bool createContactShadowPipeline(PipelineBuildTarget build, VkPipelineLayout& contactShadowPipelineLayout, VkPipeline& contactShadowPipeline);
