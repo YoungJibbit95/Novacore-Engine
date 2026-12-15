@@ -116,6 +116,8 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
     VkPhysicalDeviceFeatures features{};
     features.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
     features.textureCompressionBC = supportedFeatures.textureCompressionBC;
+    features.drawIndirectFirstInstance = supportedFeatures.drawIndirectFirstInstance;
+    features.multiDrawIndirect = supportedFeatures.multiDrawIndirect;
     std::array<const char*, 4> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
     VkDeviceCreateInfo createInfo{};

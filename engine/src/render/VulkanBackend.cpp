@@ -13,6 +13,7 @@
 #include "vulkan/passes/environment/EnvironmentPass.hpp"
 #include "vulkan/passes/effects/AtmosphericParticlePass.hpp"
 #include "vulkan/passes/mesh/MeshPass.hpp"
+#include "vulkan/passes/mesh/GpuMeshDraws.hpp"
 #include "vulkan/passes/world/WorldBoxPass.hpp"
 #include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
 #include "vulkan/passes/compute/SkinningPass.hpp"
@@ -65,6 +66,7 @@
 #include "VulkanGpuTimers.hpp"
 #include "VulkanFrameCapture.hpp"
 #include "VulkanPresentTiming.hpp"
+#include "vulkan/presentation/PresentationPolicy.hpp"
 #include "VulkanMeshBindings.hpp"
 
 #include <SDL3/SDL.h>
@@ -158,6 +160,9 @@ struct VulkanBackend::Impl final {
     detail::GtaoPass gtao;
     detail::WorldHistoryPass worldHistory;
     detail::GpuWorldBoxes gpuWorldBoxes;
+    detail::GpuMeshDraws gpuMeshDraws;
+    std::size_t lastGpuDrivenMeshDrawCount = 0;
+    std::size_t lastGpuDrivenShadowMeshDrawCount = 0;
     std::size_t lastGpuDrivenWorldBoxCount = 0;
     bool fxaaSupported = false;
     bool fxaaRequested = false;
@@ -215,6 +220,7 @@ struct VulkanBackend::Impl final {
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     detail::VulkanPresentTiming presentTiming;
 #endif
+    detail::PresentStalls presentStalls;
     RenderCpuTimings cpuTimings{};
     std::uint64_t measuredCpuFrameCount = 0;
     std::size_t lastGpuSkinningDispatchCount = 0;
@@ -488,10 +494,14 @@ struct VulkanBackend::Impl final {
         detail::recordGpuSkinning(deviceContext, commandBuffer, skinning, meshStore.resources(),
             meshStore.pendingSkinning(), currentFrame, lastGpuSkinningDispatchCount, lastGpuSkinnedVertexCount);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterSkinning);
+        auto* indirectMeshes = frame.gpuDrivenMeshes && frame.camera3D.enabled && !frame.worldMeshes.empty() &&
+            gpuMeshDraws.begin(deviceContext, commandBuffer, currentFrame, frame.gpuTimingEnabled)
+            ? &gpuMeshDraws : nullptr;
         detail::recordDirectionalShadows(deviceContext, commandBuffer, directionalShadowMap, meshStore.resources(),
             frame, renderTargets.worldExtent(), currentFrame, frameSerial, directionalShadowsPrepared,
             {directionalShadowsReady, lastDirectionalShadowCasterDrawCount, lastDirectionalShadowDynamicCasterDrawCount,
-             lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices});
+             lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices}, indirectMeshes);
+        lastGpuDrivenShadowMeshDrawCount = indirectMeshes ? indirectMeshes->count() : 0;
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterShadow);
 
         const auto worldViewProjection = frame.camera3D.enabled
@@ -545,7 +555,8 @@ struct VulkanBackend::Impl final {
             {worldMeshEnvironmentShadowedPipeline, worldMeshEnvironmentShadowedPipelineLayout}};
         const detail::MeshPassInputs meshInputs{frame, renderTargets.worldExtent(), currentFrame, frameSerial,
             directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
-        const detail::MeshPassResources meshResources{meshStore.resources(), materialTextureOwner, directionalShadowMap};
+        const detail::MeshPassResources meshResources{
+            meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
             materialDraws, loggedInvalidMeshTransform, loggedTexturedViewModel};
 
@@ -577,6 +588,8 @@ struct VulkanBackend::Impl final {
         lastAtmosphericParticleCount = atmosphericParticles.record(deviceContext, commandBuffer);
         detail::recordViewModel(deviceContext, commandBuffer, meshInputs, meshPipelines, meshResources,
             meshDiagnostics, {contactShadowPipeline, contactShadowPipelineLayout});
+        lastGpuDrivenMeshDrawCount = indirectMeshes ? indirectMeshes->count() - lastGpuDrivenShadowMeshDrawCount : 0;
+        if (indirectMeshes) indirectMeshes->finish();
 
         if (worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
             if (!loggedWorldLineSubmission) {
@@ -631,6 +644,8 @@ struct VulkanBackend::Impl final {
         fxaaRequested = fxaaSupported = false;
         lastGpuDrivenWorldBoxCount = 0;
         gpuWorldBoxes.destroy(deviceContext);
+        lastGpuDrivenMeshDrawCount = lastGpuDrivenShadowMeshDrawCount = 0;
+        gpuMeshDraws.destroy(deviceContext);
         worldHistory.destroy(deviceContext.device());
         gtao.destroy(deviceContext.device());
         postProcess.destroy(deviceContext.device());
@@ -942,6 +957,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         if (frame.gpuTimingEnabled) impl_->gpuTimers.initialize(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->deviceContext.graphicsFamily());
         if (impl_->frameCapture) impl_->frameCapture->retire(impl_->currentFrame);
         impl_->gpuTimers.retire(impl_->deviceContext.device(), impl_->currentFrame);
+        impl_->gpuMeshDraws.retire(impl_->currentFrame);
         impl_->meshStore.processDeferredMeshDestroys(impl_->frameSerial);
         impl_->meshStore.processMeshUploadQueue(impl_->worldMeshPipeline != VK_NULL_HANDLE, 32, impl_->frameSerial);
         if (impl_->deviceContext.deviceLost()) {
@@ -1043,6 +1059,7 @@ void VulkanBackend::endFrame() {
     if (timings.measured) timings.submittedFrame = submittedFrame;
     if (impl_->frameCapture) impl_->frameCapture->submitted(impl_->currentFrame);
     impl_->gpuTimers.submitted(impl_->currentFrame, submittedFrame);
+    impl_->gpuMeshDraws.submitted(impl_->currentFrame, submittedFrame);
     VkPresentInfoKHR presentInfo{};
     presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     presentInfo.waitSemaphoreCount = 1;
@@ -1065,7 +1082,16 @@ void VulkanBackend::endFrame() {
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     if (timingRequest) impl_->presentTiming.finish(*timingRequest, presentResult);
 #endif
-    if (timings.measured) timings.presentAccepted = presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;
+    if (timings.measured) {
+        timings.presentAccepted = presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;
+        if (timings.presentAccepted) {
+            impl_->presentStalls.observe(submittedFrame, timings.presentMs, impl_->acquiredImageIndex, [&] {
+                const auto result = vkGetFenceStatus(impl_->deviceContext.device(), impl_->inFlight[impl_->currentFrame]);
+                if (result == VK_ERROR_DEVICE_LOST) impl_->deviceContext.markDeviceLost();
+                return result;
+            });
+        }
+    }
     bool recreateSwapchain = impl_->rebuildAfterPresent;
     if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
         core::logWarning("render", "Vulkan present requested swapchain rebuild: " + vkResultName(presentResult));
@@ -1083,7 +1109,7 @@ void VulkanBackend::endFrame() {
     impl_->currentFrame = (impl_->currentFrame + 1U) % kMaxFramesInFlight;
     ++impl_->frameSerial;
     impl_->frameActive = false;
-    if (recreateSwapchain) {
+    if (recreateSwapchain && !impl_->deviceContext.deviceLost()) {
         (void)impl_->recreateSwapchain();
     }
 #endif
@@ -1205,6 +1231,12 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.worldRenderWidth = impl_->renderTargets.worldExtent().width;
     stats.worldRenderHeight = impl_->renderTargets.worldExtent().height;
     stats.lastGpuDrivenWorldBoxCount = impl_->lastGpuDrivenWorldBoxCount;
+    stats.lastGpuDrivenMeshDrawCount = impl_->lastGpuDrivenMeshDrawCount;
+    stats.lastGpuDrivenShadowMeshDrawCount = impl_->lastGpuDrivenShadowMeshDrawCount;
+    const auto meshResults = impl_->gpuMeshDraws.latest();
+    stats.completedGpuMeshFrame = meshResults.frame;
+    stats.completedGpuMeshRejectedDraws = meshResults.rejectedDraws;
+    stats.completedGpuMeshRejectedIndices = meshResults.rejectedIndices;
     impl_->worldHistory.report(stats);
     stats.gtaoActive = impl_->gtao.active();
     stats.fxaaActive = impl_->postProcess.fxaaActive();
@@ -1255,6 +1287,7 @@ void VulkanBackend::shutdown() {
     }
 
     impl_->destroySwapchainResources();
+    impl_->presentStalls.writeAndReset();
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     impl_->presentTiming.write(impl_->submittedFrameCount);
 #endif

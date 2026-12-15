@@ -23,6 +23,7 @@ function(novacore_configure_shaders)
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/hdr/hdr_resolve.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/world_history.comp"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_cull.comp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/mesh_cull.comp"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_instanced.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_shadowed_instanced.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/bloom/bloom.frag"

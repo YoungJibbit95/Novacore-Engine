@@ -6,6 +6,7 @@
 
 namespace novacore::render::detail {
 class VulkanDeviceContext;
+class GpuMeshDraws;
 
 struct MeshPassPipeline {
     VkPipeline pipeline;
@@ -27,6 +28,7 @@ struct MeshPassResources {
     GpuMeshResourceMap& meshes;
     const VulkanMaterialTextures& textures;
     const VulkanDirectionalShadowMap& shadows;
+    GpuMeshDraws* indirect{};
 };
 struct MaterialDrawCounts {
     std::size_t textured = 0;

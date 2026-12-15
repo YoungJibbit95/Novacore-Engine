@@ -1,7 +1,9 @@
 #include "VulkanSwapchain.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "PresentationPolicy.hpp"
 #include "../device/VulkanDeviceCapabilities.hpp"
+#include "../resources/CreateDeviceObject.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../../VulkanPresentTiming.hpp"
 #include "../../VulkanDiagnostics.hpp"
@@ -10,7 +12,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
-#include <cstring>
+#include <cstdio>
 #include <limits>
 #include <string>
 
@@ -30,14 +32,6 @@ namespace {
     }
 
     return formats.front();
-}
-
-[[nodiscard]] VkPresentModeKHR choosePresentMode(const std::vector<VkPresentModeKHR>& modes, bool immediate) {
-    const auto supports = [&](VkPresentModeKHR mode) {
-        return std::ranges::find(modes, mode) != modes.end();
-    };
-    if (immediate && supports(VK_PRESENT_MODE_IMMEDIATE_KHR)) return VK_PRESENT_MODE_IMMEDIATE_KHR;
-    return supports(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
 }
 
 [[nodiscard]] const char* presentModeName(VkPresentModeKHR mode) {
@@ -79,19 +73,20 @@ bool VulkanSwapchain::createHandle(VulkanDeviceContext& deviceContext, platform:
 
     const auto surfaceFormat = chooseSurfaceFormat(support.formats);
     const char* preference = SDL_getenv("NOVACORE_PRESENT_MODE");
-    const bool immediate = preference && std::strcmp(preference, "immediate") == 0;
-    const auto presentMode = choosePresentMode(support.presentModes, immediate);
+    const auto supports = [&](VkPresentModeKHR mode) {
+        return std::ranges::find(support.presentModes, mode) != support.presentModes.end();
+    };
+    const bool mailbox = supports(VK_PRESENT_MODE_MAILBOX_KHR);
+    const bool immediate = supports(VK_PRESENT_MODE_IMMEDIATE_KHR);
+    const auto policy = choosePresentation(preference ? preference : "", mailbox, immediate,
+                                           support.capabilities.minImageCount, support.capabilities.maxImageCount);
+    const auto presentMode = policy.mode;
     const auto extent = chooseExtent(support.capabilities, window.width(), window.height());
-
-    std::uint32_t imageCount = support.capabilities.minImageCount + 1U;
-    if (support.capabilities.maxImageCount > 0 && imageCount > support.capabilities.maxImageCount) {
-        imageCount = support.capabilities.maxImageCount;
-    }
 
     VkSwapchainCreateInfoKHR createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     createInfo.surface = deviceContext.surface();
-    createInfo.minImageCount = imageCount;
+    createInfo.minImageCount = policy.images;
     createInfo.imageFormat = surfaceFormat.format;
     createInfo.imageColorSpace = surfaceFormat.colorSpace;
     createInfo.imageExtent = extent;
@@ -118,16 +113,16 @@ bool VulkanSwapchain::createHandle(VulkanDeviceContext& deviceContext, platform:
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     if (presentTiming) createInfo.flags = presentTiming->swapchainFlags(deviceContext.instance(), deviceContext.physicalDevice(), deviceContext.surface(), presentMode);
 #endif
-    auto swapchainResult = vkCreateSwapchainKHR(deviceContext.device(), &createInfo, nullptr, &swapchain);
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    if (swapchainResult != VK_SUCCESS && createInfo.flags) {
-        core::logWarning("render", "Present timing swapchain creation failed; retrying without capture flags");
-        createInfo.flags = 0;
-        swapchainResult = vkCreateSwapchainKHR(deviceContext.device(), &createInfo, nullptr, &swapchain);
-    }
-#endif
-    if (!vkOk(swapchainResult, "vkCreateSwapchainKHR")) {
-        return false;
+    for (;;) {
+        const auto result = createDeviceObject(deviceContext.device(), createInfo, swapchain, vkCreateSwapchainKHR);
+        const auto retry = retrySwapchain(result, createInfo, policy.normalImages);
+        if (retry == SwapchainRetry::Stop) {
+            if (!vkOk(result, "vkCreateSwapchainKHR")) return false;
+            break;
+        }
+        core::logWarning("render", retry == SwapchainRetry::NormalImages
+            ? "Fourth mailbox image allocation failed, retrying normal image count"
+            : "Present timing swapchain creation failed, retrying without capture flags");
     }
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     if (presentTiming) presentTiming->beginSwapchain(deviceContext.device(), swapchain, createInfo.flags);
@@ -149,8 +144,24 @@ bool VulkanSwapchain::createHandle(VulkanDeviceContext& deviceContext, platform:
         "Vulkan swapchain created: " + std::to_string(extent.width) + "x" + std::to_string(extent.height) +
             " images=" + std::to_string(actualImageCount) +
             " present=" + presentModeName(presentMode) +
-            " requested=" + (immediate ? "immediate" : "auto"));
+            " requested=" + policy.requested +
+            " min_images=" + std::to_string(createInfo.minImageCount) +
+            " supports_mailbox=" + std::to_string(mailbox) +
+            " supports_immediate=" + std::to_string(immediate));
     return true;
+}
+
+void PresentStalls::writeAndReset() {
+    if (!count) return;
+    std::printf("PRESENT_STALLS count=%llu stored=%zu\n", static_cast<unsigned long long>(count), stored);
+    for (std::size_t i = 0; i < stored; ++i) {
+        const auto& sample = samples[i];
+        std::printf("PRESENT_STALL submitted=%llu image=%u present_ms=%.4f graphics_fence=%s result=%d\n",
+            static_cast<unsigned long long>(sample.submitted), static_cast<unsigned>(sample.image), sample.ms,
+            sample.fence == VK_SUCCESS ? "signaled" : sample.fence == VK_NOT_READY ? "pending" : "error",
+            static_cast<int>(sample.fence));
+    }
+    count = stored = 0;
 }
 
 bool VulkanSwapchain::createImageResources(VulkanDeviceContext& deviceContext) {

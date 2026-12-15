@@ -190,6 +190,13 @@ struct RenderBackendFrameStats final {
     bool indirectLightingActive = false;
     std::size_t residentBlockCompressedImageCount = 0;
     std::uint64_t materialStreamDeferralCount = 0;
+    // Recorded indirect commands. Color includes world and view-model meshes.
+    std::size_t lastGpuDrivenMeshDrawCount = 0;
+    std::size_t lastGpuDrivenShadowMeshDrawCount = 0;
+    // Visibility feedback belongs to the completed submission, never the current recording.
+    std::uint64_t completedGpuMeshFrame = 0;
+    std::size_t completedGpuMeshRejectedDraws = 0;
+    std::uint64_t completedGpuMeshRejectedIndices = 0;
 };
 
 struct MeshResourceView final {
@@ -483,6 +490,8 @@ struct RenderFrameInfo final {
     bool resetTemporalHistory = false;
     float screenReflectionStrength = 0.0F;
     float indirectLightingStrength = 0.0F;
+    // Retains direct drawing when indirect commands are unavailable.
+    bool gpuDrivenMeshes = false;
 };
 
 class Renderer final {
