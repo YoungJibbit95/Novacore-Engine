@@ -136,6 +136,10 @@ void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
     if (!error_.empty()) e.status=error_;
 }
 
+const PreviewBounds* WorldMeshResources::localBounds(const world::WorldObject& object) const {
+    const auto* entry=findMesh(object);
+    return entry?&entry->bounds:nullptr;
+}
 const WorldMeshResources::Entry* WorldMeshResources::findMesh(const world::WorldObject& object) const {
     if (!object.textureAssetId.empty()) {
         if (auto found=texturedObjects_.find(object.id);found!=texturedObjects_.end()) return found->second;

@@ -152,6 +152,17 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             controls.setHelpVisible(studioFrame.help);
             ui={false,studioFrame.pointerBlocked,studioFrame.keyboardBlocked,studioFrame.keyboardNavigation};
             const auto v=l.viewport();
+            if (studioFrame.frameSelectionRequested && v.w>0 && v.h>0) {
+                if (const auto* object=editor.object()) {
+                    focusCamera(camera,*object,n.pixelWidth,n.pixelHeight,mapMeshes.localBounds(*object),&v);
+                    editor.status="FOCUSED SELECTION";
+                    shownW=shownH=0;
+                    if (options.probe)
+                        std::cout<<"NOVACORE_STUDIO_CAMERA_VIEW reason=selection id="<<object->id
+                                 <<" x="<<camera.position.x<<" y="<<camera.position.y<<" z="<<camera.position.z
+                                 <<" yaw="<<camera.yawDegrees<<" pitch="<<camera.pitchDegrees<<'\n'<<std::flush;
+                }
+            }
             // A resized/moved dock region must first be submitted before
             // its pixels become valid input coordinates.
             matchingRegion=v.w>0&&v.h>0&&std::abs(v.x-shownViewport.x)<0.5F&&

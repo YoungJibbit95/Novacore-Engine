@@ -4,6 +4,7 @@
 #include "platform/EditorPlatform.hpp"
 #include "ui/EditorPanels.hpp"
 #include "viewport/EditorCamera.hpp"
+#include "assets/WorldMeshResources.hpp"
 #include "viewport/EditorViewport.hpp"
 #include "viewport/MeshPlacement.hpp"
 #include "viewport/gizmos/TransformGizmo.hpp"
@@ -105,7 +106,9 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
         e.status=help_?"SHORTCUTS - ESC TO CLOSE":"EDIT MODE";
     } else if (intent.action==EditorAction::Focus) {
         if (const auto* object=e.object()) {
-            focusCamera(camera,*object,shownWidth,shownHeight); e.status="FOCUSED SELECTION";
+            const auto region=layout.viewport();
+            focusCamera(camera,*object,shownWidth,shownHeight,meshes?meshes->localBounds(*object):nullptr,&region);
+            e.status="FOCUSED SELECTION";
         } else e.status="SELECT AN OBJECT TO FOCUS";
     } else if (intent.action) {
         (void)executeDocumentCommand(e,*intent.action);

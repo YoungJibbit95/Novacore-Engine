@@ -1718,3 +1718,18 @@ PR after its native RmlUi build. No gameplay, PBR, lighting or weapon changes.
   adds the opt-in Studio shell, using main as the tree baseline and retaining the
   previous candidate history. No private renderer or gameplay changes. Exact
   head engine and game CI, independent review and physical GPU gates required.
+
+## World Studio · Scene hierarchy · 15 December 2026
+
+STU07 follows the [asset search](https://github.com/YoungJibbit95/Novacore-Engine/pull/152).
+Search hierarchy names and object IDs in any word order. Double-click one
+result to frame its transformed bounds in the area between docks. The
+[private Vulkan check](studio-hierarchy-15.jpg) used injected ImGui input
+and the 2,109-object Aurelia candidate. The two matches were the house
+and its separate collision core. Framing the rotated house left the
+document unchanged. Occluding geometry can still hide parts of a selection.
+
+All 25 standalone checks and five editor CLI suites passed. An adjacent-row
+test reproduced a cross-row double click before the same-ID guard was added.
+The document generation, revision and search query invalidate the cached
+match list. The filter keeps the existing ASCII case policy.
