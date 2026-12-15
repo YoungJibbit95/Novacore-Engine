@@ -1,5 +1,7 @@
 #include "viewport/EditorCamera.hpp"
 #include "input/EditorKeymap.hpp"
+#include "document/TransformEdit.hpp"
+#include "ui/EditorPanels.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -97,15 +99,35 @@ void moveCamera(render::RenderCamera3D& camera,const EditorKeymap& bindings,
     camera.position=camera.position+move*(speed*std::clamp(dt,0.0F,0.05F)/std::max(1.0F,math::length(move)));
 }
 void focusCamera(render::RenderCamera3D& camera,const world::WorldObject& object,
-                 unsigned width,unsigned height) {
+                 unsigned width,unsigned height,const assets::StaticMeshBounds* bounds,const Rect* region) {
+    if (!width || !height || (region && (region->w<=0 || region->h<=0))) return;
+    auto center=object.position;
     float radius=0.75F;
     if (const auto* box=std::get_if<world::WorldBox>(&object.data))
         radius=std::max(radius,math::length(box->halfExtents));
+    if (const auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);mesh && bounds) {
+        const auto axes=gizmoBasis(object,true);
+        const auto scale=mesh->scale;
+        center=center+axes[0]*(bounds->center.x*scale.x)+axes[1]*(bounds->center.y*scale.y)
+                     +axes[2]*(bounds->center.z*scale.z);
+        radius=std::max(radius,math::length(math::Vec3{bounds->halfExtents.x*scale.x,
+            bounds->halfExtents.y*scale.y,bounds->halfExtents.z*scale.z}));
+    }
     const auto p=render::cameraProjection(camera,width,height);
-    const float narrow=std::min(p.horizontalRayScale,p.verticalRayScale);
-    const float sinHalf=narrow/std::sqrt(1.0F+narrow*narrow);
-    const float distance=radius/std::max(0.01F,sinHalf)*1.25F+camera.nearPlane;
-    camera.position=object.position-render::cameraFrame(camera).forward*distance;
+    const auto basis=render::cameraFrame(camera);
+    const float w=static_cast<float>(width),h=static_cast<float>(height);
+    const auto visible=region?*region:Rect{0,0,w,h};
+    const float x=p.horizontalRayScale*((2*visible.x+visible.w)/w-1);
+    const float y=p.verticalRayScale*(1-(2*visible.y+visible.h)/h);
+    // Fit a sphere behind all four side planes of the uncovered framebuffer region.
+    const auto clearance=[](float midpoint,float halfSpan) {
+        const float steepest=std::abs(midpoint)+halfSpan;
+        return halfSpan/std::sqrt(1+steepest*steepest);
+    };
+    const float fit=std::min(clearance(x,p.horizontalRayScale*visible.w/w),
+                             clearance(y,p.verticalRayScale*visible.h/h));
+    const float distance=radius/fit*1.25F+camera.nearPlane;
+    camera.position=center-(basis.forward+basis.right*x+basis.up*y)*distance;
     camera.farPlane=std::max(camera.farPlane,distance+radius+10.0F);
 }
 

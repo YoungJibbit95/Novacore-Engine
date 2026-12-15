@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "ui/EditorPanels.hpp"
+#include "ui/studio/SceneHierarchyFilter.hpp"
 #include "ui/studio/StudioShading.hpp"
 namespace novacore::editor {
 struct EditorSession;
@@ -16,6 +17,10 @@ struct StudioWidgetProbe { std::string id; Rect logicalRect; };
 
 struct StudioPanelState {
     std::array<char,256> search{};
+    SceneHierarchyFilter hierarchyFilter;
+    std::string lastPressedObject;
+    std::uint64_t lastPressedGeneration{};
+    bool frameSelectionRequested=false;
     bool resetLayout=false;
     bool help=false;
     StudioShading shading;

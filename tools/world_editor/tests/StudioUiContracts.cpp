@@ -28,6 +28,8 @@ bool studioShadingMenuContract();
 bool studioRenderBarContract();
 bool studioLightingPreviewContract();
 bool studioLightingButtonsContract();
+bool sceneHierarchyFilterContract();
+bool sceneHierarchyInteractionContract();
 
 namespace {
 bool workspaceTabPressContract() {
@@ -355,6 +357,10 @@ bool assetInspectorContract() {
 }
 
 int studioUiTest() {
+    if (!sceneHierarchyFilterContract()) {
+        std::cerr<<"Scene hierarchy search failed document invalidation or multi-term matching\n";
+        return 40;
+    }
     if (!studioLightingPreviewContract()) {
         std::cerr << "World lighting presets did not produce distinct frames at fixed exposure\n";
         return 22;
@@ -481,6 +487,10 @@ int studioUiTest() {
     if (!committedFieldShortcutContract()) {
         std::cerr<<"Keyboard navigation swallowed a document shortcut or leaked a scene command\n";
         return 14;
+    }
+    if (!sceneHierarchyInteractionContract()) {
+        std::cerr<<"Scene hierarchy filtering, clearing or double-click framing failed\n";
+        return 41;
     }
     std::cout<<"Studio UI: real ImGui draw conversion, font alpha, clip and texture validation passed\n";
     return 0;
