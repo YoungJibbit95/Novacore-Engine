@@ -125,6 +125,11 @@ bool categoryContract(const std::filesystem::path& root) {
                                     {"Nature Kit",1},{"Uncategorized",2}}) return false;
     if (browser.filter("TREES",assets::AssetKind::Mesh,"green","plants","Nature/Trees",&counts)!=Rows{0}||
         counts.at("")!=1||counts.at("Nature")!=1||counts.at("Nature/Ferns")!=0) return false;
+    if (browser.filter("  GREEN   OAK  ",{},"","","Nature/Trees",&counts)!=Rows{0}||
+        counts.at("")!=1||counts.at("Nature/Ferns")!=0||
+        browser.filter("trees OAK green",{},"","","Nature/Trees")!=Rows{0}||
+        browser.filter("   ",{},"","","Nature/Trees")!=Rows{0,1}||
+        !browser.filter("oak blue",{},"","","Nature/Trees").empty()) return false;
     return browser.filter("",{},"","","Uncategorized")==Rows{4,5}&&
            browser.filter("",{},"","","Nature/Tree").empty()&&
            browser.filter("",{},"","plants","Nature Kit").empty();

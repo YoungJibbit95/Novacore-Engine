@@ -149,6 +149,14 @@ std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
     std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder,
     std::string_view category,AssetCategoryCounts* counts) const {
     const auto needle=lower(query);
+    std::vector<std::string_view> terms;
+    const std::string_view text=needle;
+    auto cursor=text.find_first_not_of(" \t\r\n");
+    while (cursor!=text.npos) {
+        const auto end=text.find_first_of(" \t\r\n",cursor);
+        terms.push_back(text.substr(cursor,end==text.npos?text.npos:end-cursor));
+        cursor=end==text.npos?text.npos:text.find_first_not_of(" \t\r\n",end);
+    }
     std::vector<std::size_t> result;
     const auto& list=manifest_.records();
     if (counts) {
@@ -160,7 +168,7 @@ std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
         const auto& path=categories_[i];
         const bool matches=atOrBelow(folders_[i],folder)&&(!kind||record.kind==*kind)&&
             (tag.empty()||std::ranges::find(record.tags,tag)!=record.tags.end())&&
-            searchable_[i].find(needle)!=std::string::npos;
+            std::ranges::all_of(terms,[&](std::string_view term) { return searchable_[i].find(term)!=std::string::npos; });
         if (counts) {
             // Keep zero-count options visible while narrowing a search.
             (*counts)[path]+=matches;

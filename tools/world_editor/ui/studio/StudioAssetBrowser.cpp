@@ -155,6 +155,8 @@ void drawBrowserFilters(const AssetBrowser& browser,AssetBrowserState& state,Stu
     ImGui::InputTextWithHint("##asset-search",searchWidth<font*13?"Search":"Search assets, paths or tags",
                              state.search.data(),state.search.size());
     probeStudioWidget(probes,"asset-search");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Search words across the asset ID, path, type, category and tags in any order.");
     ImGui::SameLine();
     ImGui::BeginDisabled(!state.search[0]&&!state.kind&&state.tag.empty()&&state.folder.empty()&&state.category.empty());
     if (ImGui::Button("Clear")) clearFilters(state);
