@@ -25,7 +25,7 @@ void WorldMeshResources::resetForCatalog(const AssetBrowser& browser) {
     texturedObjects_.clear();
     entries_.clear();
     sources_.clear();
-    textures_.clear();
+    surfaces_.clear();
     catalogRevision_=browser.catalogRevision();
     generation_=~std::uint64_t{};
 }
@@ -49,14 +49,18 @@ bool WorldMeshResources::ensure(const AssetBrowser& browser,const std::string& g
     }
     auto renderMesh=source->second.mesh;
     if (!texture.empty()) {
-        auto image=textures_.find(texture);
-        if (image==textures_.end()) {
-            assets::GltfImageData data;
-            if (auto error=browser.loadSurfaceTexture(texture,data)) { error_=texture+": "+*error; return false; }
-            image=textures_.emplace(texture,std::move(data)).first;
+        auto surface=surfaces_.find(texture);
+        if (surface==surfaces_.end()) {
+            assets::WorldSurfaceMaterial data;
+            if (auto error=browser.loadSurfaceMaterial(texture,data)) { error_=texture+": "+*error; return false; }
+            surface=surfaces_.emplace(texture,std::move(data)).first;
         }
-        auto variant=std::make_shared<assets::GltfMeshData>(*renderMesh);
-        if (auto error=assets::applyWorldSurfaceTexture(*variant,image->second,tiling)) { error_=texture+": "+*error; return false; }
+        auto variant=std::make_shared<assets::GltfMeshData>();
+        if (!geometry.empty()) *variant=*renderMesh;
+        const auto error=geometry.empty()
+            ? assets::makeTexturedWorldBox(surface->second,tiling,*variant)
+            : assets::applyWorldSurfaceTexture(*variant,surface->second.baseColor,tiling);
+        if (error) { error_=texture+": "+*error; return false; }
         renderMesh=std::move(variant);
     }
     const auto handle=renderer_.registerSharedStaticMesh("authored:"+key,renderMesh);
@@ -116,7 +120,7 @@ void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
     }
     if (!pending.empty()) geometryIds.insert(pending);
     std::erase_if(sources_,[&](const auto& it){return !geometryIds.contains(it.first);});
-    std::erase_if(textures_,[&](const auto& it){return !textureIds.contains(it.first);});
+    std::erase_if(surfaces_,[&](const auto& it){return !textureIds.contains(it.first);});
     for (auto it=entries_.begin();it!=entries_.end();) {
         if (it->first!=pending&&!wanted.contains(it->first)) {
             renderer_.releaseMeshResource(it->second.handle); it=entries_.erase(it);

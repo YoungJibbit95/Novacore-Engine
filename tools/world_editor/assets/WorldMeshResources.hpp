@@ -1,6 +1,6 @@
 #pragma once
 #include "assets/AssetBrowser.hpp"
-#include "novacore/assets/GltfDocument.hpp"
+#include "novacore/assets/WorldSurface.hpp"
 #include "viewport/MeshPicking.hpp"
 #include "novacore/render/Renderer.hpp"
 #include "novacore/world/WorldDocument.hpp"
@@ -48,7 +48,7 @@ private:
     std::unordered_map<std::string,Entry> entries_;
     std::unordered_map<std::string,const Entry*> texturedObjects_;
     std::unordered_map<std::string,Source> sources_;
-    std::unordered_map<std::string,assets::GltfImageData> textures_;
+    std::unordered_map<std::string,assets::WorldSurfaceMaterial> surfaces_;
     std::size_t catalogRevision_=~std::size_t{};
     std::uint64_t generation_=~std::uint64_t{},revision_=~std::uint64_t{};
     std::string pending_,error_;

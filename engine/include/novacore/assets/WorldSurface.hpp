@@ -15,6 +15,28 @@ namespace novacore::assets {
 [[nodiscard]] std::optional<std::string> loadWorldSurfaceTexture(
     const AssetRecord& record, const std::filesystem::path& projectRoot, GltfImageData& out);
 
+struct WorldSurfaceLayers final {
+    GltfImageData normal;
+    GltfImageData orm; // Linear RGB = ambient visibility, roughness, metallic.
+};
+
+struct WorldSurfaceMaterial final {
+    GltfImageData baseColor;
+    std::optional<WorldSurfaceLayers> layers;
+
+    [[nodiscard]] std::size_t encodedSize() const;
+};
+
+// A texture tagged "surface-pbr" requires <stem>.normal.png and <stem>.orm.png
+// next to its cooked image. Missing or invalid companions leave out unchanged.
+[[nodiscard]] std::optional<std::string> loadWorldSurfaceMaterial(
+    const AssetRecord& record, const std::filesystem::path& projectRoot, WorldSurfaceMaterial& out);
+
+// Only generated boxes own their entire UV/material layout. For imported meshes
+// use applyWorldSurfaceTexture with baseColor to preserve authored data maps.
+[[nodiscard]] std::optional<std::string> makeTexturedWorldBox(
+    const WorldSurfaceMaterial& surface, float tiling, GltfMeshData& out);
+
 // Apply to a newly constructed box or a private copy of an imported static mesh.
 // Existing UVs and non-base material maps retain their coordinates. Errors leave mesh unchanged.
 [[nodiscard]] std::optional<std::string> applyWorldSurfaceTexture(

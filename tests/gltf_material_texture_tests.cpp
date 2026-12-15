@@ -235,6 +235,36 @@ void testScalarStorage() {
            "truncation, one-byte deviations and nonendpoint constants preserve the source for fallback");
 }
 
+void testLinearRgStorage() {
+    using novacore::render::detail::packLinearMaterialRg;
+    using Bytes = std::vector<std::uint8_t>;
+    const Bytes orm{31,0,0,255, 33,211,0,255, 91,253,0,255};
+    for (const std::uint8_t blue : {0, 255}) {
+        for (const std::uint8_t alpha : {0, 255}) {
+            auto image = orm;
+            for (std::size_t texel = 0; texel < image.size(); texel += 4) {
+                image[texel + 2] = blue;
+                image[texel + 3] = alpha;
+            }
+            const auto endpoints = packLinearMaterialRg(image);
+            expect(endpoints && endpoints->blueOne == (blue != 0) && endpoints->alphaOne == (alpha != 0) &&
+                       image == Bytes{31,0,33,211,91,253},
+                   "RG8 stores independent material channels and reconstructs both fixed endpoints");
+        }
+    }
+    const auto unchanged = [](Bytes image) {
+        const auto original = image;
+        return !packLinearMaterialRg(image) && image == original;
+    };
+    expect(unchanged({}) && unchanged({1,2,0}) && unchanged({1,2,1,255}) &&
+               unchanged({1,2,0,254}), "malformed and nonendpoint RGBA sources remain untouched");
+    for (const auto offset : {orm.size() - 2, orm.size() - 1}) {
+        auto image = orm;
+        image[offset] ^= 0xFF;
+        expect(unchanged(image), "an endpoint change in the last texel retains RGBA storage");
+    }
+}
+
 void testBaseMip() {
     using novacore::render::detail::reduceMaterialBaseMip;
     using Bytes = std::vector<std::uint8_t>;
@@ -746,6 +776,7 @@ int main() {
     testDecode(png, jpeg);
     testMaterialUniformsAndBudget(png);
     testScalarStorage();
+    testLinearRgStorage();
     testBaseMip();
     testMaterialFiltering();
     testOcclusionTexturePlanning();
