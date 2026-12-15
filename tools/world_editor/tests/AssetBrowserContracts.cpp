@@ -142,7 +142,7 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
         0,0,0,11,73,68,65,84,120,218,99,252,255,31,0,3,3,2,0,239,162,167,91,0,0,0,0,73,69,78,68,174,66,96,130};
     std::ofstream(root/"surface.png",std::ios::binary).write(reinterpret_cast<const char*>(png),sizeof(png));
     std::ofstream(root/"surfaces.json")
-        <<R"({"assets":[{"id":"model","kind":"mesh","cooked":"triangle.glb"},{"id":"paint","kind":"texture","cooked":"surface.png"}]})";
+        <<R"({"assets":[{"id":"model","kind":"mesh","cooked":"triangle.glb"},{"id":"paint","kind":"texture","cooked":"surface.png"},{"id":"stone","kind":"texture","cooked":"surface.png","tags":["surface-pbr"]}]})";
     AssetBrowser browser;
     if (browser.load("surfaces.json",root)) return false;
     EditorSession editor;
@@ -152,6 +152,19 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
         {"model","Model",{},world::WorldMeshInstance{"model"}}}};
     render::Renderer renderer;
     WorldMeshResources resources(renderer);
+    editor.select("box");
+    const auto originalRevision=editor.revision;
+    std::filesystem::copy_file(root/"surface.png",root/"surface.normal.png");
+    if (resources.applyTexture(browser,editor,"stone",3)||editor.revision!=originalRevision||
+        resources.error().find(".orm.png")==std::string::npos) return false;
+    std::filesystem::copy_file(root/"surface.png",root/"surface.orm.png");
+    if (!resources.applyTexture(browser,editor,"stone",3)) return false;
+    resources.refresh(browser,editor);
+    auto preview=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
+    if (preview.worldMeshes.size()!=1) return false;
+    const auto layered=renderer.staticMeshData(preview.worldMeshes.front().mesh);
+    if (!layered||layered->images.size()!=3||layered->materials.at(0).normalTextureIndex!=1||
+        layered->images.at(2).uri!="surface.orm.png"||layered->primitives.at(0).texcoords.at(0).y!=3) return false;
     for (const auto* id:{"box","box2","model"}) {
         editor.select(id);
         if (!resources.applyTexture(browser,editor,"paint",2)) return false;

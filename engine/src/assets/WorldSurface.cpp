@@ -20,6 +20,23 @@ bool validTiling(float value) {
     return std::isfinite(value) && value >= world::kWorldTextureTilingMin && value <= world::kWorldTextureTilingMax;
 }
 
+bool validImage(const GltfImageData& image) {
+    return (image.mimeType == "image/png" || image.mimeType == "image/jpeg") &&
+        image.encodedBytes && !image.encodedBytes->empty() && image.encodedBytes->size() <= maxSurfaceBytes;
+}
+
+int repeatTexture(GltfMeshData& mesh, const GltfImageData& texture) {
+    const auto image = std::ranges::find(mesh.images, texture.encodedBytes, &GltfImageData::encodedBytes);
+    const auto imageIndex = static_cast<int>(image - mesh.images.begin());
+    if (image == mesh.images.end()) mesh.images.push_back(texture);
+    const auto repeated = std::ranges::find_if(mesh.textures, [imageIndex](const GltfTextureData& entry) {
+        return entry.imageIndex == imageIndex && entry.samplerIndex == -1;
+    });
+    const auto textureIndex = static_cast<int>(repeated - mesh.textures.begin());
+    if (repeated == mesh.textures.end()) mesh.textures.push_back({imageIndex, -1});
+    return textureIndex;
+}
+
 math::Vec2 projectUv(math::Vec3 p, math::Vec3 normal) {
     const auto x = std::abs(normal.x), y = std::abs(normal.y), z = std::abs(normal.z);
     if (x > y && x >= z) return {normal.x > 0 ? -p.z : p.z, -p.y};
@@ -72,10 +89,63 @@ std::optional<std::string> loadWorldSurfaceTexture(
     return {};
 }
 
+std::size_t WorldSurfaceMaterial::encodedSize() const {
+    const auto size = [](const GltfImageData& image) {
+        return image.encodedBytes ? image.encodedBytes->size() : std::size_t{};
+    };
+    return size(baseColor) + (layers ? size(layers->normal) + size(layers->orm) : 0);
+}
+
+std::optional<std::string> loadWorldSurfaceMaterial(
+    const AssetRecord& record, const std::filesystem::path& projectRoot, WorldSurfaceMaterial& out) {
+    WorldSurfaceMaterial surface;
+    if (auto error = loadWorldSurfaceTexture(record, projectRoot, surface.baseColor)) return error;
+    if (std::ranges::find(record.tags, "surface-pbr") != record.tags.end()) {
+        auto& layers = surface.layers.emplace();
+        const auto loadLayer = [&](const char* suffix, GltfImageData& image) -> std::optional<std::string> {
+            AssetRecord layer;
+            layer.id = record.id + suffix;
+            layer.kind = AssetKind::Texture;
+            layer.cookedPath = record.cookedPath;
+            layer.cookedPath.replace_extension(suffix);
+            if (auto error = loadWorldSurfaceTexture(layer, projectRoot, image)) return layer.id + ": " + *error;
+            return {};
+        };
+        if (auto error = loadLayer(".normal.png", layers.normal)) return error;
+        if (auto error = loadLayer(".orm.png", layers.orm)) return error;
+    }
+    out = std::move(surface);
+    return {};
+}
+
+std::optional<std::string> makeTexturedWorldBox(
+    const WorldSurfaceMaterial& surface, float tiling, GltfMeshData& out) {
+    auto box = makeWorldUnitBox();
+    if (auto error = applyWorldSurfaceTexture(box, surface.baseColor, tiling)) return error;
+    if (surface.layers) {
+        const auto& layers = *surface.layers;
+        if (!validImage(layers.normal) || !validImage(layers.orm)) return "Invalid world surface layers";
+        // All channels repeat in lockstep. Bake the repeat once into this private
+        // unit box, never into imported UVs or the shared image cache.
+        auto& material = box.materials.front();
+        for (auto& uv : box.primitives.front().texcoords) {
+            uv.x *= tiling;
+            uv.y *= tiling;
+        }
+        material.baseColorTiling = 1.0F;
+        material.normalTextureIndex = repeatTexture(box, layers.normal);
+        material.metallicRoughnessTextureIndex = repeatTexture(box, layers.orm);
+        material.occlusionTextureIndex = material.metallicRoughnessTextureIndex;
+        material.metallicFactor = 1.0F;
+        box.sceneInfo.imageCount = box.images.size();
+    }
+    out = std::move(box);
+    return {};
+}
+
 std::optional<std::string> applyWorldSurfaceTexture(GltfMeshData& mesh, const GltfImageData& texture, float tiling) {
     if (!validTiling(tiling)) return "Invalid surface texture tiling";
-    if ((texture.mimeType != "image/png" && texture.mimeType != "image/jpeg") || !texture.encodedBytes || texture.encodedBytes->empty() ||
-        texture.encodedBytes->size() > maxSurfaceBytes) return "Missing or invalid surface image";
+    if (!validImage(texture)) return "Missing or invalid surface image";
     if (mesh.primitives.empty()) return "Cannot texture an empty mesh";
     constexpr auto maxIndex = static_cast<std::size_t>(std::numeric_limits<int>::max());
     if (mesh.images.size() >= maxIndex || mesh.textures.size() >= maxIndex || mesh.materials.size() >= maxIndex)
@@ -123,14 +193,7 @@ std::optional<std::string> applyWorldSurfaceTexture(GltfMeshData& mesh, const Gl
         }
     }
 
-    const auto image = std::ranges::find(mesh.images, texture.encodedBytes, &GltfImageData::encodedBytes);
-    const auto imageIndex = static_cast<int>(image - mesh.images.begin());
-    if (image == mesh.images.end()) mesh.images.push_back(texture);
-    const auto repeated = std::ranges::find_if(mesh.textures, [imageIndex](const GltfTextureData& entry) {
-        return entry.imageIndex == imageIndex && entry.samplerIndex == -1;
-    });
-    const auto textureIndex = static_cast<int>(repeated - mesh.textures.begin());
-    if (repeated == mesh.textures.end()) mesh.textures.push_back({imageIndex, -1}); // Default sampler is REPEAT.
+    const auto textureIndex = repeatTexture(mesh, texture);
     const int defaultMaterial = static_cast<int>(mesh.materials.size());
     if (needsMaterial) {
         auto& material = mesh.materials.emplace_back();

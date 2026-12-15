@@ -56,4 +56,29 @@ using ScalarMapping = std::array<ScalarChannel, 4>;
     return ScalarMapping{mr ? Zero : Sample, Sample, blue, alpha == 0 ? Zero : One};
 }
 
+struct LinearRgConstants final {
+    bool blueOne;
+    bool alphaOne;
+};
+
+// Keep independent occlusion and roughness channels for dielectric ORM maps.
+// Fixed endpoints can be reconstructed by the image view after mip filtering.
+// Inspect the whole source before modifying any texels.
+[[nodiscard]] inline std::optional<LinearRgConstants> packLinearMaterialRg(std::vector<std::uint8_t>& rgba) {
+    if (rgba.empty() || rgba.size() % 4 != 0) return std::nullopt;
+    const auto blue = rgba[2], alpha = rgba[3];
+    if ((blue != 0 && blue != 255) || (alpha != 0 && alpha != 255)) return std::nullopt;
+    for (std::size_t offset = 0; offset < rgba.size(); offset += 4) {
+        if (rgba[offset + 2] != blue || rgba[offset + 3] != alpha) return std::nullopt;
+    }
+
+    const auto texels = rgba.size() / 4;
+    for (std::size_t i = 0; i < texels; ++i) {
+        rgba[2 * i] = rgba[4 * i];
+        rgba[2 * i + 1] = rgba[4 * i + 1];
+    }
+    rgba.resize(texels * 2);
+    return LinearRgConstants{blue == 255, alpha == 255};
+}
+
 } // namespace novacore::render::detail

@@ -39,6 +39,40 @@ int main() {
     auto wrongKind = png; wrongKind.kind = AssetKind::Mesh;
     require(loadWorldSurfaceTexture(wrongKind, root, image).has_value(), "reject a mesh record");
 
+    WorldSurfaceMaterial surface;
+    require(!loadWorldSurfaceMaterial(jpeg, root, surface) && !surface.layers &&
+            surface.encodedSize() == photo.encodedBytes->size(), "ordinary catalog images stay color-only");
+    const auto previous = surface.baseColor.encodedBytes;
+    auto missing = png;
+    missing.tags = {"surface", "surface-pbr"};
+    require(loadWorldSurfaceMaterial(missing, root, surface).has_value() &&
+            surface.baseColor.encodedBytes == previous && !surface.layers,
+            "a declared missing companion must not publish half a material");
+    surface.layers = WorldSurfaceLayers{image, {}};
+    GltfMeshData layeredBox;
+    require(makeTexturedWorldBox(surface, 3, layeredBox).has_value() && layeredBox.primitives.empty(),
+            "reject partial PBR layers");
+    require(!loadWorldSurfaceTexture(png, root, surface.layers->orm), "independently owned ORM fixture");
+    require(!makeTexturedWorldBox(surface, 2.5F, layeredBox), "create a tiled layered surface");
+    const auto& layerMat = layeredBox.materials.at(0);
+    const auto plan = novacore::render::detail::materialOcclusionPlan(layeredBox, layerMat);
+    require(layeredBox.images.size() == 3 && layeredBox.textures.size() == 3 &&
+            layeredBox.sceneInfo.imageCount == 3 && layerMat.metallicFactor == 1 &&
+            layerMat.baseColorTextureIndex == 0 && layerMat.normalTextureIndex == 1 &&
+            layerMat.metallicRoughnessTextureIndex == 2 && layerMat.occlusionTextureIndex == 2 &&
+            plan && plan->mode == novacore::render::detail::MaterialOcclusionMode::SharedSample,
+            "share one linear sample between ambient visibility and metallic/roughness");
+    require(surface.encodedSize() == photo.encodedBytes->size() + 2 * originalBytes->size() &&
+            layerMat.baseColorTiling == 1 && layerMat.normalTexCoord == 0 && layerMat.occlusionTexCoord == 0 &&
+            layerMat.metallicRoughnessTexCoord == 0, "count the packed image once and tile all layers exactly once");
+    const auto& tiled = layeredBox.primitives.at(0).texcoords;
+    for (std::size_t i = 0; i < 24; i += 4) {
+        require(tiled.at(i).x == 0 && tiled.at(i).y == 2.5F &&
+                tiled.at(i+2).x == 2.5F && tiled.at(i+2).y == 0, "repeat on every face with top-left V");
+    }
+    require(makeTexturedWorldBox(surface, 0, layeredBox).has_value() &&
+            layeredBox.images.at(1).encodedBytes == originalBytes, "invalid repeat preserves previous output");
+
     auto box = makeWorldUnitBox();
     auto& p = box.primitives.at(0);
     require(p.positions.size() == 24 && p.indices.size() == 36 && p.normals.size() == 24 &&

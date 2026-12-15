@@ -664,6 +664,13 @@ struct VulkanMaterialTextures::Impl final {
             // Preserve glTF G/B sampling for every mip using a view of the RG image.
             components = {VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_R,
                           VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_ONE};
+        } else if (format == VK_FORMAT_R8G8B8A8_UNORM && supportsFilteredTexture(VK_FORMAT_R8G8_UNORM, mips)) {
+            if (const auto endpoints = detail::packLinearMaterialRg(decoded.pixels)) {
+                components = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,
+                              endpoints->blueOne ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_ZERO,
+                              endpoints->alphaOne ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_ZERO};
+                format = VK_FORMAT_R8G8_UNORM;
+            }
         }
         const auto result = uploadPixels(decoded.width, decoded.height, decoded.pixels, format, mips, pool, queue,
                                          components);

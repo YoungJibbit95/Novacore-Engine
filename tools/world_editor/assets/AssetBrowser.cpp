@@ -197,10 +197,10 @@ std::optional<std::string> AssetBrowser::loadStaticPreview(std::string_view id,
     if (!record) return "Unknown asset ID";
     return assets::loadStaticWorldMesh(*record,root_,mesh,bounds);
 }
-std::optional<std::string> AssetBrowser::loadSurfaceTexture(std::string_view id,assets::GltfImageData& image) const {
+std::optional<std::string> AssetBrowser::loadSurfaceMaterial(std::string_view id,assets::WorldSurfaceMaterial& surface) const {
     const auto* record=find(id);
     if (!record) return "Unknown texture asset ID";
-    return assets::loadWorldSurfaceTexture(*record,root_,image);
+    return assets::loadWorldSurfaceMaterial(*record,root_,surface);
 }
 std::optional<std::string> AssetBrowser::loadCharacterPreview(std::string_view id,assets::GltfMeshData& mesh) const {
     const auto* record=find(id);

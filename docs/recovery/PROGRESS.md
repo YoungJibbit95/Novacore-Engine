@@ -1,5 +1,30 @@
 # Recovery progress
 
+## World surfaces and Vulkan material storage · 15 December 2026
+
+RND16 adds a `surface-pbr` opt-in for a catalog texture. A cooked
+`surface.jpg` or `surface.png` then requires `surface.normal.png` (tangent
+XYZ, OpenGL +Y) and `surface.orm.png` (visibility, roughness, metallic).
+The companions use the same project-root, type and 16 MiB per-image
+checks as the base. Missing or invalid inputs leave the previous
+material intact. The game and Studio use the same box construction API.
+The UV repeat is applied once to all three images. Imported meshes keep
+the existing color-only override and their authored data maps.
+
+The packed ORM shares one linear sample. Vulkan can store linear RGBA
+images in filtered RG8 when B and A are each identically zero or one
+across the entire image. A view swizzle reconstructs the missing channels.
+Unsupported devices or other channel patterns retain the existing paths.
+The upload cache retains the logical format. No descriptor layout,
+shader, collision or world schema change is required.
+
+The standalone MSVC Debug build passed 29 checks with the optional
+World Editor, including transactional placement, per-face UV repeats,
+shared ORM sampling and lossless storage boundaries. Native acceptance
+uses matching Nemisis Aurelia views with the tag enabled and disabled.
+Check both reduced image counts and fallbacks under the chosen image
+budget. The material changes lighting without changing the silhouette.
+
 ## Vulkan · Directional shadow recording · 15 December 2026
 
 RND-SH04B remembers the last command buffer and depth pipeline during
