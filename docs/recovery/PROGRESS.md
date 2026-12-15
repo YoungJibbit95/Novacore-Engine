@@ -1,5 +1,19 @@
 # Recovery progress
 
+## Studio · Asset search · 15 December 2026
+
+STU04 lets Map & World and Content Browser combine search words in any
+order. It preserves category counts, the existing ASCII case folding and
+the indexed fields. Try `FOUNtain  aur  landmarks` with Nemisis f69cefa.
+The query selected only env_aur_fountain from 341 assets in both workspaces.
+[Native Content Browser capture](studio-search-15.jpg).
+
+The five editor commands passed on MinGW Release. MSVC Release probes sent
+ImGui input on a private desktop and verified the Content preview with 4,850
+vertices and 27,648 indices. World showed the same mesh and Return to Map.
+These checks do not cover OS text input or add Unicode case folding.
+No consumer pin, schema or runtime changes. Next check larger plant selections.
+
 ## Material frame layout and packing · 15 December 2026
 
 RND165-M2 extracts the private [Vulkan material frame](../../engine/src/render/vulkan/materials/MaterialFrame.hpp)

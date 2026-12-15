@@ -237,7 +237,7 @@ and root:
 
 Open Content Browser from the workspace strip or pass `--workspace content`.
 The World workspace also retains its Asset Browser drawer. Filter by asset ID,
-type or tag. Selecting a record reveals its paths, tags and dependencies.
+type or tag. Search terms may be entered in any order and are matched across the asset ID, cooked path, type, category and tags. Selecting a record reveals its paths, tags and dependencies.
 Choose Preview to inspect the registered static mesh in the native 3D viewport.
 Place in World arms placement, which can be cancelled with Esc before clicking
 a target. Dragging a mesh from the World drawer uses the same placement rules.
