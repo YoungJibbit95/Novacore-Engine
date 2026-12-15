@@ -159,7 +159,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;
     if (frame.workspace==Workspace::World) {
-        drawStudioPanels(e,keys,p.panels,mapEditing&&!frame.workspaceChanged,navigating,browser,resources);
+        drawStudioPanels(e,keys,p.panels,mapEditing&&!frame.workspaceChanged,navigating,browser,resources,&p.assets);
         if (browser&&preview&&resources)
             drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
                 accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset);

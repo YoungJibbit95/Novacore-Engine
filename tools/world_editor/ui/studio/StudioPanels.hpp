@@ -10,6 +10,7 @@ class EditorKeymap;
 class AssetPreview;
 class AssetBrowser;
 class WorldMeshResources;
+struct AssetBrowserState;
 
 struct StudioWidgetProbe { std::string id; Rect logicalRect; };
 
@@ -31,5 +32,6 @@ void drawWorldMenus(EditorSession& editor,const EditorKeymap& keys,
                     StudioPanelState& state,bool enabled,AssetPreview* preview=nullptr);
 void drawStudioPanels(EditorSession& editor,const EditorKeymap& keys,
                       StudioPanelState& state,bool enabled,bool navigating,
-                      const AssetBrowser* browser=nullptr,WorldMeshResources* resources=nullptr);
+                      const AssetBrowser* browser=nullptr,WorldMeshResources* resources=nullptr,
+                      AssetBrowserState* assets=nullptr);
 } // namespace novacore::editor

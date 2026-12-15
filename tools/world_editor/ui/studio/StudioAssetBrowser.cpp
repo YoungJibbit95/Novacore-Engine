@@ -316,6 +316,14 @@ void drawPreviewControls(AssetPreview& preview,bool catalogWorkspace) {
 }
 }
 
+bool revealStudioAsset(const AssetBrowser& browser,AssetBrowserState& state,std::string_view id) {
+    if (id.empty() || !browser.find(id)) return false;
+    state.selected=std::string(id);
+    clearFilters(state);
+    state.revealSelected=true;
+    return true;
+}
+
 bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
     AssetBrowserState& state,StudioPanelState& probes,bool enabled,std::optional<std::string>& dragAsset,bool catalogWorkspace) {
     bool placed=false;
