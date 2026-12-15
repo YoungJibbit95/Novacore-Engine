@@ -92,4 +92,19 @@ struct MeshNormalTransform final {
     return packUnitPair(x * 0.5F + 0.5F, y * 0.5F + 0.5F);
 }
 
+struct PackedMeshLayerLighting {
+    std::uint32_t sunDirection;
+    std::uint32_t fillDirection;
+    std::uint32_t ambientFill;
+};
+
+[[nodiscard]] inline PackedMeshLayerLighting packMeshLayerLighting(const RenderWorldLighting& lighting) {
+    return {
+        packLightDirection(lighting.sunDirection),
+        packLightDirection(lighting.fillDirection),
+        packUnitPair(std::clamp(lighting.ambientIntensity, 0.02F, 0.95F),
+                     std::clamp(lighting.fillIntensity, 0.0F, 1.0F)),
+    };
+}
+
 } // namespace novacore::render::detail
