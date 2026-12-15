@@ -1,0 +1,64 @@
+#version 450
+
+// One ordered 128-instance batch per workgroup, one VkDrawIndirectCommand.
+// The CPU binds each output range at its own byte offset. firstInstance is
+// always zero, so neither drawIndirectFirstInstance nor multiDrawIndirect
+// needs to be enabled.
+layout(local_size_x = 128) in;
+struct Box {
+    vec4 center_receiver;
+    vec4 extent;
+    vec4 color;
+};
+layout(std430, binding = 0) readonly buffer InputBoxes { Box candidates[]; };
+layout(std430, binding = 1) writeonly buffer OutputBoxes { Box visible_boxes[]; };
+layout(std430, binding = 2) writeonly buffer Commands { uvec4 commands[]; };
+layout(push_constant) uniform CullConstants {
+    vec4 planes[6];
+    vec4 coefficient_scale;
+    uint count;
+    uint cull;
+} pc;
+
+bool inFrustum(vec3 center, vec3 extent) {
+    if (pc.cull == 0u || any(isnan(center)) || any(isinf(center)) ||
+        any(isnan(extent)) || any(isinf(extent))) return true;
+    float magnitude = dot(abs(center) + extent, pc.coefficient_scale.xyz) + pc.coefficient_scale.w;
+    float tolerance = 16.0 * 1.1920928955078125e-7 * (1.0 + magnitude);
+    for (int i = 0; i < 6; ++i) {
+        vec4 plane = pc.planes[i];
+        float distance_to_plane = dot(center, plane.xyz) + plane.w;
+        if (distance_to_plane + dot(extent, abs(plane.xyz)) < -tolerance) return false;
+    }
+    return true;
+}
+
+shared uint masks[4];
+void main() {
+    uint lane = gl_LocalInvocationIndex;
+    uint index = gl_GlobalInvocationID.x;
+    uint group = gl_WorkGroupID.x;
+    uint word = lane >> 5u;
+    uint bit = 1u << (lane & 31u);
+    if (lane < 4u) masks[lane] = 0u;
+    barrier();
+    bool visible = false;
+    if (index < pc.count) {
+        visible = inFrustum(candidates[index].center_receiver.xyz, candidates[index].extent.xyz);
+        if (visible) atomicOr(masks[word], bit);
+    }
+    barrier();
+
+    // Prefix of the visibility bitset preserves equal-depth draw order
+    // even when a device schedules the waves in a different order.
+    if (visible) {
+        uint prefix = uint(bitCount(masks[word] & (bit - 1u)));
+        for (uint i = 0u; i < word; ++i) prefix += uint(bitCount(masks[i]));
+        visible_boxes[group * gl_WorkGroupSize.x + prefix] = candidates[index];
+    }
+    if (lane == 0u) {
+        uint count = 0u;
+        for (uint i = 0u; i < 4u; ++i) count += uint(bitCount(masks[i]));
+        commands[group] = uvec4(36u, count, 0u, 0u);
+    }
+}

@@ -12,9 +12,9 @@ layout(location = 0) out vec4 out_color;
 
 void main() {
     if (material_frame.inspection.x != 0u) {
-        out_color = vec4(inspectionColor(v_world_normal, v_base_color), v_color.a);
+        out_color = vec4(inspectionColor(v_world_normal, v_base_color), linearHdr ? 1.0 : v_color.a);
         return;
     }
     vec4 fog = heightFog(v_world_position, v_to_sun);
-    out_color = vec4(blendDisplayHeightFog(v_color.rgb, fog), v_color.a);
+    out_color = vec4(blendDisplayHeightFog(v_color.rgb, fog), linearHdr ? 1.0 : v_color.a);
 }

@@ -11,6 +11,7 @@ namespace novacore::render {
 class VulkanMaterialTextures final {
   public:
     struct Asset;
+    struct Stream;
     struct MapUsage {
         bool textured = false;
         bool fallback = true;
@@ -19,7 +20,7 @@ class VulkanMaterialTextures final {
     VulkanMaterialTextures();
     ~VulkanMaterialTextures();
     [[nodiscard]] bool create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots,
-                              bool samplerAnisotropyEnabled, const RendererCreateInfo& info);
+                              bool samplerAnisotropyEnabled, bool blockCompressionEnabled, const RendererCreateInfo& info);
     // Call before backend teardown/recreation destroys any Vulkan resources.
     // Unconfirmed completion after bounded retries is terminal, never cleanup.
     void finishPendingUpload();
@@ -28,7 +29,13 @@ class VulkanMaterialTextures final {
                  VkCommandPool pool, VkQueue queue, bool skyAvailable);
     void updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent, VkFormat outputFormat,
                      bool skyAvailable);
-    [[nodiscard]] std::shared_ptr<Asset> upload(const assets::GltfMeshData& mesh, VkCommandPool pool, VkQueue queue);
+    // Keep progress with the mesh until all descriptors are ready. Retry only
+    // on deferral. No partially populated set is ever returned to a draw.
+    [[nodiscard]] std::shared_ptr<Asset> upload(const assets::GltfMeshData& mesh, std::shared_ptr<Stream>& progress,
+                                               VkCommandPool pool, VkQueue queue);
+    [[nodiscard]] bool streamDeferred() const;
+    [[nodiscard]] std::uint64_t streamDeferralCount() const;
+    [[nodiscard]] std::size_t residentBlockCompressedImageCount() const;
     [[nodiscard]] VkDescriptorSetLayout layout() const;
     [[nodiscard]] VkDescriptorSetLayout emptyLayout() const;
     [[nodiscard]] VkDescriptorSetLayout frameLayout() const;

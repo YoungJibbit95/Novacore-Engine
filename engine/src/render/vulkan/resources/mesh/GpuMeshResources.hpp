@@ -89,6 +89,7 @@ struct GpuMeshAsset final {
     std::vector<assets::GltfMaterialData> materials;
     std::shared_ptr<const assets::GltfMeshData> textureSource;
     std::shared_ptr<VulkanMaterialTextures::Asset> materialTextures;
+    std::shared_ptr<VulkanMaterialTextures::Stream> materialStream;
     std::unique_ptr<GpuSkinningAsset> skinning;
     bool gpuSkinningRejected = false;
     bool attemptedMaterialUpload = false;

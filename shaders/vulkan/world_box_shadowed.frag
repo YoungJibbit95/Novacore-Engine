@@ -10,14 +10,15 @@ layout(location = 1) in vec3 v_world_position;
 layout(location = 2) in vec3 v_world_normal;
 layout(location = 3) in vec2 v_ambient_diffuse;
 layout(location = 4) flat in vec3 v_to_sun;
+layout(location = 5) flat in float v_receives_shadow;
 layout(location = 0) out vec4 out_color;
 void main() {
     if (material_frame.inspection.x != 0u) {
-        out_color = vec4(inspectionColor(v_world_normal, v_color.rgb), v_color.a);
+        out_color = vec4(inspectionColor(v_world_normal, v_color.rgb), linearHdr ? 1.0 : v_color.a);
         return;
     }
-    float shade = clamp(v_ambient_diffuse.x + v_ambient_diffuse.y *
-        directionalVisibility(v_world_position, v_world_normal), 0.0, 1.0);
+    float visibility = v_receives_shadow > 0.5 ? directionalVisibility(v_world_position, v_world_normal) : 1.0;
+    float shade = clamp(v_ambient_diffuse.x + v_ambient_diffuse.y * visibility, 0.0, 1.0);
     vec4 fog = heightFog(v_world_position, v_to_sun);
-    out_color = vec4(blendDisplayHeightFog(v_color.rgb * shade, fog), v_color.a);
+    out_color = vec4(blendDisplayHeightFog(v_color.rgb * shade, fog), linearHdr ? 1.0 : v_color.a);
 }

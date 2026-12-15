@@ -10,7 +10,9 @@
 #include "MaterialScalarPacking.hpp"
 #include "MaterialTextureMath.hpp"
 #include "SkyEnvironment.hpp"
+#include "vulkan/materials/MaterialBlockCompression.hpp"
 #include "vulkan/materials/MaterialFrame.hpp"
+#include "vulkan/materials/MaterialStreaming.hpp"
 #include "novacore/core/Log.hpp"
 #include <bit>
 #include <cstdio>
@@ -139,7 +141,16 @@ struct VulkanMaterialTextures::Asset final {
     }
 };
 
+struct VulkanMaterialTextures::Stream final {
+    std::shared_ptr<Asset> asset;
+    std::vector<bool> referenced;
+    std::vector<detail::MaterialImageRequirements> requirements;
+    detail::MaterialStreamCursor<TextureImage, materialTextureCount> cursor;
+};
+
 struct VulkanMaterialTextures::Impl final {
+    detail::MaterialStreamBudget streamBudget;
+    bool blockCompression = false;
     VkPhysicalDevice physical{};
     VkDevice device{};
     VkDescriptorSetLayout layout{};
@@ -396,7 +407,7 @@ struct VulkanMaterialTextures::Impl final {
         return result;
     }
 
-    bool supportsEnvironmentImage(VkFormat format, std::uint32_t size, std::uint32_t levels, bool cube) const {
+    bool supportsSampledImage(VkFormat format, std::uint32_t size, std::uint32_t levels, bool cube) const {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
         constexpr auto required =
@@ -496,9 +507,9 @@ struct VulkanMaterialTextures::Impl final {
         GeneratedSky result;
         try {
             if (generate) {
-                if (!supportsEnvironmentImage(VK_FORMAT_R32G32B32A32_SFLOAT, detail::skyCubeSize,
+                if (!supportsSampledImage(VK_FORMAT_R32G32B32A32_SFLOAT, detail::skyCubeSize,
                                               detail::skyCubeMipLevels, true) ||
-                    !supportsEnvironmentImage(VK_FORMAT_R32G32_SFLOAT, detail::skyBrdfSize, 1, false)) {
+                    !supportsSampledImage(VK_FORMAT_R32G32_SFLOAT, detail::skyBrdfSize, 1, false)) {
                     fallback();
                     return;
                 }
@@ -610,6 +621,30 @@ struct VulkanMaterialTextures::Impl final {
         return result;
     }
 
+    std::shared_ptr<TextureImage> uploadLinearBlocks(const assets::detail::DecodedImage& decoded, VkFormat format,
+                                                     bool mips, VkCommandPool pool, VkQueue queue,
+                                                     VkComponentMapping components) {
+        const bool scalar = format == VK_FORMAT_R8_UNORM;
+        if (!blockCompression || (!scalar && format != VK_FORMAT_R8G8_UNORM)) return {};
+        const auto bc = scalar ? VK_FORMAT_BC4_UNORM_BLOCK : VK_FORMAT_BC5_UNORM_BLOCK;
+        const auto size = std::max(decoded.width, decoded.height);
+        if (!supportsSampledImage(bc, size, mips ? std::bit_width(size) : 1U, false)) return {};
+        const auto blocks = detail::compressMaterialBlocks(decoded.pixels, decoded.width, decoded.height,
+                                                           scalar ? 1U : 2U, mips);
+        if (!blocks) return {};
+        std::array<VkBufferImageCopy, 32> copies{};
+        for (std::uint32_t i = 0; i < blocks->count; ++i) {
+            const auto [offset, width, height] = blocks->levels[i];
+            copies[i].bufferOffset = offset;
+            copies[i].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1};
+            copies[i].imageExtent = {width, height, 1};
+        }
+        auto result = uploadPixels(decoded.width, decoded.height, blocks->bytes, bc, false, pool, queue, components,
+                                   1, blocks->count, std::span{copies}.first(blocks->count));
+        if (result) result->completeMipChain = mips;
+        return result;
+    }
+
     std::shared_ptr<TextureImage> image(const assets::GltfImageData& source, VkFormat format,
                                         detail::MaterialMipRequest request,
                                         VkCommandPool pool, VkQueue queue) {
@@ -633,6 +668,7 @@ struct VulkanMaterialTextures::Impl final {
                 return candidate;
             }
         }
+        if (!streamBudget.startImage()) return {};
         auto decoded = assets::detail::decodeGltfImage(*source.encodedBytes, source.mimeType);
         if (!decoded.ok()) {
             core::logWarning("render", "glTF image fallback: " + decoded.error);
@@ -672,14 +708,17 @@ struct VulkanMaterialTextures::Impl final {
                 format = VK_FORMAT_R8G8_UNORM;
             }
         }
-        const auto result = uploadPixels(decoded.width, decoded.height, decoded.pixels, format, mips, pool, queue,
-                                         components);
+        auto result = uploadLinearBlocks(decoded, format, mips, pool, queue, components);
+        const bool compressed = result != nullptr;
+        if (!compressed && !pendingUpload) {
+            result = uploadPixels(decoded.width, decoded.height, decoded.pixels, format, mips, pool, queue, components);
+        }
         if (result) {
             result->sourceFormat = sourceFormat;
             result->hash = hash;
             result->source = source.encodedBytes;
             cache.push_back(result);
-            result->allocation.markCached(reduced);
+            result->allocation.markCached(reduced, compressed);
         }
         return result;
     }
@@ -768,7 +807,10 @@ struct VulkanMaterialTextures::Impl final {
 VulkanMaterialTextures::VulkanMaterialTextures() : impl_(std::make_unique<Impl>()) {}
 VulkanMaterialTextures::~VulkanMaterialTextures() = default;
 bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots,
-                                    bool samplerAnisotropyEnabled, const RendererCreateInfo& info) {
+                                    bool samplerAnisotropyEnabled, bool blockCompressionEnabled,
+                                    const RendererCreateInfo& info) {
+    impl_->blockCompression = info.materialBlockCompression && blockCompressionEnabled;
+    impl_->streamBudget.limit = info.materialStreamImagesPerFrame;
     impl_->physical = physical;
     impl_->device = device;
     impl_->slotCount = slots;
@@ -854,6 +896,7 @@ void VulkanMaterialTextures::shutdown() {
 
 bool VulkanMaterialTextures::prepare(const RenderFrameInfo& frame, VkFormat outputFormat,
                                      VkCommandPool pool, VkQueue queue, bool skyAvailable) {
+    impl_->streamBudget.beginFrame();
     impl_->environmentPrepared = false;
     if (!frame.materialTexturesEnabled || !frame.skyEnvironmentReflectionsEnabled || !frame.sky.enabled) {
         impl_->environmentGate.deactivate();
@@ -905,41 +948,54 @@ void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameIn
                                encode, impl_->environmentPrepared, skyAvailable);
 }
 
-std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(const assets::GltfMeshData& mesh,
-                                                                              VkCommandPool pool, VkQueue queue) {
+std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(
+    const assets::GltfMeshData& mesh, std::shared_ptr<Stream>& progress, VkCommandPool pool, VkQueue queue) {
+    // All non-deferred exits release partial descriptors and image references.
+    // The mesh owns progress between frames, including through deferred destruction.
+    Stream stream;
+    if (progress) {
+        stream = std::move(*progress);
+        progress.reset();
+    }
     if (!impl_->ready || impl_->pendingUpload || mesh.materials.size() > 4096 || mesh.images.size() > 4096) {
         return {};
     }
     const auto count = mesh.materials.size() + 1;
-    auto result = std::make_shared<Asset>();
-    result->device = impl_->device;
-    result->sets.resize(count);
-    result->usage.resize(count);
-    result->uniforms = impl_->buffer(impl_->materialStride * count, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-    if (!result->uniforms) {
-        return {};
-    }
-    const auto setCount = static_cast<std::uint32_t>(count * impl_->slotCount);
-    const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, setCount},
-                                       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, setCount},
-                                       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                        setCount * static_cast<std::uint32_t>(materialTextureCount)}};
-    VkDescriptorPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
-    poolInfo.pPoolSizes = sizes;
-    poolInfo.maxSets = setCount;
-    if (vkCreateDescriptorPool(impl_->device, &poolInfo, nullptr, &result->pool) != VK_SUCCESS) {
-        return {};
-    }
-    std::vector<bool> referenced(count, false);
-    for (const auto& primitive : mesh.primitives) {
-        if (primitive.materialIndex >= 0 && static_cast<std::size_t>(primitive.materialIndex) < mesh.materials.size()) {
-            referenced[static_cast<std::size_t>(primitive.materialIndex)] = true;
+    auto& result = stream.asset;
+    auto& referenced = stream.referenced;
+    if (!result) {
+        result = std::make_shared<Asset>();
+        result->device = impl_->device;
+        result->sets.resize(count);
+        result->usage.resize(count);
+        result->uniforms = impl_->buffer(impl_->materialStride * count, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        if (!result->uniforms) {
+            return {};
         }
+        const auto setCount = static_cast<std::uint32_t>(count * impl_->slotCount);
+        const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, setCount},
+                                           {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, setCount},
+                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                            setCount * static_cast<std::uint32_t>(materialTextureCount)}};
+        VkDescriptorPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        poolInfo.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
+        poolInfo.pPoolSizes = sizes;
+        poolInfo.maxSets = setCount;
+        if (vkCreateDescriptorPool(impl_->device, &poolInfo, nullptr, &result->pool) != VK_SUCCESS) {
+            return {};
+        }
+        referenced.resize(count, false);
+        for (const auto& primitive : mesh.primitives) {
+            if (primitive.materialIndex >= 0 && static_cast<std::size_t>(primitive.materialIndex) < mesh.materials.size()) {
+                referenced[static_cast<std::size_t>(primitive.materialIndex)] = true;
+            }
+        }
+        stream.requirements = detail::materialImageRequirements(mesh, referenced);
     }
-    const auto requirements = detail::materialImageRequirements(mesh, referenced);
-    for (std::size_t material = 0; material < count; ++material) {
+    const auto& requirements = stream.requirements;
+    for (; stream.cursor.material < count; stream.cursor.advance()) {
+        const auto material = stream.cursor.material;
         detail::MaterialTextureUniforms constants{};
         constants.emissiveNormalScale[3] = 1;
         std::array<std::shared_ptr<TextureImage>, materialTextureCount> images{
@@ -1006,7 +1062,13 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
                     const auto format = slot == 1 && usage.preserveRed ? VK_FORMAT_R8G8B8A8_UNORM : formats[slot];
                     const auto request = usage.mipRequest(detail::materialSamplerUsesMips(texture->sampler),
                                                           format == VK_FORMAT_R8G8B8A8_UNORM);
-                    const auto image = impl_->image(mesh.images[texture->imageIndex], format, request, pool, queue);
+                    const auto image = stream.cursor.resolve(slot, impl_->streamBudget, [&] {
+                        return impl_->image(mesh.images[texture->imageIndex], format, request, pool, queue);
+                    });
+                    if (impl_->streamBudget.deferred) {
+                        progress = std::make_shared<Stream>(std::move(stream));
+                        return {};
+                    }
                     if (impl_->pendingUpload) {
                         return {}; // Roll back descriptors; keep the submitted upload alive in Impl.
                     }
@@ -1072,7 +1134,13 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(co
             vkUpdateDescriptorSets(impl_->device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
     }
-    return result;
+    return std::move(result);
+}
+
+bool VulkanMaterialTextures::streamDeferred() const { return impl_->streamBudget.deferred; }
+std::uint64_t VulkanMaterialTextures::streamDeferralCount() const { return impl_->streamBudget.deferrals; }
+std::size_t VulkanMaterialTextures::residentBlockCompressedImageCount() const {
+    return impl_->budget ? impl_->budget->compressedImages : 0;
 }
 
 VkDescriptorSetLayout VulkanMaterialTextures::layout() const { return impl_->layout; }

@@ -3,6 +3,7 @@
 #include "../atmosphere/solar_atmosphere.glsl"
 
 layout(early_fragment_tests) in;
+layout(constant_id = 0) const bool linearHdr = false;
 
 layout(push_constant) uniform SkyPushConstants {
     vec4 zenith_color;
@@ -67,6 +68,10 @@ void main() {
         color = mix(color, vec3(0.88, 0.92, 0.96), cloudMask * cloudStrength * 0.32);
     }
 
+    if (linearHdr) {
+        out_color = vec4(clamp(color * exposure, vec3(0.0), vec3(65504.0)), 1.0);
+        return;
+    }
     color = vec3(1.0) - exp(-max(color, vec3(0.0)) * exposure);
     out_color = vec4(clamp(color, vec3(0.0), vec3(1.0)), 1.0);
 }

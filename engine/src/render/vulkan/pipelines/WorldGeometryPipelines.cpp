@@ -1,6 +1,7 @@
 #include "VulkanPipelineBuilders.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../VulkanShaderInterfaces.hpp"
+#include "../passes/world/WorldBoxBatch.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../../ShaderModule.hpp"
 #include "../../VulkanDiagnostics.hpp"
@@ -17,11 +18,13 @@
 namespace novacore::render::detail {
 
 [[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, const std::array<VkDescriptorSetLayout, 2>& layouts,
-    VkPipelineLayout& outputLayout, VkPipeline& outputPipeline) {
+    VkPipelineLayout& outputLayout, VkPipeline& outputPipeline, bool instanced) {
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
-    const auto vertexShaderBytes =
-        readBinaryFile(shaderDirectory / (shadowed ? "world_box_shadowed.vert.spv" : "world_box.vert.spv"));
+    const auto* vertexName = instanced
+        ? (shadowed ? "world_box_shadowed_instanced.vert.spv" : "world_box_instanced.vert.spv")
+        : (shadowed ? "world_box_shadowed.vert.spv" : "world_box.vert.spv");
+    const auto vertexShaderBytes = readBinaryFile(shaderDirectory / vertexName);
     const auto fragmentShaderBytes =
         readBinaryFile(shaderDirectory / (shadowed ? "world_box_shadowed.frag.spv" : "world_box.frag.spv"));
     if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
@@ -54,11 +57,24 @@ namespace novacore::render::detail {
     fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     fragmentStage.module = fragmentShader;
     fragmentStage.pName = "main";
+    const WorldOutputSpecialization output;
+    if (build.linearHdr) fragmentStage.pSpecializationInfo = &output.info;
 
     const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
 
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    constexpr VkVertexInputBindingDescription binding{0, sizeof(WorldBoxInstance), VK_VERTEX_INPUT_RATE_INSTANCE};
+    constexpr VkVertexInputAttributeDescription attributes[]{
+        {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(WorldBoxInstance, centerReceiver)},
+        {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(WorldBoxInstance, extent)},
+        {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(WorldBoxInstance, color)}};
+    if (instanced) {
+        vertexInput.vertexBindingDescriptionCount = 1;
+        vertexInput.pVertexBindingDescriptions = &binding;
+        vertexInput.vertexAttributeDescriptionCount = 3;
+        vertexInput.pVertexAttributeDescriptions = attributes;
+    }
 
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;

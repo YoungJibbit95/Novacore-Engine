@@ -52,6 +52,7 @@ struct MaterialImageBudget final {
     std::uint64_t rejected = 0;
     std::size_t cachedImages = 0;
     std::size_t reducedImages = 0;
+    std::size_t compressedImages = 0;
 
     // First upload only. Keep room for late material and sky uploads.
     // Small tiers start reducing below 16 RGBA bases, larger tiers below
@@ -109,6 +110,10 @@ public:
                 assert(budget_->reducedImages > 0);
                 --budget_->reducedImages;
             }
+            if (compressed_) {
+                assert(budget_->compressedImages > 0);
+                --budget_->compressedImages;
+            }
         }
         (void)budget_->release(bytes_);
     }
@@ -124,11 +129,13 @@ public:
 
     [[nodiscard]] bool reduced() const noexcept { return reduced_; }
 
-    void markCached(bool reduced = false) noexcept {
+    void markCached(bool reduced = false, bool compressed = false) noexcept {
         assert(budget_ && !cached_);
         ++budget_->cachedImages;
         if (reduced) ++budget_->reducedImages;
+        if (compressed) ++budget_->compressedImages;
         reduced_ = reduced;
+        compressed_ = compressed;
         cached_ = true;
     }
 
@@ -137,6 +144,7 @@ private:
     std::uint64_t bytes_ = 0;
     bool cached_ = false;
     bool reduced_ = false;
+    bool compressed_ = false;
 };
 
 struct MaterialTextureUniforms final {

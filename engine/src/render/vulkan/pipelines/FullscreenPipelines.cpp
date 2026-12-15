@@ -22,9 +22,10 @@ namespace novacore::render::detail {
     const bool ao = pass == FullscreenPass::Gtao;
     const bool forBloom = pass == FullscreenPass::Bloom;
     const bool sky = pass == FullscreenPass::Sky;
-    const char* shaderName = ao ? "gtao.frag.spv" : sky ? "sky.frag.spv" :
+    const bool hdrResolve = pass == FullscreenPass::HdrResolve;
+    const char* shaderName = hdrResolve ? "hdr_resolve.frag.spv" : ao ? "gtao.frag.spv" : sky ? "sky.frag.spv" :
         forBloom ? "bloom.frag.spv" : "fxaa.frag.spv";
-    const std::string label = ao ? "GTAO" : sky ? "Sky" : forBloom ? "Bloom" : "FXAA";
+    const std::string label = hdrResolve ? "HDR resolve" : ao ? "GTAO" : sky ? "Sky" : forBloom ? "Bloom" : "FXAA";
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
     const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "sky.vert.spv");
@@ -59,6 +60,8 @@ namespace novacore::render::detail {
     fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     fragmentStage.module = fragmentShader;
     fragmentStage.pName = "main";
+    const WorldOutputSpecialization output;
+    if (sky && build.linearHdr) fragmentStage.pSpecializationInfo = &output.info;
 
     const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
 
@@ -187,7 +190,7 @@ namespace novacore::render::detail {
         pipeline = candidate;
         build.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE,
             "NovaCore " + label + " Pipeline");
-        core::logInfo("render", ao ? "Vulkan GTAO pipeline created" : sky ? "Vulkan sky graphics pipeline created" :
+        core::logInfo("render", hdrResolve ? "Vulkan HDR resolve pipeline created" : ao ? "Vulkan GTAO pipeline created" : sky ? "Vulkan sky graphics pipeline created" :
             forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan FXAA pipeline created");
     }
     build.finishPipelineCreate(success);

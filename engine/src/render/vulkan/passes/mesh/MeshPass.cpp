@@ -193,7 +193,10 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             vkCmdBindIndexBuffer(commandBuffer, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
             for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
                 const auto& range = visible.ranges[draw];
-                vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, 0);
+                // Vertex inputs are per-vertex. Carry a reactive mask in the
+                // first instance so deforming surfaces skip camera-only history.
+                const auto dynamicInstance = world && primitive.dynamicVertices ? 1U : 0U;
+                vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, dynamicInstance);
             }
             if (world) diagnostics.visibility.lodReducedIndices += primitive.indexCount - indices.count;
             if (world) {

@@ -1,5 +1,6 @@
 
 layout(location = 0) in vec4 v_color;
+layout(location = 8) flat in uint v_dynamic;
 layout(location = 1) in vec3 v_normal;
 layout(location = 2) in vec2 v_uv;
 layout(location = 3) in vec4 v_light_direction_ambient;
@@ -126,7 +127,7 @@ void main() {
 #else
         const float ambientVisibility = 1.0;
 #endif
-        out_color = vec4(inspectionColor(normal, baseColor, surfaceRoughness, metallic, ambientVisibility), v_color.a);
+        out_color = vec4(inspectionColor(normal, baseColor, surfaceRoughness, metallic, ambientVisibility), linearHdr ? 1.0 : v_color.a);
         return;
     }
 
@@ -203,6 +204,20 @@ void main() {
     lit += emissive;
 #endif
     vec4 fog = heightFog(v_world_position, lightDir);
+    if (linearHdr) {
+        // Opaque draws have blending disabled. The history pass samples
+        // effective perceptual roughness from alpha before translucent draws.
+        float hint = roughness;
+#ifdef MATERIAL_TEXTURES
+        hint = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
+#endif
+        if (material_frame.panorama.w > 0.5) hint = 1.0;
+        // A negative alpha excludes deforming vertices from both sides of
+        // the temporal match until a previous pose is available.
+        if (v_dynamic != 0u) hint = -1.0;
+        out_color = vec4(clamp(mix(fog.rgb, lit, fog.a), vec3(0.0), vec3(65504.0)), hint);
+        return;
+    }
 #ifdef MATERIAL_TEXTURES
     lit = mix(fog.rgb, lit, fog.a);
     lit = lit / (lit + vec3(1.0));
