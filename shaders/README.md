@@ -10,6 +10,7 @@ Current shader paths:
 - `world_mesh.*`: vertex/index GLB mesh shader with simple normal-based shading.
 - `environment/sky/sky.*` draws the sky behind opaque geometry. Its SPIR-V files remain `sky.vert.spv` and `sky.frag.spv`.
 - `environment/atmosphere/solar_atmosphere.glsl` shares cloud motion and sunlight scattering between the sky and material reflections.
+- `lighting/diffuse_ambient.glsl` shades textured world materials using the authored ambient color. With a visible sky, the CPU supplies a vertical color gradient derived from sky and ground radiance. Materials using the environment cubemap keep its diffuse tint.
 - `contact_shadow.*`: soft analytic sun/contact shadows projected onto receiving ground planes.
 
 The world mesh path consumes cooked UVs and evaluates a compact roughness/metallic material response with procedural micro-surface variation until descriptor-backed image sampling is enabled.

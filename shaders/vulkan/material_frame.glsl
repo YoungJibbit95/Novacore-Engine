@@ -14,6 +14,7 @@ layout(set = 1, binding = 0, std140) uniform MaterialFrame {
     vec4 panorama;
     uvec4 inspection;
     vec4 solar_atmosphere; // cloud seconds (-1 for legacy), strength, haze, exposure
+    vec4 hemisphere_slope;
 } material_frame;
 
 vec3 materialWorldPosition(vec4 camera_clip) {
