@@ -1,5 +1,6 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "ui/studio/StudioNumericField.hpp"
+#include "ui/studio/StudioAssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
@@ -111,7 +112,7 @@ void surfaceControls(EditorSession& e,const AssetBrowser& browser,WorldMeshResou
         probeStudioWidget(state,"texture-tiling");
     }
 }
-void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const AssetBrowser* browser,WorldMeshResources* resources) {
+void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const AssetBrowser* browser,WorldMeshResources* resources,AssetBrowserState* browserState) {
     if (ImGui::Begin("Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
         if (const auto* object=e.object()) {
@@ -121,6 +122,15 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
             labelValue("Persistent ID",object->id);
             probeStudioWidget(state,"inspector-id");
             ImGui::Separator();
+            std::string_view assetId;
+            if (const auto* mesh=std::get_if<WorldMeshInstance>(&object->data)) assetId=mesh->assetId;
+            else if (std::holds_alternative<WorldBox>(object->data)) assetId=object->textureAssetId;
+            const bool canReveal=browser && browserState && !assetId.empty() && browser->find(assetId);
+            ImGui::BeginDisabled(!canReveal);
+            if (ImGui::Button("Find in Assets") && canReveal && revealStudioAsset(*browser,*browserState,assetId))
+                ImGui::SetWindowFocus("Asset Browser");
+            if (state.probe) probeStudioWidget(state,"inspector-find-asset");
+            ImGui::EndDisabled();
             if (browser&&resources&&(std::holds_alternative<WorldBox>(object->data)||
                 std::holds_alternative<WorldMeshInstance>(object->data))) {
                 ImGui::TextDisabled("Base color texture");
@@ -366,10 +376,10 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
     ImGui::EndDisabled();
 }
 void drawStudioPanels(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,bool navigating,
-                      const AssetBrowser* browser,WorldMeshResources* resources) {
+                      const AssetBrowser* browser,WorldMeshResources* resources,AssetBrowserState* browserState) {
     const bool edit=enabled&&!state.help;
     hierarchy(e,state,edit);
-    inspector(e,state,edit,browser,resources);
+    inspector(e,state,edit,browser,resources,browserState);
     project(e,keys,state,edit,navigating);
     shortcuts(keys,state);
 }

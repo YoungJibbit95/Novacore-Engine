@@ -21,6 +21,8 @@ struct AssetBrowserState {
     std::vector<std::size_t> matches;
     bool revealSelected=false;
 };
+// Reveal a catalog record without altering the world document or history.
+bool revealStudioAsset(const AssetBrowser& browser,AssetBrowserState& state,std::string_view id);
 // True only on the frame a Place command successfully arms the selected mesh.
 bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
                       AssetBrowserState& state,StudioPanelState& probes,bool enabled,

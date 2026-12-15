@@ -1,5 +1,22 @@
 # Recovery progress
 
+## Studio · Inspector to catalog · 15 December 2026
+
+STU05 adds **Find in Assets** to the World inspector. A mesh reveals its
+asset. A textured box reveals its surface. Successful reveals reset
+conflicting browser filters, select the catalog record, and scroll to it.
+Missing or empty references disable the action. It changes no transform,
+world selection or document history.
+
+The five MinGW editor commands passed. On MSVC Release, two ImGui probes
+started with a query matching nothing, selected a [fluted column](studio-reveal-15.jpg)
+or the main ground box in the 1,981-object Nemisis study, pressed the real
+inspector button and found the exact mesh or paving texture row in a catalog
+of 350. Both kept the selected object's transform controls. Private desktop,
+injected ImGui events, no OS input certification. A separate local capture
+using mismatched player headers and objects required a rebuild. The rebuilt
+pair passed. No runtime resource or serialization change.
+
 ## World · Radial surfaces · 15 December 2026
 
 WLD04 adds a headless C++23 terrain patch and an offline OBJ bridge. A

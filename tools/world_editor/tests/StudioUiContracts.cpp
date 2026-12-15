@@ -242,6 +242,11 @@ bool assetInspectorContract() {
     AssetPreview preview(renderer);
     WorldMeshResources resources(renderer);
     AssetBrowserState state;
+    state.category="Surfaces/Paint"; state.tag="surface"; state.folder="hidden"; state.kind=2;
+    state.search[0]='x'; state.selected="paint";
+    if (revealStudioAsset(browser,state,"missing") || state.selected!="paint" || state.category.empty()) return false;
+    if (!revealStudioAsset(browser,state,"crate") || state.selected!="crate" || !state.revealSelected ||
+        state.kind || !state.category.empty() || !state.folder.empty() || !state.tag.empty() || state.search[0]) return false;
     StudioPanelState panels;
     panels.probe=true;
     std::optional<std::string> drag;

@@ -320,3 +320,5 @@ the animation again. These edits are transient and preserve the source asset.
 
 To check viewport picking, deformation and restoration on a Vulkan device, run
 `novacore_world_editor --pose-test <project-root> <manifest> <asset-id> <joint-name>`.
+
+In Map & World, select a mesh or textured box and choose **Find in Assets** in the Inspector to reveal its catalog entry. This clears browser filters and keeps the selected world object unchanged. The button is disabled for missing records.
