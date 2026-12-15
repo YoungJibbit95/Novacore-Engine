@@ -2,7 +2,6 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "DirectionalShadowMath.hpp"
-#include "SpatialIndexRanges.hpp"
 #include <memory>
 #include <vulkan/vulkan.h>
 
@@ -23,8 +22,7 @@ class VulkanDirectionalShadowMap final {
     [[nodiscard]] const detail::DirectionalShadowCamera& lightCamera() const;
     [[nodiscard]] std::uint32_t resolution() const;
     void begin(VkCommandBuffer command, std::uint32_t slot);
-    void drawMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices, VkBuffer indices,
-                  const detail::VisibleMeshIndexRanges& visible);
+    void bindMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices, VkBuffer indices);
     void drawBox(VkCommandBuffer command, const RenderBox3D& box);
     void end(VkCommandBuffer command);
     void bindReceiver(VkCommandBuffer command, VkPipelineLayout layout, std::uint32_t slot, bool receives) const;

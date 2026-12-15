@@ -1,6 +1,7 @@
 #include "MeshPass.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "MeshDrawMath.hpp"
+#include "GpuMeshDraws.hpp"
 #include "../environment/EnvironmentPass.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
 #include "../../device/VulkanDeviceContext.hpp"
@@ -106,7 +107,10 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         // primitives share these planes and the MVP used by the shader.
         const bool testPrimitives = relation == detail::FrustumRelation::Intersecting &&
             (asset.primitives.size() > 1 || (frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges));
-        const auto localFrustum = testPrimitives ? detail::cameraFrustum(clip) : detail::CameraFrustum{};
+        // The CPU path builds these planes once, on demand. Indirect draws
+        // use the same local clip matrix in compute, including spatial ranges.
+        detail::CameraFrustum localFrustum{};
+        bool haveLocalFrustum = false;
         const auto culledBefore = diagnostics.visibility.culledPrimitives;
         uploaded->second.lastTouchedFrame = inputs.frameSerial;
         const auto& materials = uploaded->second.materialTextures;
@@ -122,7 +126,24 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
                 continue;
             }
-            const auto primitiveRelation = testPrimitives
+            // Vertex inputs are per-vertex. Carry a reactive mask in the
+            // first instance so deforming surfaces skip camera-only history.
+            const auto dynamicInstance = world && primitive.dynamicVertices ? 1U : 0U;
+            const bool ranged = testPrimitives && indices.count == primitive.indexCount &&
+                frame.worldMeshRangeCulling && !primitive.spatialIndexRanges.empty() && mesh.color[3] >= 1.0F;
+            MeshIndirectSpan indirect;
+            if (resources.indirect) {
+                const bool bounded = cull && !asset.hasGpuPose(inputs.currentFrame);
+                indirect = resources.indirect->append(clip,
+                    bounded ? detail::cameraBounds(primitive.bounds[inputs.currentFrame]) : detail::CameraBounds{},
+                    indices.count, ranged ? std::span{primitive.spatialIndexRanges}
+                                          : std::span<const BoundedMeshIndexRange>{}, dynamicInstance);
+            }
+            if (!indirect && testPrimitives && !haveLocalFrustum) {
+                localFrustum = detail::cameraFrustum(clip);
+                haveLocalFrustum = true;
+            }
+            const auto primitiveRelation = !indirect && testPrimitives
                 ? localFrustum.classify(detail::cameraBounds(primitive.bounds[inputs.currentFrame]))
                 : detail::FrustumRelation::Inside;
             if (primitiveRelation == detail::FrustumRelation::Outside) {
@@ -130,8 +151,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 continue;
             }
             detail::VisibleMeshIndexRanges visible;
-            if (indices.count == primitive.indexCount && primitiveRelation == detail::FrustumRelation::Intersecting &&
-                frame.worldMeshRangeCulling && !primitive.spatialIndexRanges.empty() && mesh.color[3] >= 1.0F) {
+            if (ranged && primitiveRelation == detail::FrustumRelation::Intersecting) {
                 visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, localFrustum);
                 diagnostics.visibility.culledRangeIndices += primitive.indexCount - visible.submittedIndices;
                 if (visible.drawCount == 0) {
@@ -191,32 +211,34 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             const VkDeviceSize offsets[] = {0};
             vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
             vkCmdBindIndexBuffer(commandBuffer, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-            for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
-                const auto& range = visible.ranges[draw];
-                // Vertex inputs are per-vertex. Carry a reactive mask in the
-                // first instance so deforming surfaces skip camera-only history.
-                const auto dynamicInstance = world && primitive.dynamicVertices ? 1U : 0U;
-                vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, dynamicInstance);
+            if (indirect) {
+                indirect.draw(commandBuffer);
+            } else {
+                for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
+                    const auto& range = visible.ranges[draw];
+                    vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, dynamicInstance);
+                }
             }
+            const auto drawCount = indirect ? indirect.count : visible.drawCount;
             if (world) diagnostics.visibility.lodReducedIndices += primitive.indexCount - indices.count;
             if (world) {
-                diagnostics.visibility.indexedDraws += visible.drawCount;
+                diagnostics.visibility.indexedDraws += drawCount;
                 diagnostics.visibility.submittedIndices += visible.submittedIndices;
             }
             if (environment) {
-                diagnostics.environmentDraws += visible.drawCount;
+                diagnostics.environmentDraws += drawCount;
             }
             if (frame.materialTexturesEnabled) {
                 if (maps.textured) {
-                    diagnostics.materials.textured += visible.drawCount;
-                    if (maps.anisotropic) diagnostics.materials.anisotropic += visible.drawCount;
+                    diagnostics.materials.textured += drawCount;
+                    if (maps.anisotropic) diagnostics.materials.anisotropic += drawCount;
                     if (layer == RenderMeshLayer::ViewModel && !diagnostics.loggedTexturedViewModel) {
                         core::logInfo("render", "Vulkan textured viewmodel draw: " + uploaded->second.assetId);
                         diagnostics.loggedTexturedViewModel = true;
                     }
                 }
                 if (!textured || maps.fallback) {
-                    diagnostics.materials.fallback += visible.drawCount;
+                    diagnostics.materials.fallback += drawCount;
                 }
             }
         }

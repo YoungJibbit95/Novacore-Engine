@@ -4,6 +4,7 @@
 #include "../../../VulkanDirectionalShadowMap.hpp"
 namespace novacore::render::detail {
 class VulkanDeviceContext;
+class GpuMeshDraws;
 struct ShadowPassDiagnostics {
     bool& ready;
     std::size_t& casters;
@@ -14,6 +15,6 @@ struct ShadowPassDiagnostics {
 // Record the depth pass using already prepared resources; ownership stays with the caller.
 void recordDirectionalShadows(VulkanDeviceContext&, VkCommandBuffer, VulkanDirectionalShadowMap&,
     GpuMeshResourceMap&, const RenderFrameInfo&, VkExtent2D, std::uint32_t, std::uint64_t,
-    bool prepared, ShadowPassDiagnostics);
+    bool prepared, ShadowPassDiagnostics, GpuMeshDraws* indirect);
 } // namespace novacore::render::detail
 #endif

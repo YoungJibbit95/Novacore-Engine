@@ -35,7 +35,7 @@ novacore_copy_mingw_runtime(novacore_vulkan_transfer_completion_tests)
 add_test(NAME novacore_vulkan_transfer_completion_tests COMMAND novacore_vulkan_transfer_completion_tests)
 
 # Native diagnostics are explicitly built by the software/physical Vulkan lanes.
-foreach(probe IN ITEMS studio_pipeline_probe studio_swapchain_probe studio_upload_probe world_box_visibility_probe)
+foreach(probe IN ITEMS studio_pipeline_probe studio_swapchain_probe studio_upload_probe world_box_visibility_probe mesh_visibility_probe)
     add_executable(novacore_${probe} EXCLUDE_FROM_ALL tests/${probe}.cpp)
     target_link_libraries(novacore_${probe} PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_${probe})
@@ -55,6 +55,11 @@ if(NOVACORE_HAS_VULKAN)
     target_link_libraries(novacore_vulkan_device_creation_tests PRIVATE Vulkan::Headers)
     novacore_copy_mingw_runtime(novacore_vulkan_device_creation_tests)
     add_test(NAME novacore_vulkan_device_creation_tests COMMAND novacore_vulkan_device_creation_tests)
+
+    add_executable(novacore_vulkan_presentation_tests tests/vulkan_presentation_tests.cpp)
+    target_link_libraries(novacore_vulkan_presentation_tests PRIVATE Vulkan::Headers)
+    novacore_copy_mingw_runtime(novacore_vulkan_presentation_tests)
+    add_test(NAME novacore_vulkan_presentation_tests COMMAND novacore_vulkan_presentation_tests)
 endif()
 
 # Manual device fixture, run with the Vulkan SDK screenshot layer on a private test display.
@@ -82,7 +87,7 @@ target_link_libraries(novacore_gltf_material_texture_tests PRIVATE novacore_engi
 novacore_copy_mingw_runtime(novacore_gltf_material_texture_tests)
 add_test(NAME novacore_gltf_material_texture_tests COMMAND novacore_gltf_material_texture_tests)
 
-foreach(contract IN ITEMS gpu_world_box vulkan_hdr_contract world_history material_streaming)
+foreach(contract IN ITEMS gpu_world_box gpu_mesh_draw vulkan_hdr_contract world_history material_streaming)
     add_executable(novacore_${contract}_tests tests/${contract}_tests.cpp)
     target_link_libraries(novacore_${contract}_tests PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_${contract}_tests)

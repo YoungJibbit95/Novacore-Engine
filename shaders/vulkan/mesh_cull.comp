@@ -1,0 +1,60 @@
+#version 450
+
+layout(local_size_x = 64) in;
+
+struct Candidate {
+    mat4 clip;
+    vec4 center;
+    vec4 extent;
+    uvec4 draw;
+};
+
+struct IndexedCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer InputBatch {
+    uvec4 dispatchAndCount;
+    Candidate candidates[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer Commands {
+    IndexedCommand commands[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer Diagnostics {
+    uint rejectedIndices[];
+};
+layout(push_constant) uniform Settings { uint profile; };
+
+// Vulkan clip volume, including the asymmetric 0 <= Z <= W test. Work in
+// local space so a rotated, mirrored or non-uniformly scaled box stays tight.
+bool outside(Candidate p) {
+    if (p.draw.w == 0u) return false;
+    mat4 rows = transpose(p.clip);
+    vec4 scale = max(max(abs(rows[0]), abs(rows[1])), max(abs(rows[2]), abs(rows[3])));
+    // Cover cancellation on the far plane and fused multiply-add differences.
+    float tolerance = 0.000003814697265625 * (1.0 + dot(scale, abs(p.center) + p.extent));
+    if (isinf(tolerance) || isnan(tolerance)) return false;
+    for (int i = 0; i < 6; ++i) {
+        vec4 plane = i == 4 ? rows[2] : rows[3] + ((i & 1) == 0 ? rows[i/2] : -rows[i/2]);
+        float support = dot(plane, p.center) + dot(abs(plane.xyz), p.extent.xyz);
+        if (support < -tolerance) return true;
+    }
+    return false;
+}
+
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= dispatchAndCount.w) return;
+    Candidate p = candidates[id];
+    bool rejected = outside(p);
+    // Keep source order and each primitive's descriptor, geometry and push
+    // constants. Only the GPU decides which individual draws execute.
+    commands[id] = IndexedCommand(p.draw.y, rejected ? 0u : 1u, p.draw.x, 0, p.draw.z);
+    if (profile != 0u) rejectedIndices[id] = rejected ? p.draw.y : 0u;
+}

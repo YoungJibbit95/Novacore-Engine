@@ -1,5 +1,36 @@
 # Recovery progress
 
+## Vulkan · Mesh visibility and presentation · 15 December 2026
+
+RND18 adds RenderFrameInfo.gpuDrivenMeshes (off by default). A single compute
+dispatch builds indexed indirect commands for world geometry, view models
+and directional mesh shadows. The GPU tests trustworthy primitive and range
+bounds in local space. Animated geometry without reliable bounds and the
+view model stay visible. A rejected command has zero instances. CPU work
+still includes coarse visibility, material and geometry binding, LOD choice
+and recording. This is a hybrid renderer. It does not compact or globally
+sort the stream, and has no depth-based occlusion pass.
+
+Two fence-retired slots hold up to 16,384 commands each (about 4.25 MiB
+before allocation alignment). Capability, allocation or capacity limits
+keep direct drawing available. Profiled rejection counts cover color and
+shadows together. Join completed GPU frame IDs to submitted serials before
+comparing counts. The GPU shadow timer includes the shared culling dispatch.
+
+With CPU profiling enabled the renderer reports long accepted Present calls
+at shutdown. It retains up to 32 longest calls at or above 6.06 ms and
+samples the graphics fence after each such call without waiting. These are
+CPU timings. A signaled fence does not measure display scan-out.
+NOVACORE_PRESENT_MODE=mailbox4 requests an optional fourth image on eligible
+mailbox surfaces and keeps two graphics slots. Automatic selection keeps
+the existing image count. The immediate mode is an explicit tearing tradeoff.
+
+The direct and GPU validation probe produced identical 16-frame captures.
+On the frozen Nemisis Aurelia #176 route with new plant LODs, the indirect
+and direct Balanced captures were identical at eight viewpoints. The ninth
+differed in 63 pixels by at most two channel levels. Use independent timing
+runs without capture and validation to decide which path to enable.
+
 ## Vulkan · Optional linear world rendering · 15 December 2026
 
 RND17 is opt-in. The existing SDR path is the default. RendererCreateInfo

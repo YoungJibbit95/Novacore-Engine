@@ -2,6 +2,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../device/VulkanDeviceContext.hpp"
 #include "../mesh/MeshDrawMath.hpp"
+#include "../mesh/GpuMeshDraws.hpp"
 #include "../../../MeshLighting.hpp"
 namespace novacore::render::detail {
 using mesh_draw::modelMatrixForMesh;
@@ -9,7 +10,7 @@ using mesh_draw::geometryLodForMesh;
 void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffer command,
     VulkanDirectionalShadowMap& directionalShadowMap, GpuMeshResourceMap& gpuMeshes,
     const RenderFrameInfo& frame, VkExtent2D extent, std::uint32_t currentFrame,
-    std::uint64_t frameSerial, bool directionalShadowsPrepared, ShadowPassDiagnostics stats) {
+    std::uint64_t frameSerial, bool directionalShadowsPrepared, ShadowPassDiagnostics stats, GpuMeshDraws* indirect) {
     stats.ready = false;
     stats.casters = 0;
     stats.dynamicCasters = 0;
@@ -41,6 +42,11 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
         const auto model = modelMatrixForMesh(mesh);
         const auto lightFromLocal = detail::multiply(lightFromWorld, model);
         const auto& asset = uploaded->second;
+        // Coarse rejection limits command recording for distant assets. It
+        // uses the light volume only and never trusts a bind-pose bound.
+        const auto& bounds = asset.cameraBounds[currentFrame];
+        if (indirect && !asset.hasGpuPose(currentFrame) && bounds.valid &&
+            !detail::shadowCasterBoxVisible(lightFromLocal, bounds.center, bounds.extent)) continue;
         const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
         const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
         const auto lod = geometryLodForMesh(mesh, frame.camera3D, asset, model, currentFrame, extent,
@@ -49,26 +55,44 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
             const auto& primitive = asset.primitives[index];
             const auto& vertices = asset.drawVertices(index, currentFrame);
             const auto indices = primitive.drawIndices(lod);
-            if (vertices.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0 ||
-                (!asset.hasGpuPrimitive(index, currentFrame) &&
-                 !detail::shadowCasterBoundsVisible(lightFromLocal, primitive.bounds[currentFrame]))) {
-                continue;
-            }
-            auto visible = detail::VisibleMeshIndexRanges::full(indices.count);
+            if (vertices.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) continue;
+            const bool skinned = asset.hasGpuPrimitive(index, currentFrame);
+            const auto localBounds = detail::cameraBounds(primitive.bounds[currentFrame]);
             // Upload creates these bounds only for static, opaque full-detail index streams.
             // Evaluate the caster in light clip space, independently of the viewing direction.
-            if (useRanges && indices.count == primitive.indexCount && !primitive.spatialIndexRanges.empty() &&
-                lightFrustum.classify(detail::cameraBounds(primitive.bounds[currentFrame])) == detail::FrustumRelation::Intersecting) {
-                visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, lightFrustum);
-                if (visible.drawCount == 0) continue;
+            const bool ranged = useRanges && !skinned && indices.count == primitive.indexCount &&
+                !primitive.spatialIndexRanges.empty() &&
+                lightFrustum.classify(localBounds) == detail::FrustumRelation::Intersecting;
+            MeshIndirectSpan batch;
+            if (indirect) {
+                batch = indirect->append(lightFromLocal, skinned ? detail::CameraBounds{} : localBounds,
+                    indices.count, ranged ? std::span{primitive.spatialIndexRanges}
+                                          : std::span<const BoundedMeshIndexRange>{}, 0);
             }
-            directionalShadowMap.drawMesh(command, lightFromLocal, vertices.buffer, indices.buffer, visible);
+            auto visible = detail::VisibleMeshIndexRanges::full(indices.count);
+            if (!batch) {
+                if (!skinned && !detail::shadowCasterBoundsVisible(lightFromLocal, primitive.bounds[currentFrame])) continue;
+                if (ranged) {
+                    visible = detail::selectVisibleIndexRanges(primitive.spatialIndexRanges, lightFrustum);
+                    if (visible.drawCount == 0) continue;
+                }
+            }
+            directionalShadowMap.bindMesh(command, lightFromLocal, vertices.buffer, indices.buffer);
+            if (batch) {
+                batch.draw(command);
+            } else {
+                for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
+                    const auto& range = visible.ranges[draw];
+                    vkCmdDrawIndexed(command, range.indexCount, 1, range.firstIndex, 0, 0);
+                }
+            }
+            const auto drawCount = batch ? batch.count : visible.drawCount;
             stats.indices += visible.submittedIndices;
             stats.lodReducedIndices += primitive.indexCount - indices.count;
             uploaded->second.lastTouchedFrame = frameSerial;
-            stats.casters += visible.drawCount;
+            stats.casters += drawCount;
             if (primitive.dynamicVertices) {
-                stats.dynamicCasters += visible.drawCount;
+                stats.dynamicCasters += drawCount;
             }
         }
     }

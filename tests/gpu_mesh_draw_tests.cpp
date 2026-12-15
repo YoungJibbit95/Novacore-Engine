@@ -1,0 +1,55 @@
+#include "../engine/src/render/vulkan/passes/mesh/MeshCullBatch.hpp"
+
+#include <iostream>
+#include <limits>
+
+namespace {
+using namespace novacore::render::detail;
+
+static_assert(meshCullHeader(0).x == 0 && meshCullHeader(0).count == 0);
+static_assert(meshCullHeader(1).x == 1 && meshCullHeader(64).x == 1 && meshCullHeader(65).x == 2);
+static_assert(meshCullHeader(kMeshCommandCapacity).x == 256);
+static_assert(meshCullHeader(65).y == 1 && meshCullHeader(65).z == 1 && meshCullHeader(65).count == 65);
+static_assert(!meshBatchFits(0, 0) && meshBatchFits(0, kMeshCommandCapacity));
+static_assert(meshBatchFits(kMeshCommandCapacity - 24, 24));
+static_assert(!meshBatchFits(kMeshCommandCapacity - 23, 24));
+static_assert(!meshBatchFits(kMeshCommandCapacity, 1));
+static_assert(!meshBatchFits(1, std::numeric_limits<std::size_t>::max()));
+static_assert(!meshBatchFits(std::numeric_limits<std::size_t>::max(), 1));
+
+bool packet() {
+    auto clip = identity();
+    clip.at(0, 0) = -0.5F;
+    clip.at(0, 3) = 2.0F;
+    clip.at(1, 2) = 0.00013F; // subpixel jitter
+    const CameraBounds bounds{{1, -3, 5}, {0, 0.5F, 2}, true};
+    const auto candidate = meshCullCandidate(clip, bounds, {768, 1536}, 1);
+    return candidate.clip.value == clip.value && candidate.clip.value[12] == 2.0F &&
+        candidate.center == std::array{1.0F, -3.0F, 5.0F, 1.0F} &&
+        candidate.extent == std::array{0.0F, 0.5F, 2.0F, 0.0F} &&
+        candidate.cull == 1 && candidate.firstIndex == 768 && candidate.indexCount == 1536 &&
+        candidate.firstInstance == 1;
+}
+
+bool conservativeDraws() {
+    const auto clip = identity();
+    const auto skin = meshCullCandidate(clip, {}, {0, 300}, 1);
+    const auto viewModel = meshCullCandidate(clip, {}, {0, 90}, 0);
+    if (skin.cull || skin.firstInstance != 1 || skin.indexCount != 300 ||
+        viewModel.cull || viewModel.firstInstance != 0 || viewModel.indexCount != 90) return false;
+    CameraBounds bounds{{0, 0, 0}, {1, 1, 1}, true};
+    bounds.extent.x = -1;
+    if (meshCullCandidate(clip, bounds, {0, 3}, 0).cull) return false;
+    bounds.extent.x = std::numeric_limits<float>::infinity();
+    if (meshCullCandidate(clip, bounds, {0, 3}, 0).cull) return false;
+    bounds.extent.x = 1;
+    bounds.center.z = std::numeric_limits<float>::quiet_NaN();
+    return meshCullCandidate(clip, bounds, {0, 3}, 0).cull == 0;
+}
+} // namespace
+
+int main() {
+    if (!packet()) return 1;
+    if (!conservativeDraws()) return 2;
+    std::cout << "GPU mesh batch limits, local bounds, range and reactive instance packing passed\n";
+}
