@@ -170,6 +170,7 @@ struct RenderBackendFrameStats final {
     std::size_t lastWorldBoxDrawCount = 0; // Color-pass draws recorded from lastWorldBoxCount input boxes.
     bool fxaaSupported = false; // Readable swapchain and filterable format.
     bool fxaaRequested = false; // Last frame opted in, even if execution fell back.
+    bool gtaoActive = false;
     bool fxaaActive = false; // True when the last recorded world pass actually ran the filter.
     std::size_t lastAtmosphericParticleCount = 0; // Billboard instances in the last recorded world pass.
     // Available device cap and startup policy cap. 1x means ordinary filtering.
@@ -458,6 +459,9 @@ struct RenderFrameInfo final {
     // Optional visual placements in submission priority order. Vulkan draws at most 32 placements and
     // 1024 billboard instances per frame. An empty list skips the pass.
     std::vector<RenderAtmosphericEffect> atmosphericEffects;
+    // Optional short-range screen-space occlusion of the opaque world.
+    // Fraction of the SDR signal available for contact shading, before overlays.
+    float gtaoStrength = 0.0F;
 };
 
 class Renderer final {

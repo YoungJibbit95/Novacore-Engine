@@ -112,7 +112,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         const auto& materials = uploaded->second.materialTextures;
         const bool prepared = inputs.materialTexturesPrepared && materials;
         const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
-                                                    inputs.extent, false, lodPixelsAtOneMeter)
+                                                    inputs.extent, &clip, lodPixelsAtOneMeter)
                                : detail::GeometryLod::Full;
 
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {

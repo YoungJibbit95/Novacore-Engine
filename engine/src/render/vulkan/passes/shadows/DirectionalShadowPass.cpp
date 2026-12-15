@@ -44,7 +44,7 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
         const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
         const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
         const auto lod = geometryLodForMesh(mesh, frame.camera3D, asset, model, currentFrame, extent,
-                                            true, lodPixelsAtOneMeter);
+                                            nullptr, lodPixelsAtOneMeter);
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
             const auto& primitive = asset.primitives[index];
             const auto& vertices = asset.drawVertices(index, currentFrame);
