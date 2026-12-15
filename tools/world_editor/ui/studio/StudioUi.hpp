@@ -31,6 +31,7 @@ struct StudioFrame {
     Workspace workspace=Workspace::World;
     bool workspaceChanged=false;
     bool framePlayerStartRequested=false;
+    bool frameSelectionRequested=false;
     StudioShading shading;
     std::optional<std::string> dragAsset;
     std::vector<StudioWidgetProbe> probes;

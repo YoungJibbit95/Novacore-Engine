@@ -69,6 +69,7 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/diagnostics/DiagnosticsWorkspace.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/platform/StudioEventQueue.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioUiContracts.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/tests/SceneHierarchyContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioLightingContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioShadingContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/CharacterPoseContracts.cpp"

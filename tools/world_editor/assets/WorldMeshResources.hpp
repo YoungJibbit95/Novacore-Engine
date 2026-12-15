@@ -30,6 +30,7 @@ public:
     [[nodiscard]] std::optional<world::WorldBoxHit> pickMesh(const world::WorldDocument& doc,
         math::Vec3 origin,math::Vec3 direction,double maxDistance) const;
     [[nodiscard]] std::size_t count() const { return entries_.size(); }
+    [[nodiscard]] const PreviewBounds* localBounds(const world::WorldObject& object) const;
     [[nodiscard]] const std::string& error() const { return error_; }
 private:
     struct Entry {

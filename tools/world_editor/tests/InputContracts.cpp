@@ -3,6 +3,7 @@
 #include "input/EditorCommands.hpp"
 #include "input/InputRouting.hpp"
 #include "viewport/EditorCamera.hpp"
+#include "ui/EditorPanels.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -175,6 +176,34 @@ void cameraAndCommands() {
     const auto unit=direction*(1.0F/math::length(direction));
     require(math::length(unit-forward)<0.0001F&&c.farPlane>math::length(direction),"focus selected object");
     require(e.revision==revision,"camera focus never edits world");
+    // Rotate an off-centre, non-uniformly scaled mesh in a narrow portrait dock.
+    WorldObject house=*object;
+    world::WorldMeshInstance instance;
+    instance.scale={2,3,1};
+    instance.rotationDegrees={0,90,0};
+    house.data=instance;
+    const assets::StaticMeshBounds bounds{{1,4,0},{2,4,3}};
+    focusCamera(c,house,300,800,&bounds);
+    const auto center=house.position+math::Vec3{0,12,-2};
+    const auto offset=center-c.position;
+    const float distance=math::length(offset);
+    const auto projection=render::cameraProjection(c,300,800);
+    require(math::length(offset*(1.0F/distance)-forward)<0.0001F &&
+            distance*projection.horizontalRayScale>math::length(math::Vec3{4,12,3}) &&
+            c.farPlane>distance+13,"focus fits transformed mesh into the actual dock");
+    const Rect dock{100,70,300,370};
+    focusCamera(c,house,1280,800,&bounds,&dock);
+    const auto full=render::cameraProjection(c,1280,800);
+    const auto axes=render::cameraFrame(c);
+    for (unsigned i=0;i<8;++i) {
+        const auto corner=center+math::Vec3{(i&1)?3.F:-3.F,(i&2)?12.F:-12.F,(i&4)?4.F:-4.F};
+        const auto relative=corner-c.position;
+        const auto along=[&](math::Vec3 axis) { return relative.x*axis.x+relative.y*axis.y+relative.z*axis.z; };
+        const float depth=along(axes.forward);
+        const float x=640*(1+along(axes.right)/(depth*full.horizontalRayScale));
+        const float y=400*(1-along(axes.up)/(depth*full.verticalRayScale));
+        require(depth>c.nearPlane && depth<c.farPlane && dock.contains(x,y),"mesh corner visible in offset dock");
+    }
     require(executeDocumentCommand(e,A::Save)&&e.request==FileRequest::SaveAs,"shortcut uses protected save path");
 }
 }

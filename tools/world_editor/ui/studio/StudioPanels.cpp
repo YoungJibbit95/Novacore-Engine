@@ -38,27 +38,16 @@ std::string pathLabel(const std::filesystem::path& path) {
     if (path.empty()) return "Not yet saved";
     const auto u=path.u8string(); return {u.begin(),u.end()};
 }
-std::string folded(std::string_view s) {
-    std::string out(s);
-    for (char& c:out) if (c>='A'&&c<='Z') c=static_cast<char>(c-'A'+'a');
-    return out;
-}
 void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
+    bool pressedObject=false;
     if (ImGui::Begin("Scene Hierarchy",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##search","Search names or IDs...",state.search.data(),state.search.size());
+        ImGui::InputTextWithHint("##search","Search names or IDs...",state.search.data(),state.search.size(),
+            ImGuiInputTextFlags_EscapeClearsAll);
         probeStudioWidget(state,"hierarchy-search");
-        const auto query=folded(state.search.data());
-        std::vector<std::size_t> matches;
-        if (!query.empty()) {
-            for (std::size_t i=0;i<e.doc.objects.size();++i) {
-                const auto& o=e.doc.objects[i];
-                if (folded(o.name).find(query)!=std::string::npos||
-                    folded(o.id).find(query)!=std::string::npos) matches.push_back(i);
-            }
-        }
-        const auto count=query.empty()?e.doc.objects.size():matches.size();
+        state.hierarchyFilter.update(e.doc,e.documentGeneration,e.revision,state.search.data());
+        const auto count=state.hierarchyFilter.size(e.doc);
         ImGui::TextDisabled("%zu / %zu objects",count,e.doc.objects.size());
         const auto flags=ImGuiTableFlags_ScrollY|ImGuiTableFlags_Resizable|
             ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV;
@@ -70,7 +59,7 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(count));
             while (clipper.Step()) for (int i=clipper.DisplayStart;i<clipper.DisplayEnd;++i) {
-                const auto& o=e.doc.objects[query.empty()?static_cast<std::size_t>(i):matches[static_cast<std::size_t>(i)]];
+                const auto& o=e.doc.objects[state.hierarchyFilter.index(static_cast<std::size_t>(i))];
                 const char* type=std::holds_alternative<WorldBox>(o.data)?"Box":
                     std::holds_alternative<WorldMarker>(o.data)?"Marker":
                     std::holds_alternative<WorldMeshInstance>(o.data)?"Mesh":"Asset";
@@ -79,9 +68,19 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
                 ImGui::PushID(o.id.c_str());
                 auto name=o.name.empty()?o.id:o.name;
                 std::replace(name.begin(),name.end(),'#','?');
-                if (ImGui::Selectable(name.c_str(),o.id==e.selected,ImGuiSelectableFlags_SpanAllColumns)) e.select(o.id);
+                const bool activated=ImGui::Selectable(name.c_str(),o.id==e.selected,
+                    ImGuiSelectableFlags_SpanAllColumns|ImGuiSelectableFlags_AllowDoubleClick);
+                if (activated) e.select(o.id);
+                if (enabled && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+                    if (activated && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                        state.lastPressedObject==o.id && state.lastPressedGeneration==e.documentGeneration)
+                        state.frameSelectionRequested=true;
+                    state.lastPressedObject=o.id;
+                    state.lastPressedGeneration=e.documentGeneration;
+                    pressedObject=true;
+                }
                 if (state.probe) probeStudioWidget(state,"object."+o.id);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s",name.c_str(),o.id.c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s\nDouble-click to frame",name.c_str(),o.id.c_str());
                 ImGui::PopID();
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextDisabled("%s",type);
@@ -91,6 +90,8 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
         ImGui::EndDisabled();
     }
     ImGui::End();
+    if (!enabled || (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !pressedObject))
+        state.lastPressedObject.clear();
 }
 void surfaceControls(EditorSession& e,const AssetBrowser& browser,WorldMeshResources& resources,StudioPanelState& state) {
     const auto& object=*e.object();
