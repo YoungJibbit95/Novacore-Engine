@@ -1,5 +1,33 @@
 # Recovery progress
 
+## World · Radial surfaces · 15 December 2026
+
+WLD04 adds a headless C++23 terrain patch and an offline OBJ bridge. A
+radius-six crater uses a smooth bowl to 75% of radius, then rolls down
+from a raised rim. The outer edge meets adjacent flat tiles at y = 0.
+The CPU query samples the actual triangles, including the shared diagonal.
+The engine stores no scene-specific recipes or textures.
+
+Build target `novacore_terrain_mesh` in a standalone checkout, then run
+
+```text
+novacore_terrain_mesh crater 6 1.8 0.65 64 2 crater.obj
+novacore_terrain_mesh hill 6 1.6 0 64 2 hill.obj
+```
+
+Arguments after shape are radius, depth or height, rim height, even grid
+size (16–256), meters per tile and destination. Values are in meters with
+Y up. Keep the patch centered on the unmodified ground plane. The square
+footprint replaces its ground tile. An existing plane would hide the bowl.
+
+MinGW Release passed 25 standalone tests including the CLI and invalid grid.
+Both 64-cell exports passed import as 4,225-vertex / 8,192-triangle meshes
+in a [native Vulkan authoring study](radial-surface-15.jpg) with the Nemisis
+f69cefa schema-3 loader and separate unshipped assets. Each terrain mesh
+uses 233,504 bytes of position, normal, UV and index data before upload.
+This does not change player collision, replication, navigation or world
+serialization. Authoritative terrain collision needs separate acceptance.
+
 ## Studio · Asset search · 15 December 2026
 
 STU04 lets Map & World and Content Browser combine search words in any
