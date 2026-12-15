@@ -171,6 +171,10 @@ if(PROJECT_IS_TOP_LEVEL)
     add_executable(novacore_asset_inspect EXCLUDE_FROM_ALL tools/asset_inspect.cpp)
     target_link_libraries(novacore_asset_inspect PRIVATE novacore_engine)
     novacore_copy_mingw_runtime(novacore_asset_inspect)
+
+    add_executable(novacore_terrain_mesh EXCLUDE_FROM_ALL tools/asset_cook/radial_terrain_mesh.cpp)
+    target_link_libraries(novacore_terrain_mesh PRIVATE Novacore::Engine)
+    novacore_copy_mingw_runtime(novacore_terrain_mesh)
 endif()
 
 enable_testing()

@@ -6,6 +6,23 @@ if(NOT NOVACORE_BUILD_TESTS)
     return()
 endif()
 
+# --- Terrain tests ---
+
+add_executable(novacore_radial_terrain_tests tests/radial_terrain_tests.cpp)
+target_link_libraries(novacore_radial_terrain_tests PRIVATE Novacore::Engine)
+novacore_copy_mingw_runtime(novacore_radial_terrain_tests)
+add_test(NAME novacore_radial_terrain_tests COMMAND novacore_radial_terrain_tests)
+if(TARGET novacore_terrain_mesh)
+    add_dependencies(novacore_radial_terrain_tests novacore_terrain_mesh)
+    add_test(NAME novacore_terrain_export
+        COMMAND novacore_terrain_mesh crater 6 1.8 0.65 64 2
+                "${CMAKE_CURRENT_BINARY_DIR}/terrain-test.obj")
+    add_test(NAME novacore_terrain_rejects_odd_grid
+        COMMAND novacore_terrain_mesh hill 6 1.6 0 17 2
+                "${CMAKE_CURRENT_BINARY_DIR}/terrain-invalid.obj")
+    set_tests_properties(novacore_terrain_rejects_odd_grid PROPERTIES WILL_FAIL TRUE)
+endif()
+
 # --- Rendering tests ---
 
 add_executable(novacore_atmospheric_particle_tests tests/atmospheric_particle_tests.cpp)
