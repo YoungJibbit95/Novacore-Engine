@@ -187,7 +187,8 @@ namespace novacore::render::detail {
         pipeline = candidate;
         build.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE,
             "NovaCore " + label + " Pipeline");
-        core::logInfo("render", "Vulkan " + label + " pipeline created");
+        core::logInfo("render", ao ? "Vulkan GTAO pipeline created" : sky ? "Vulkan sky graphics pipeline created" :
+            forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan FXAA pipeline created");
     }
     build.finishPipelineCreate(success);
     return success;
