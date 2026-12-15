@@ -159,6 +159,30 @@ void testSurfaceRipplePacking() {
     }
 }
 
+void testMeshLayerLighting() {
+    using namespace novacore::render;
+    RenderWorldLighting lighting{};
+    lighting.sunDirection = {1, 0, 0};
+    lighting.fillDirection = {0, -1, 0};
+    lighting.ambientIntensity = -0.5F;
+    lighting.fillIntensity = 3.0F;
+    const auto first = detail::packMeshLayerLighting(lighting);
+    expect(first.sunDirection == 0x8000ffffU && first.fillDirection == 0x00008000U,
+           "layer uses the shader's separate octahedral sun and fill words");
+    expect(first.ambientFill == detail::packUnitPair(0.02F, 1.0F),
+           "ambient minimum and fill maximum occupy the original lanes");
+
+    lighting.sunDirection = {};
+    lighting.fillDirection = {-0.3F, 0.2F, -0.8F};
+    lighting.ambientIntensity = 1.0F;
+    lighting.fillIntensity = 0.375F;
+    const auto second = detail::packMeshLayerLighting(lighting);
+    expect(second.sunDirection == detail::packLightDirection({}) &&
+           second.fillDirection == detail::packLightDirection(lighting.fillDirection) &&
+           second.ambientFill == detail::packUnitPair(0.95F, 0.375F),
+           "a new layer reflects changed directions and intensities");
+}
+
 void testBoundedPushPacking() {
     for (int x = -10; x <= 10; ++x) {
         for (int y = -10; y <= 10; ++y) {
@@ -204,6 +228,7 @@ int main() {
     testInverseTransposeInstanceNormals();
     testRotationLightingAndBakedVertices();
     testBoundedPushPacking();
+    testMeshLayerLighting();
     testSurfaceRipplePacking();
     std::cout << "maximum packed direction error: " << maximumDirectionErrorDegrees
               << " degrees; scalar error: " << maximumScalarError << '\n';

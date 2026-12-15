@@ -32,6 +32,7 @@ namespace {
     const RenderMesh3D& mesh,
     const detail::MeshNormalTransform& normalTransform,
     const RenderWorldLighting& lighting,
+    const PackedMeshLayerLighting& layerLighting,
     std::array<float, 4> color,
     const assets::GltfMaterialData* gltfMaterial,
     bool textured) {
@@ -41,12 +42,10 @@ namespace {
         color,
         normalTransform.rotation,
         normalTransform.inverseScale,
-        detail::packLightDirection(lighting.sunDirection),
+        layerLighting.sunDirection,
         {
-            detail::packLightDirection(lighting.fillDirection),
-            detail::packUnitPair(
-                std::clamp(lighting.ambientIntensity, 0.02F, 0.95F),
-                std::clamp(lighting.fillIntensity, 0.0F, 1.0F)),
+            layerLighting.fillDirection,
+            layerLighting.ambientFill,
             detail::packMeshSurfaceResponse(mesh, textured, response[0], response[1]),
             detail::packUnitPair(response[2], response[3]),
         },
@@ -62,6 +61,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
     RenderMeshLayer layer, const Mat4& viewProjection, const MeshPassPipelines& pipelines,
     MeshPassResources resources, MeshPassDiagnostics diagnostics) {
     const auto& frame = inputs.frame;
+    const auto layerLighting = packMeshLayerLighting(frame.lighting);
     const bool shadowed = inputs.directionalShadowsPrepared && layer == RenderMeshLayer::World;
     const bool world = layer == RenderMeshLayer::World;
     const bool cull = world && frame.worldMeshFrustumCulling;
@@ -180,6 +180,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 mesh,
                 *normalTransform,
                 frame.lighting,
+                layerLighting,
                 primitiveColor,
                 gltfMaterial,
                 textured);

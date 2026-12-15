@@ -1758,3 +1758,18 @@ All 25 standalone checks and five editor CLI suites passed. An adjacent-row
 test reproduced a cross-row double click before the same-ID guard was added.
 The document generation, revision and search query invalidate the cached
 match list. The filter keeps the existing ASCII case policy.
+
+## RND07 · Shared mesh lighting · 15 December 2026
+
+The Vulkan mesh pass packs the two light directions and fill intensities
+once per layer. Material response, transforms, shader layouts and descriptor
+lifetime are unchanged. The render-normal tests compare the fields with
+the existing operations. After the material and hierarchy merges, all
+25 standalone tests and five editor CLI suites passed.
+
+A matched 1920 × 1080 Release replay on a 3070 Ti isolated this change
+against e885600 in the 2,109-object Aurelia scene. The 34 captured images
+were byte-identical across 1,024 samples. The observed rounding calls fell
+from 8,405,864 to 2,111,930 for the same 1,050,733 mesh pushes. The
+counter experiment measures CPU work. Subsequent
+material and map changes require separate performance measurements.
