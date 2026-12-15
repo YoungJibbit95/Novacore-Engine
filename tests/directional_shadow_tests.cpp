@@ -1,12 +1,17 @@
 #include "../engine/src/render/DirectionalShadowMath.hpp"
 #include "../engine/src/render/SpatialIndexRanges.hpp"
+#include "../engine/src/render/vulkan/passes/shadows/ShadowCasterBindings.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
 using novacore::math::Vec3;
@@ -337,6 +342,43 @@ void testDirectionalCasterIndexRanges() {
     expect(selected.drawCount == 1 && selected.ranges[0].firstIndex == 768 && selected.submittedIndices == 1536,
            "light-volume index trimming preserves off-camera casters and boundary-crossing triangles");
 }
+
+void testShadowCasterPipelineBindings() {
+    constexpr int first = 1, second = 2, box = 3, mesh = 4;
+    using Bind = std::pair<int, int>;
+    detail::ShadowCasterBindings<int, int> bindings;
+    std::vector<Bind> recorded;
+    const auto draw = [&](int command, int pipeline) {
+        bindings.bind(command, pipeline, [&](int cmd, int handle) { recorded.emplace_back(cmd, handle); });
+    };
+    const auto expectBinds = [&](std::initializer_list<Bind> expected, std::string_view message) {
+        expect(std::ranges::equal(recorded, expected), message);
+        recorded.clear();
+    };
+    bindings.reset(); // begin
+    bindings.reset(); // end
+    expectBinds({}, "empty pass records no caster binds");
+    bindings.reset(); // begin
+    draw(first, box);
+    draw(first, box);
+    draw(first, mesh);
+    draw(first, mesh);
+    expectBinds({{first, box}, {first, mesh}}, "consecutive casters sharing a pipeline bind it once per run");
+    bindings.reset(); // end
+    draw(first, mesh);
+    expectBinds({{first, mesh}}, "ending a pass invalidates the remembered binding");
+    bindings.reset(); // begin with the same command buffer (it can be reused after a discarded recording)
+    draw(first, mesh);
+    draw(second, mesh);
+    draw(second, mesh);
+    draw(first, mesh);
+    expectBinds({{first, mesh}, {second, mesh}, {first, mesh}},
+                "serially interleaving command buffers cannot reuse another buffer's pipeline binding");
+    draw(first, box);
+    draw(first, mesh);
+    expectBinds({{first, box}, {first, mesh}}, "changing pipelines requires rebinding even on one command buffer");
+    bindings.reset();
+}
 } // namespace
 
 int main() {
@@ -348,5 +390,6 @@ int main() {
     testWorldReconstructionAndUniformContract();
     testInstanceBoundsAndIndependentOcclusion();
     testDirectionalCasterIndexRanges();
+    testShadowCasterPipelineBindings();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
