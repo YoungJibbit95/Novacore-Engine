@@ -23,6 +23,11 @@ struct GltfAssetMetadata final {
     std::vector<std::string> lods;
     std::string license;
     std::string generatedBy;
+    // The source is an informational credit. Loading never contacts its host.
+    std::string attribution{};
+    std::string licenseUrl{};
+    std::string sourceUrl{};
+    std::string modifications{};
 };
 
 struct GltfAssetMetadataLoadResult final {

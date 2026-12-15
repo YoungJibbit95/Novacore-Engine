@@ -2,6 +2,7 @@
 
 #include "novacore/io/FileSystem.hpp"
 
+#include <charconv>
 #include <string>
 #include <utility>
 
@@ -22,6 +23,34 @@ namespace {
         values.push_back(std::move(*value));
     }
     return values;
+}
+
+// ConfigDocument exposes JSON scalars as strings. A null, boolean or number
+// must not stand in for the credited creator or the description of changes.
+[[nodiscard]] bool hasCreditText(std::string_view text) {
+    constexpr std::string_view space = " \t\r\n";
+    if (text.find_first_not_of(space) == std::string_view::npos) {
+        return false;
+    }
+    text.remove_prefix(text.find_first_not_of(space));
+    text.remove_suffix(text.size() - text.find_last_not_of(space) - 1);
+    if (text == "null" || text == "true" || text == "false") {
+        return false;
+    }
+    double scalar{};
+    const auto* end = text.data() + text.size();
+    return std::from_chars(text.data(), end, scalar).ptr != end;
+}
+
+[[nodiscard]] bool hasSourceLink(std::string_view url) {
+    constexpr std::string_view https = "https://";
+    if (!url.starts_with(https) || url.find_first_of(" \t\r\n") != std::string_view::npos) {
+        return false;
+    }
+    url.remove_prefix(https.size());
+    const auto authority = url.substr(0, url.find_first_of("/?#"));
+    const auto host = authority.substr(0, authority.find(':'));
+    return !host.empty() && authority.find('@') == std::string_view::npos;
 }
 
 [[nodiscard]] std::string pathKey(const std::filesystem::path& path) {
@@ -54,6 +83,10 @@ GltfAssetMetadataLoadResult parseGltfAssetMetadata(
     metadata.lods = readStringArray(document, "lods");
     metadata.license = document.stringOr("license", "");
     metadata.generatedBy = document.stringOr("generated_by", "");
+    metadata.attribution = document.stringOr("attribution", "");
+    metadata.licenseUrl = document.stringOr("license_url", "");
+    metadata.sourceUrl = document.stringOr("external_assets.0", "");
+    metadata.modifications = document.stringOr("modifications", "");
 
     if (metadata.id.empty()) {
         result.errors.push_back("glTF metadata is missing id");
@@ -114,7 +147,15 @@ std::vector<std::string> validateGltfAssetMetadata(
     if (!record.sourcePath.empty() && pathKey(metadata.sourcePath) != pathKey(record.sourcePath)) {
         errors.push_back("glTF metadata source path does not match source path for '" + record.id + "'");
     }
-    if (metadata.license != "original_project_asset") {
+    if (metadata.license == "CC BY 4.0" || metadata.license == "original_project_asset + CC BY 4.0") {
+        // Check the credit fields, not legal ownership or network reachability.
+        if (!hasSourceLink(metadata.sourceUrl) ||
+            metadata.licenseUrl != "https://creativecommons.org/licenses/by/4.0/" ||
+            !hasCreditText(metadata.attribution) || !hasCreditText(metadata.modifications)) {
+            errors.push_back("glTF metadata '" + record.id +
+                             "' requires CC BY 4.0 attribution, license_url, external_assets[0] and modifications");
+        }
+    } else if (metadata.license != "original_project_asset") {
         errors.push_back("glTF metadata '" + record.id + "' has unsupported license '" + metadata.license + "'");
     }
     return errors;
