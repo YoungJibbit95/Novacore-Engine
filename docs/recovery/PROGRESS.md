@@ -1,5 +1,23 @@
 # Recovery progress
 
+## Material frame layout and packing · 15 December 2026
+
+RND165-M2 extracts the private [Vulkan material frame](../../engine/src/render/vulkan/materials/MaterialFrame.hpp)
+from material image management and shared math. The existing texture owner
+retains memory allocation, mapping, descriptor sets, slot lifetime and binds.
+No shader or API change. Compare against 2ee1066d9a2beefdb6968680ed78a970b3818b5b.
+
+The original writer and extracted code produced identical bytes across
+48 cases covering the world, viewmodel, panorama and alignment gaps.
+The standalone Debug suite passed 22/22. On RTX 3070 Ti, three raw
+1280 × 720 game frames were bit-identical before and after the extraction
+with the same Aurelia market content from Nemisis 41aa02f and local Release
+consumer. This capture holds the game code constant on the earlier e324f70
+development build. The Studio viewport advances clouds using elapsed time.
+Its three-frame launch is a smoke check. Use the fixed renderer replay for
+pixel parity. Continue to treat residency and in-flight upload state as
+separate responsibilities when reviewing the remaining texture code.
+
 ## Directional diffuse sky fill · 15 December 2026
 
 RND165-L1 is an incremental material improvement on 371cfa2. The broader
