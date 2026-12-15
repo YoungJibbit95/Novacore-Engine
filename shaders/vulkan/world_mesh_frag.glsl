@@ -83,9 +83,12 @@ void main() {
         uv_base = panoramaUv(uv_base);
         uv_emissive = material.uv_sets.x == material.uv_sets.w ? uv_base : panoramaUv(uv_emissive);
     }
-#ifdef MATERIAL_ENVIRONMENT
     vec3 surfaceNormal = normal;
-#endif
+    // Variance of the interpolated mesh normal over one pixel. Add this to
+    // the normal-map variance before evaluating both direct and sky GGX.
+    vec3 normalDx = dFdx(surfaceNormal);
+    vec3 normalDy = dFdy(surfaceNormal);
+    float geometryVariance = min(0.125, 0.25 * (dot(normalDx, normalDx) + dot(normalDy, normalDy)));
     float geometricY = normal.y;
     float mapVariance;
     normal = materialNormal(v_world_position, normal, uv_normal, mapVariance);
@@ -94,6 +97,7 @@ void main() {
     if (v_material_response.x > 0.5) {
         normal = rippleSurfaceNormal(normal, geometricY, v_world_position.xz, v_material_response.y, mapVariance);
     }
+    float normalVariance = geometryVariance + mapVariance;
     float sampledOcclusion = 1.0;
     if (material.enabled_maps.y > 0.5) {
         vec4 mr = texture(metallic_roughness_map, uv_mr);
@@ -107,7 +111,7 @@ void main() {
         sampledOcclusion = texture(occlusion_map, materialUv(uint(material.occlusion.z), v_uv, v_uv1)).r;
     }
     float ambientVisibility = mix(1.0, sampledOcclusion, material.occlusion.x);
-    float alphaSquared = materialGgxAlphaSquared(roughness, mapVariance);
+    float alphaSquared = materialGgxAlphaSquared(roughness, normalVariance);
 #endif
 
     if (material_frame.inspection.x != 0u) {
@@ -117,7 +121,7 @@ void main() {
         if (material_frame.inspection.x == debugBaseColor) {
             baseColor = materialBaseColor(v_color.rgb, uv_base);
         } else if (material_frame.inspection.x == debugRoughness) {
-            surfaceRoughness = materialEffectiveRoughness(roughness, mapVariance, alphaSquared);
+            surfaceRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
         }
 #else
         const float ambientVisibility = 1.0;
@@ -138,7 +142,7 @@ void main() {
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
     float keyVisibility = 1.0;
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
-    keyVisibility = directionalVisibility(v_world_position, normal);
+    keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
 #endif
     keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
     vec3 lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
@@ -159,7 +163,7 @@ void main() {
     vec3 indirect = materialDiffuseAmbient(albedo, metallic, ambient, normal);
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
-        float environmentRoughness = materialEffectiveRoughness(roughness, mapVariance, alphaSquared);
+        float environmentRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
         indirect += materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic, environmentRoughness, lightDir);
     }
 #endif

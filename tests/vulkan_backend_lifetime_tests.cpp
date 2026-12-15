@@ -31,6 +31,7 @@ bool submitFrame(VulkanBackend& backend) {
     frame.camera3D.enabled = true;
     frame.antiAliasing = novacore::render::RenderAntiAliasing::Fxaa;
     frame.bloomStrength = 0.1F;
+    frame.gtaoStrength = 0.6F;
     frame.worldBoxes.push_back({{0, 0, 3}, {0.5F, 0.5F, 0.5F}, {1, 1, 1, 1}});
     const auto before = backend.frameStats().submittedFrames;
     backend.beginFrame(frame);
@@ -38,12 +39,14 @@ bool submitFrame(VulkanBackend& backend) {
     const auto after = backend.frameStats();
     if (after.submittedFrames <= before || !after.fxaaRequested ||
         (after.fxaaActive && !after.fxaaSupported)) return false;
+    if (std::getenv("NOVACORE_TEST_REQUIRE_GTAO") && !after.gtaoActive) return false;
+    frame.gtaoStrength = 0;
     frame.antiAliasing = novacore::render::RenderAntiAliasing::Off;
     backend.beginFrame(frame);
     backend.endFrame();
     const auto disabled = backend.frameStats();
     return disabled.submittedFrames > after.submittedFrames &&
-        !disabled.fxaaRequested && !disabled.fxaaActive;
+        !disabled.fxaaRequested && !disabled.fxaaActive && !disabled.gtaoActive;
 }
 
 bool testNativeLifetime() {

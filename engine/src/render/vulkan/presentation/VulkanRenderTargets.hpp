@@ -18,6 +18,11 @@ public:
     [[nodiscard]] bool create(VulkanDeviceContext& deviceContext, VkFormat colorFormat,
                               VkExtent2D extent, std::span<const VkImageView> colorViews);
     [[nodiscard]] bool createOverlayPass(VulkanDeviceContext& deviceContext, VkFormat colorFormat);
+    [[nodiscard]] bool createOcclusionPasses(VulkanDeviceContext&, VkFormat);
+    [[nodiscard]] VkRenderPass occlusionSource() const { return beforeOcclusion; }
+    [[nodiscard]] VkRenderPass occlusionResume() const { return afterOcclusion; }
+    [[nodiscard]] VkImageView sampledDepth() const { return sampleable ? depthImageView : VK_NULL_HANDLE; }
+    [[nodiscard]] VkImage depth() const { return depthImage; }
     void destroyOverlayPass(VulkanDeviceContext& deviceContext);
     void destroy(VulkanDeviceContext& deviceContext);
     [[nodiscard]] VkRenderPass worldPass() const { return renderPass; }
@@ -25,12 +30,16 @@ public:
     [[nodiscard]] VkFramebuffer framebuffer(std::size_t index) const { return framebuffers[index]; }
 
 private:
-    [[nodiscard]] bool createRenderPass(VulkanDeviceContext& deviceContext, VkFormat swapchainFormat, bool overlay);
+    enum class Pass { World, Overlay, BeforeOcclusion, AfterOcclusion };
+    [[nodiscard]] bool createRenderPass(VulkanDeviceContext&, VkFormat, Pass, VkRenderPass&);
     [[nodiscard]] bool createDepthResources(VulkanDeviceContext& deviceContext, VkExtent2D swapchainExtent);
     [[nodiscard]] bool createFramebuffers(VulkanDeviceContext& deviceContext, VkExtent2D swapchainExtent,
                                           std::span<const VkImageView> swapchainImageViews);
     VkRenderPass renderPass = VK_NULL_HANDLE;
     VkRenderPass overlayPass = VK_NULL_HANDLE;
+    VkRenderPass beforeOcclusion = VK_NULL_HANDLE;
+    VkRenderPass afterOcclusion = VK_NULL_HANDLE;
+    bool sampleable = false;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
     VkImage depthImage = VK_NULL_HANDLE;
     VkDeviceMemory depthMemory = VK_NULL_HANDLE;

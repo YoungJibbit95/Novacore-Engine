@@ -13,15 +13,26 @@ namespace novacore::render::detail {
 
 bool VulkanRenderTargets::create(VulkanDeviceContext& deviceContext, VkFormat colorFormat,
                                  VkExtent2D extent, std::span<const VkImageView> colorViews) {
-    return createRenderPass(deviceContext, colorFormat, false) &&
+    return createRenderPass(deviceContext, colorFormat, Pass::World, renderPass) &&
         createDepthResources(deviceContext, extent) && createFramebuffers(deviceContext, extent, colorViews);
 }
 
 bool VulkanRenderTargets::createOverlayPass(VulkanDeviceContext& deviceContext, VkFormat colorFormat) {
-    return createRenderPass(deviceContext, colorFormat, true);
+    return createRenderPass(deviceContext, colorFormat, Pass::Overlay, overlayPass);
 }
 
-bool VulkanRenderTargets::createRenderPass(VulkanDeviceContext& deviceContext, VkFormat swapchainFormat, bool overlay) {
+bool VulkanRenderTargets::createOcclusionPasses(VulkanDeviceContext& context, VkFormat format) {
+    return createRenderPass(context, format, Pass::BeforeOcclusion, beforeOcclusion) &&
+           createRenderPass(context, format, Pass::AfterOcclusion, afterOcclusion);
+}
+
+bool VulkanRenderTargets::createRenderPass(VulkanDeviceContext& deviceContext, VkFormat swapchainFormat,
+                                            Pass pass, VkRenderPass& handle) {
+    // All four variants share attachment formats, subpass references and dependencies.
+    // Only the AO source stores depth. Normal frames keep the discard path.
+    const bool resume = pass == Pass::AfterOcclusion;
+    const bool overlay = pass == Pass::Overlay || resume;
+    const bool save = pass == Pass::BeforeOcclusion;
     VkAttachmentDescription colorAttachment{};
     colorAttachment.format = swapchainFormat;
     colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -30,7 +41,7 @@ bool VulkanRenderTargets::createRenderPass(VulkanDeviceContext& deviceContext, V
     colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     colorAttachment.initialLayout = overlay ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
-    colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    colorAttachment.finalLayout = save ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
     VkAttachmentReference colorReference{};
     colorReference.attachment = 0;
@@ -39,11 +50,11 @@ bool VulkanRenderTargets::createRenderPass(VulkanDeviceContext& deviceContext, V
     VkAttachmentDescription depthAttachment{};
     depthAttachment.format = depthFormat;
     depthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-    depthAttachment.loadOp = overlay ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    depthAttachment.loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : overlay ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depthAttachment.storeOp = save ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depthAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     depthAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depthAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    depthAttachment.initialLayout = resume ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
     depthAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
     VkAttachmentReference depthReference{};
@@ -87,11 +98,12 @@ bool VulkanRenderTargets::createRenderPass(VulkanDeviceContext& deviceContext, V
     createInfo.dependencyCount = 1;
     createInfo.pDependencies = &dependency;
 
-    auto& handle = overlay ? overlayPass : renderPass;
     if (!vkOk(createDeviceObject(deviceContext.device(), createInfo, handle, vkCreateRenderPass), "vkCreateRenderPass")) {
         return false;
     }
-    deviceContext.setObjectName(vulkanObjectHandle(handle), VK_OBJECT_TYPE_RENDER_PASS, overlay ? "NovaCore HUD continuation" : "NovaCore World RenderPass");
+    const char* name = save ? "NovaCore opaque world" : resume ? "NovaCore world continuation" :
+        overlay ? "NovaCore HUD continuation" : "NovaCore World RenderPass";
+    deviceContext.setObjectName(vulkanObjectHandle(handle), VK_OBJECT_TYPE_RENDER_PASS, name);
     return true;
 }
 
@@ -108,6 +120,11 @@ bool VulkanRenderTargets::createDepthResources(VulkanDeviceContext& deviceContex
     imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    VkImageFormatProperties support{};
+    sampleable = vkGetPhysicalDeviceImageFormatProperties(deviceContext.physicalDevice(), depthFormat,
+        imageInfo.imageType, imageInfo.tiling, imageInfo.usage | VK_IMAGE_USAGE_SAMPLED_BIT, 0, &support) == VK_SUCCESS &&
+        support.maxExtent.width >= swapchainExtent.width && support.maxExtent.height >= swapchainExtent.height;
+    if (sampleable) imageInfo.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
@@ -193,6 +210,10 @@ void VulkanRenderTargets::destroy(VulkanDeviceContext& deviceContext) {
         }
     }
     framebuffers.clear();
+
+    vkDestroyRenderPass(deviceContext.device(), beforeOcclusion, nullptr);
+    vkDestroyRenderPass(deviceContext.device(), afterOcclusion, nullptr);
+    beforeOcclusion = afterOcclusion = VK_NULL_HANDLE;
 
     if (renderPass != VK_NULL_HANDLE) {
         vkDestroyRenderPass(deviceContext.device(), renderPass, nullptr);

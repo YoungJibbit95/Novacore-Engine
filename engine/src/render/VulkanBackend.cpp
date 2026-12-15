@@ -17,6 +17,7 @@
 #include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
 #include "vulkan/passes/compute/SkinningPass.hpp"
 #include "vulkan/passes/postprocessing/PostProcessPass.hpp"
+#include "vulkan/passes/postprocessing/GtaoPass.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -152,6 +153,7 @@ struct VulkanBackend::Impl final {
     VkPipelineLayout skyPipelineLayout = VK_NULL_HANDLE;
     VkPipeline skyPipeline = VK_NULL_HANDLE;
     detail::PostProcessPass postProcess;
+    detail::GtaoPass gtao;
     bool fxaaSupported = false;
     bool fxaaRequested = false;
     detail::AtmosphericParticlePass atmosphericParticles;
@@ -483,7 +485,7 @@ struct VulkanBackend::Impl final {
 
         VkRenderPassBeginInfo renderPassInfo{};
         renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-        renderPassInfo.renderPass = renderTargets.worldPass();
+        renderPassInfo.renderPass = gtao.active() ? renderTargets.occlusionSource() : renderTargets.worldPass();
         renderPassInfo.framebuffer = renderTargets.framebuffer(imageIndex);
         renderPassInfo.renderArea.offset = {0, 0};
         renderPassInfo.renderArea.extent = swapchainResources.extent();
@@ -542,6 +544,7 @@ struct VulkanBackend::Impl final {
         // Keep world depth for the background and projected shadows until the viewmodel resets it.
         detail::recordSky(deviceContext, commandBuffer, swapchainResources.extent(),
             skyPipeline, skyPipelineLayout, frame.sky, frame.camera3D, frame.lighting, loggedSkySubmission);
+        gtao.record(commandBuffer, imageIndex, renderTargets, renderPassInfo, frame.camera3D);
         detail::recordContactShadows(deviceContext, commandBuffer, swapchainResources.extent(),
             contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lighting,
             frame.contactShadows, loggedContactShadowSubmission);
@@ -601,6 +604,7 @@ struct VulkanBackend::Impl final {
             return;
         }
         fxaaRequested = fxaaSupported = false;
+        gtao.destroy(deviceContext.device());
         postProcess.destroy(deviceContext.device());
         atmosphericParticles.destroy(deviceContext);
         lastAtmosphericParticleCount = 0;
@@ -913,6 +917,8 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->meshStore.processDynamicMeshUpdates(impl_->currentFrame);
         impl_->prepareDirectionalShadows(frame);
         impl_->prepareMaterialTextures(frame);
+        impl_->gtao.prepare(impl_->deviceContext, impl_->renderTargets, impl_->swapchainResources,
+                             impl_->pipelineBuildCounters, frame);
         impl_->postProcess.prepare(impl_->deviceContext, impl_->pipelineBuildTarget(), impl_->renderTargets,
             impl_->swapchainResources.format(), impl_->swapchainResources.readableSceneColor(), kMaxFramesInFlight, frame);
         (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->deviceContext.graphicsQueue());
@@ -1156,6 +1162,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
     stats.fxaaSupported = impl_->fxaaSupported;
     stats.fxaaRequested = impl_->fxaaRequested;
+    stats.gtaoActive = impl_->gtao.active();
     stats.fxaaActive = impl_->postProcess.fxaaActive();
     stats.materialImageBudgetBytes = impl_->materialTextureOwner.imageBudgetBytes();
     stats.materialImageBudgetRejectCount = impl_->materialTextureOwner.imageBudgetRejectCount();

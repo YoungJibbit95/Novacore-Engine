@@ -129,26 +129,33 @@ void testPostProcessPlan() {
     RenderFrameInfo frame;
     frame.camera3D.enabled = true;
     auto plan = detail::postProcessPlan(frame);
-    expect(!plan.fxaa && plan.bloom == 0, "no implicit world processing");
+    expect(!plan.fxaa && plan.bloom == 0 && plan.gtao == 0, "no implicit world processing");
     frame.antiAliasing = RenderAntiAliasing::Fxaa;
+    frame.gtaoStrength = std::numeric_limits<float>::infinity();
+    expect(detail::postProcessPlan(frame).gtao == 0, "invalid AO is disabled");
+    frame.gtaoStrength = -0.5F;
+    expect(detail::postProcessPlan(frame).gtao == 0, "AO has a zero floor");
+    frame.gtaoStrength = 1.5F;
+    expect(detail::postProcessPlan(frame).gtao == 1, "AO cannot invert color");
+    frame.gtaoStrength = 0.55F;
     frame.bloomStrength = 1.5F;
     frame.bloomThreshold = -1;
     plan = detail::postProcessPlan(frame);
     expect(plan.fxaa && plan.bloom == 1 && plan.threshold == 0, "both filters and bounded bloom");
     frame.bloomStrength = std::numeric_limits<float>::quiet_NaN();
     plan = detail::postProcessPlan(frame);
-    expect(plan.fxaa && plan.bloom == 0, "invalid bloom does not suppress AA");
+    expect(plan.fxaa && plan.bloom == 0 && plan.gtao == 0.55F, "invalid bloom does not suppress AA");
     frame.bloomStrength = 1;
     for (auto view : {RenderDebugView::BaseColor, RenderDebugView::WorldNormals, RenderDebugView::Roughness,
                       RenderDebugView::Metallic, RenderDebugView::Occlusion}) {
         frame.debugView = view;
         plan = detail::postProcessPlan(frame);
-        expect(!plan.fxaa && plan.bloom == 0, "inspection colour remains unchanged");
+        expect(!plan.fxaa && plan.bloom == 0 && plan.gtao == 0, "inspection colour remains unchanged");
     }
     frame.debugView = RenderDebugView::Lit;
     frame.camera3D.enabled = false;
     plan = detail::postProcessPlan(frame);
-    expect(!plan.fxaa && plan.bloom == 0, "no processing for menu-only frames");
+    expect(!plan.fxaa && plan.bloom == 0 && plan.gtao == 0, "no processing for menu-only frames");
 }
 
 void testCameraFrustumBounds() {

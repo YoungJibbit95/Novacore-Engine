@@ -19,9 +19,12 @@ namespace novacore::render::detail {
 
 [[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, FullscreenPass pass, VkDescriptorSetLayout descriptor,
     VkPipelineLayout& layout, VkPipeline& pipeline) {
+    const bool ao = pass == FullscreenPass::Gtao;
     const bool forBloom = pass == FullscreenPass::Bloom;
     const bool sky = pass == FullscreenPass::Sky;
-    const char* shaderName = sky ? "sky.frag.spv" : forBloom ? "bloom.frag.spv" : "fxaa.frag.spv";
+    const char* shaderName = ao ? "gtao.frag.spv" : sky ? "sky.frag.spv" :
+        forBloom ? "bloom.frag.spv" : "fxaa.frag.spv";
+    const std::string label = ao ? "GTAO" : sky ? "Sky" : forBloom ? "Bloom" : "FXAA";
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
     const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "sky.vert.spv");
@@ -107,8 +110,13 @@ namespace novacore::render::detail {
         VK_COLOR_COMPONENT_G_BIT |
         VK_COLOR_COMPONENT_B_BIT |
         VK_COLOR_COMPONENT_A_BIT;
-    colorBlendAttachment.blendEnable = forBloom;
-    if (forBloom) {
+    colorBlendAttachment.blendEnable = forBloom || ao;
+    if (ao) {
+        colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+        colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    } else if (forBloom) {
         colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
         colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
@@ -133,7 +141,7 @@ namespace novacore::render::detail {
     pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     pushConstantRange.offset = 0;
     if (!sky) pushConstantRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    pushConstantRange.size = !sky ? 2U * sizeof(float) : static_cast<std::uint32_t>(sizeof(SkyPushConstants));
+    pushConstantRange.size = ao ? 6U * sizeof(float) : !sky ? 2U * sizeof(float) : static_cast<std::uint32_t>(sizeof(SkyPushConstants));
 
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
     pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -150,7 +158,7 @@ namespace novacore::render::detail {
         return false;
     }
     build.setObjectName(vulkanObjectHandle(layout), VK_OBJECT_TYPE_PIPELINE_LAYOUT,
-        sky ? "NovaCore Sky Layout" : forBloom ? "NovaCore Bloom Layout" : "NovaCore FXAA Layout");
+        "NovaCore " + label + " Layout");
 
     VkGraphicsPipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -178,9 +186,8 @@ namespace novacore::render::detail {
     if (success) {
         pipeline = candidate;
         build.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE,
-            sky ? "NovaCore Sky Pipeline" : forBloom ? "NovaCore Bloom Pipeline" : "NovaCore FXAA Pipeline");
-        core::logInfo("render",
-            sky ? "Vulkan sky graphics pipeline created" : forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan FXAA pipeline created");
+            "NovaCore " + label + " Pipeline");
+        core::logInfo("render", "Vulkan " + label + " pipeline created");
     }
     build.finishPipelineCreate(success);
     return success;
