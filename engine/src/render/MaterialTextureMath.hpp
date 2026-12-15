@@ -320,8 +320,10 @@ struct MaterialFrameUniforms final {
     std::array<float,4> panorama{};
     std::array<std::uint32_t,4> inspection{}; // x: RenderDebugView, y: solar scattering, zw: padding.
     std::array<float,4> solarAtmosphere{-1, 0, 0, 0};
+    std::array<float,4> hemisphereSlope{};
 };
-static_assert(sizeof(MaterialFrameUniforms) == 464);
+static_assert(sizeof(MaterialFrameUniforms) == 480);
+static_assert(offsetof(MaterialFrameUniforms, hemisphereSlope) == 464);
 static_assert(offsetof(MaterialFrameUniforms, solarAtmosphere) == 448);
 static_assert(offsetof(MaterialFrameUniforms, inspection) == 432);
 static_assert(offsetof(MaterialFrameUniforms, fogColorDensity) == 384);

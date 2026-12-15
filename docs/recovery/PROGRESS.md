@@ -1,5 +1,35 @@
 # Recovery progress
 
+## Directional diffuse sky fill · 15 December 2026
+
+RND165-L1 is an incremental material improvement on 371cfa2. The broader
+[RND-04 lighting work](../development/nexus/engine/tasks/RND.md#eng-b302726c)
+remains open. A private lighting policy estimates a bounded vertical gradient
+from the authored sky and ground. Textured surfaces use this gradient while
+the environment cube is inactive. The material frame grows from 464 to 480
+bytes. Rebuild shaders and runtime together. The public API stays unchanged.
+
+An instrumented local Windows Release build used the Aurelia solo study from
+Nemisis c3003ed with local gameplay edits held constant. The same 11,009
+camera samples ran twice per version after 720 warmup frames, from market to
+north court, pavilion, court and gallery. RTX 3070 Ti at 1920 × 1080 with
+FXAA, 4x anisotropy, 1024 shadows, 1 GiB image limit and sky reflections off.
+The comparison replaced the two affected objects and shader binaries.
+
+| Frame interval in ms | p50 | p95 | p99 | Peak | Over 6.06 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline A | 2.375 | 3.066 | 3.804 | 6.124 | 1 |
+| Baseline B | 2.309 | 2.995 | 3.623 | 7.400 | 1 |
+| Sky fill A | 2.320 | 3.065 | 3.763 | 13.515 | 1 |
+| Sky fill B | 2.317 | 3.064 | 3.791 | 7.394 | 2 |
+
+World GPU time at p95 was 1.469/1.480 ms before and 1.479/1.477 ms after.
+All runs used up to 504,537,088 tracked image bytes without budget rejects or
+fallback draws. The 13.515 ms frame included 10.783 ms waiting on a fence.
+This isolated spike did not repeat at the same sample. Investigate fence and
+presentation tails under a populated workload before claiming sustained 165
+FPS. The captures use a fixed camera path, without live multiplayer load.
+
 ## Dense scenes on small texture budgets · 14 December 2026
 
 [RND-02](../development/nexus/engine/tasks/RND.md#eng-c963a833) remains open.

@@ -10,6 +10,7 @@
 #include "MaterialScalarPacking.hpp"
 #include "MaterialTextureMath.hpp"
 #include "SkyEnvironment.hpp"
+#include "lighting/HemisphereAmbient.hpp"
 #include "novacore/core/Log.hpp"
 #include <bit>
 #include <cstdio>
@@ -896,7 +897,7 @@ bool VulkanMaterialTextures::prepare(const RenderFrameInfo& frame, VkFormat outp
 }
 
 void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent,
-                                         VkFormat outputFormat) {
+                                         VkFormat outputFormat, bool skyAvailable) {
     const bool encode = outputFormat != VK_FORMAT_B8G8R8A8_SRGB && outputFormat != VK_FORMAT_R8G8B8A8_SRGB;
     auto* destination = static_cast<std::byte*>(impl_->frames[slot]->mapped);
     // Frame slots are world, viewmodel and unfogged world (distant sky geometry).
@@ -906,6 +907,9 @@ void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameIn
     world.parameters[1] = impl_->environmentPrepared ? 1.0F : 0.0F;
     world.parameters[2] = impl_->environmentPrepared ? static_cast<float>(detail::skyCubeMipLevels - 1) : 0.0F;
     world.solarAtmosphere = detail::solarAtmosphereParameters(frame.sky);
+    if (skyAvailable && frame.materialTexturesEnabled) {
+        world.hemisphereSlope = detail::hemisphereAmbientSlope(frame.sky);
+    }
     std::memcpy(destination, &world, sizeof(world));
 
     auto viewModel = detail::materialFrameUniforms(detail::viewModelCamera(frame.camera3D), extent.width, extent.height, encode);
@@ -920,6 +924,7 @@ void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameIn
     std::memcpy(destination + impl_->cameraStride, &viewModel, sizeof(viewModel));
 
     const auto& sky = frame.sky;
+    world.hemisphereSlope = {}; // The distant panorama supplies its own lighting.
     world.fogColorDensity[3] = 0;
     world.panorama = {std::isfinite(sky.panoramaSeconds) ? sky.panoramaSeconds : 0,
                       std::clamp(sky.panoramaFlow, 0.F, 1.F),

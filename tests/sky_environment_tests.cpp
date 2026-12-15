@@ -1,5 +1,6 @@
 #include "../engine/src/render/MaterialTextureMath.hpp"
 #include "../engine/src/render/SkyEnvironment.hpp"
+#include "../engine/src/render/lighting/HemisphereAmbient.hpp"
 #include "../engine/src/render/DirectionalShadowMath.hpp"
 #include "../engine/src/render/vulkan/passes/environment/SkyParameters.hpp"
 #include <algorithm>
@@ -54,6 +55,38 @@ void testFogTransport() {
             if (depth > slope) expect(nearHalf > total * .5F, "extinction prioritizes the nearest air");
         }
     }
+}
+
+void testHemisphereAmbient() {
+    novacore::render::RenderSky sky;
+    sky.enabled = true;
+    sky.cloudStrength = 0;
+    sky.hazeStrength = 0;
+    sky.zenithColor = {0.1F, 0.4F, 1.0F, 1};
+    sky.horizonColor = {0.3F, 0.3F, 0.3F, 1};
+    sky.groundColor = {1.0F, 0.4F, 0.1F, 1};
+    sky.horizonHeight = 0.5F;
+    sky.gradientPower = 1;
+    const auto slope = detail::hemisphereAmbientSlope(sky);
+    expect(slope[0] < -0.1F && near(slope[1], 0) && slope[2] > 0.1F,
+           "warm ground and cool sky illuminate opposing faces in their own colors");
+    for (float channel : slope) {
+        expect(std::isfinite(channel) && std::abs(channel) <= 0.5F,
+               "the diffuse approximation stays within half of authored ambient");
+    }
+    const std::array<float, 4> neutral{};
+    auto invalidSky = sky;
+    invalidSky.zenithColor[1] = std::numeric_limits<float>::quiet_NaN();
+    expect(detail::hemisphereAmbientSlope(invalidSky) == neutral,
+           "invalid input keeps the entire ambient response neutral");
+    sky.exposure = 0;
+    expect(detail::hemisphereAmbientSlope(sky) == neutral, "zero exposure has no sky contribution");
+    sky.exposure = 1;
+    sky.enabled = false;
+    expect(detail::hemisphereAmbientSlope(sky) == neutral, "disabled sky keeps flat authored ambient");
+    sky.enabled = true;
+    sky.zenithColor = sky.groundColor = sky.horizonColor;
+    expect(detail::hemisphereAmbientSlope(sky) == neutral, "uniform sky has no directional bias");
 }
 
 void testCloudShadow() {
@@ -127,6 +160,7 @@ void testSolarAtmosphere() {
 }
 } // namespace
 int main() {
+    testHemisphereAmbient();
     using namespace novacore::render;
     testSolarAtmosphere();
     testFogTransport();

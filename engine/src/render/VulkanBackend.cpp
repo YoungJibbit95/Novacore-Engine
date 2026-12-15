@@ -389,7 +389,8 @@ struct VulkanBackend::Impl final {
         materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainResources.format(), commandPool, deviceContext.graphicsQueue(),
                                                                 skyPipeline != VK_NULL_HANDLE);
         if (frame.camera3D.enabled) {
-            materialTextureOwner.updateFrame(currentFrame, frame, swapchainResources.extent(), swapchainResources.format());
+            materialTextureOwner.updateFrame(currentFrame, frame, swapchainResources.extent(), swapchainResources.format(),
+                                             skyPipeline != VK_NULL_HANDLE);
         }
         materialTexturesReady = false;
         materialDraws = {};

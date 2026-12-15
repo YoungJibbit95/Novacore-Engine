@@ -23,6 +23,7 @@ layout(location = 6) in vec3 v_world_position;
 #ifdef MATERIAL_ENVIRONMENT
 #include "material_environment.glsl"
 #endif
+#include "lighting/diffuse_ambient.glsl"
 layout(location = 7) in vec2 v_uv1;
 #endif
 
@@ -155,13 +156,10 @@ void main() {
         lit += materialDirectLight(normal, view, to_light * inversesqrt(d2), albedo, metallic, alphaSquared)
             * material_frame.point_radiance[i].rgb * attenuation;
     }
-    // Existing unitless ambient control remains a diffuse approximation.
-    // There is no fabricated metallic environment response or artistic rim.
-    vec3 indirect = albedo * (1.0 - metallic) * ambient * material_frame.ambient_radiance.rgb;
+    vec3 indirect = materialDiffuseAmbient(albedo, metallic, ambient, normal);
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
         float environmentRoughness = materialEffectiveRoughness(roughness, mapVariance, alphaSquared);
-        indirect *= skyAmbientTint(normal);
         indirect += materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic, environmentRoughness, lightDir);
     }
 #endif
