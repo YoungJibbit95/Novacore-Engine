@@ -10,7 +10,7 @@
 #include "MaterialScalarPacking.hpp"
 #include "MaterialTextureMath.hpp"
 #include "SkyEnvironment.hpp"
-#include "lighting/HemisphereAmbient.hpp"
+#include "vulkan/materials/MaterialFrame.hpp"
 #include "novacore/core/Log.hpp"
 #include <bit>
 #include <cstdio>
@@ -702,7 +702,7 @@ struct VulkanMaterialTextures::Impl final {
             return false;
         }
         for (std::uint32_t slot = 0; slot < slotCount; ++slot) {
-            auto frame = buffer(3 * VkDeviceSize{cameraStride}, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            auto frame = buffer(detail::materialFrameLayerCount * VkDeviceSize{cameraStride}, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
             if (!frame) {
                 return false;
             }
@@ -727,11 +727,6 @@ struct VulkanMaterialTextures::Impl final {
             frames.push_back(std::move(frame));
         }
         return true;
-    }
-
-    [[nodiscard]] std::uint32_t frameOffset(RenderMeshLayer layer, bool skyPanorama) const {
-        const std::uint32_t cameraSlot = layer == RenderMeshLayer::ViewModel ? 1U : skyPanorama ? 2U : 0U;
-        return cameraSlot * cameraStride;
     }
 
     bool createCore(VkCommandPool pool, VkQueue queue) {
@@ -776,8 +771,7 @@ bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, 
         properties.limits.maxSamplerAnisotropy, info.materialAnisotropy);
     const auto alignment = std::max<VkDeviceSize>(1, properties.limits.minUniformBufferOffsetAlignment);
     impl_->materialStride = (sizeof(detail::MaterialTextureUniforms) + alignment - 1) / alignment * alignment;
-    impl_->cameraStride = static_cast<std::uint32_t>(
-        (sizeof(detail::MaterialFrameUniforms) + alignment - 1) / alignment * alignment);
+    impl_->cameraStride = detail::materialFrameStride(alignment);
     VkPhysicalDeviceMemoryProperties memory{};
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
     VkDeviceSize largestLocalHeap = 0;
@@ -900,36 +894,8 @@ void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameIn
                                          VkFormat outputFormat, bool skyAvailable) {
     const bool encode = outputFormat != VK_FORMAT_B8G8R8A8_SRGB && outputFormat != VK_FORMAT_R8G8B8A8_SRGB;
     auto* destination = static_cast<std::byte*>(impl_->frames[slot]->mapped);
-    // Frame slots are world, viewmodel and unfogged world (distant sky geometry).
-    auto world = detail::materialFrameUniforms(frame.camera3D, extent.width, extent.height, encode);
-    detail::setMaterialFrameLights(world, frame.lighting);
-    world.inspection[0] = static_cast<std::uint32_t>(frame.debugView);
-    world.parameters[1] = impl_->environmentPrepared ? 1.0F : 0.0F;
-    world.parameters[2] = impl_->environmentPrepared ? static_cast<float>(detail::skyCubeMipLevels - 1) : 0.0F;
-    world.solarAtmosphere = detail::solarAtmosphereParameters(frame.sky);
-    if (skyAvailable && frame.materialTexturesEnabled) {
-        world.hemisphereSlope = detail::hemisphereAmbientSlope(frame.sky);
-    }
-    std::memcpy(destination, &world, sizeof(world));
-
-    auto viewModel = detail::materialFrameUniforms(detail::viewModelCamera(frame.camera3D), extent.width, extent.height, encode);
-    viewModel.parameters = world.parameters;
-    viewModel.solarAtmosphere = world.solarAtmosphere;
-    viewModel.inspection = world.inspection;
-    viewModel.keyRadiance = world.keyRadiance;
-    viewModel.fillRadiance = world.fillRadiance;
-    viewModel.ambientRadiance = world.ambientRadiance;
-    viewModel.positionRadius = world.positionRadius;
-    viewModel.pointRadiance = world.pointRadiance;
-    std::memcpy(destination + impl_->cameraStride, &viewModel, sizeof(viewModel));
-
-    const auto& sky = frame.sky;
-    world.hemisphereSlope = {}; // The distant panorama supplies its own lighting.
-    world.fogColorDensity[3] = 0;
-    world.panorama = {std::isfinite(sky.panoramaSeconds) ? sky.panoramaSeconds : 0,
-                      std::clamp(sky.panoramaFlow, 0.F, 1.F),
-                      std::clamp(sky.panoramaScintillation, 0.F, 1.F), 1.F};
-    std::memcpy(destination + 2 * impl_->cameraStride, &world, sizeof(world));
+    detail::writeMaterialFrame(destination, impl_->cameraStride, frame, extent.width, extent.height,
+                               encode, impl_->environmentPrepared, skyAvailable);
 }
 
 std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(const assets::GltfMeshData& mesh,
@@ -1113,13 +1079,13 @@ void VulkanMaterialTextures::bindEnvironment(VkCommandBuffer command, VkPipeline
 }
 void VulkanMaterialTextures::bindFrame(VkCommandBuffer command, VkPipelineLayout pipeline, std::uint32_t slot,
                                        RenderMeshLayer layer, bool skyPanorama) const {
-    const auto offset = impl_->frameOffset(layer, skyPanorama);
+    const auto offset = detail::materialFrameOffset(layer, skyPanorama, impl_->cameraStride);
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline, 1, 1, &impl_->frameSets[slot], 1, &offset);
 }
 void VulkanMaterialTextures::bind(VkCommandBuffer command, VkPipelineLayout pipeline, const Asset& asset, int material,
                                   std::uint32_t slot, RenderMeshLayer layer, bool skyPanorama) const {
     const auto descriptor = asset.sets[asset.index(material)][slot];
-    const auto cameraOffset = impl_->frameOffset(layer, skyPanorama);
+    const auto cameraOffset = detail::materialFrameOffset(layer, skyPanorama, impl_->cameraStride);
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline, 1, 1, &descriptor, 1, &cameraOffset);
 }
 VulkanMaterialTextures::MapUsage VulkanMaterialTextures::mapUsage(const Asset& asset, int material) const {

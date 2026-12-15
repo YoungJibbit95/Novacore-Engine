@@ -70,6 +70,11 @@ target_link_libraries(novacore_sky_environment_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_sky_environment_tests)
 add_test(NAME novacore_sky_environment_tests COMMAND novacore_sky_environment_tests)
 
+add_executable(novacore_material_frame_tests tests/material_frame_tests.cpp)
+target_link_libraries(novacore_material_frame_tests PRIVATE novacore_engine)
+novacore_copy_mingw_runtime(novacore_material_frame_tests)
+add_test(NAME novacore_material_frame_tests COMMAND novacore_material_frame_tests)
+
 # --- Asset tests ---
 
 add_executable(novacore_world_document_tests tests/world_document_tests.cpp)
