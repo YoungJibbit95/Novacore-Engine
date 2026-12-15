@@ -54,6 +54,8 @@ namespace novacore::render::detail {
     fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     fragmentStage.module = fragmentShader;
     fragmentStage.pName = "main";
+    const WorldOutputSpecialization output;
+    if (build.linearHdr) fragmentStage.pSpecializationInfo = &output.info;
 
     const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
 

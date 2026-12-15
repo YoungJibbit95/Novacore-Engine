@@ -32,6 +32,7 @@ void GpuMeshStore::destroyGpuMeshAsset(GpuMeshAsset& asset) {
     }
     asset.primitives.clear();
     asset.materialTextures.reset();
+    asset.materialStream.reset();
     asset.textureSource.reset();
     asset.materials.clear();
     asset.vertexCount = 0;

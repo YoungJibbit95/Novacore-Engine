@@ -115,6 +115,7 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
     vkGetPhysicalDeviceFeatures(physicalDevice_, &supportedFeatures);
     VkPhysicalDeviceFeatures features{};
     features.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
+    features.textureCompressionBC = supportedFeatures.textureCompressionBC;
     std::array<const char*, 4> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
     VkDeviceCreateInfo createInfo{};
@@ -164,6 +165,7 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
         core::logInfo("render", "vkCreateDevice succeeded after startup retry on " + selectedDeviceName_);
     }
     materialSamplerAnisotropyEnabled_ = features.samplerAnisotropy != VK_FALSE;
+    materialBlockCompressionEnabled_ = features.textureCompressionBC != VK_FALSE;
 
     vkGetDeviceQueue(device_, graphicsFamily_, 0, &graphicsQueue_);
     vkGetDeviceQueue(device_, presentFamily_, 0, &presentQueue_);
@@ -250,6 +252,7 @@ void VulkanDeviceContext::shutdown() {
     }
     physicalDevice_ = VK_NULL_HANDLE;
     materialSamplerAnisotropyEnabled_ = false;
+    materialBlockCompressionEnabled_ = false;
     deviceLost_ = false;
     graphicsQueue_ = VK_NULL_HANDLE;
     presentQueue_ = VK_NULL_HANDLE;

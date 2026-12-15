@@ -1,5 +1,43 @@
 # Recovery progress
 
+## Vulkan · Optional linear world rendering · 15 December 2026
+
+RND17 is opt-in. The existing SDR path is the default. RendererCreateInfo
+selects linearHdr, linearHdrScale, materialBlockCompression and a
+materialStreamImagesPerFrame quota. Query the actual dimensions and
+linearHdrActive before enabling frame effects. The SDR presentation,
+UI, game simulation and public content format remain unchanged.
+
+* The world renders to RGBA16F with a shared final tone curve. A five-tap
+  spatial filter resolves a smaller world target to native output. This
+  is not HDR display signaling. The existing post filters are separate.
+* WorldHistoryPass keeps two images and reprojects camera motion from
+  depth with a centered eight-step jitter. A cut, resize, disabled pass
+  or explicit reset invalidates reuse. Dynamic vertex draws tag the
+  opaque output and invalidate both current and previous reprojection.
+  This prevents stale skinned history. Independent object velocity
+  buffers and pose motion vectors remain future work.
+* The same compute pass adds a bounded six-sample diffuse bounce and
+  roughness-weighted local screen reflections. Depth normals, visibility
+  and receiver color are estimates. Geometry behind the camera and
+  thin occluders can be missing. Existing sky lighting remains available.
+* A compute pass filters and compacts eligible box batches in source
+  order, then submits indirect draws. Mesh and shadow paths retain
+  their existing visibility policies. In the 257-box visibility probe,
+  all six Vulkan frames matched the CPU reference byte for byte with
+  three instead of six color draws and three unchanged shadow draws.
+* BC4 and BC5 store eligible linear images after a CPU quality check.
+  A resumable material cursor limits new image work per frame. An
+  individual upload still waits on the queue. The tracked material
+  budget excludes world and temporal attachments.
+
+The native RTX 3070 Ti validation fixture exercised a moving dynamic
+mesh, camera pan, history toggles, native resize, HDR, GTAO and FXAA.
+Both the covered and vacated regions matched the same-jitter reset
+control exactly on the two comparison frames. Synchronization validation
+and SPIR-V validation passed. Recheck the integrated game route and
+the real A1 model on each profile before raising defaults.
+
 ## World surfaces and Vulkan material storage · 15 December 2026
 
 RND16 adds a `surface-pbr` opt-in for a catalog texture. A cooked

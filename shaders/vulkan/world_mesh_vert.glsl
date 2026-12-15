@@ -27,6 +27,7 @@ layout(location = 5) out vec4 v_material_response;
 #include "shadow_data.glsl"
 #endif
 layout(location = 6) out vec3 v_world_position;
+layout(location = 8) flat out uint v_dynamic;
 
 vec3 unpackDirection(uint packed) {
     vec2 oct = unpackUnorm2x16(packed) * 2.0 - 1.0;
@@ -42,6 +43,7 @@ vec3 rotateNormal(vec4 rotation, vec3 value) {
 
 void main() {
     v_color = pc.color;
+    v_dynamic = gl_InstanceIndex != 0 ? 1u : 0u;
     // Inverse transpose of the render instance T*R*S. Imported/skinned vertex
     // normals already include their node transforms; apply the instance once.
     vec3 scaled_normal = in_normal * pc.inverse_scale;

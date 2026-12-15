@@ -82,6 +82,13 @@ target_link_libraries(novacore_gltf_material_texture_tests PRIVATE novacore_engi
 novacore_copy_mingw_runtime(novacore_gltf_material_texture_tests)
 add_test(NAME novacore_gltf_material_texture_tests COMMAND novacore_gltf_material_texture_tests)
 
+foreach(contract IN ITEMS gpu_world_box vulkan_hdr_contract world_history material_streaming)
+    add_executable(novacore_${contract}_tests tests/${contract}_tests.cpp)
+    target_link_libraries(novacore_${contract}_tests PRIVATE novacore_engine)
+    novacore_copy_mingw_runtime(novacore_${contract}_tests)
+    add_test(NAME novacore_${contract}_tests COMMAND novacore_${contract}_tests)
+endforeach()
+
 add_executable(novacore_sky_environment_tests tests/sky_environment_tests.cpp)
 target_link_libraries(novacore_sky_environment_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_sky_environment_tests)

@@ -47,6 +47,7 @@ vec4 heightFog(vec3 position, vec3 toSun) {
 // Legacy world output is already display-referred. Blend the same fog colour
 // without changing its source colours when the atmosphere is disabled.
 vec3 blendDisplayHeightFog(vec3 displayColor, vec4 fog) {
+    if (linearHdr) return clamp(mix(fog.rgb, displayColor, fog.a), vec3(0.0), vec3(65504.0));
     if (fog.a >= 1.0) return displayColor;
     vec3 scatter = fog.rgb / (fog.rgb + vec3(1.0));
     if (material_frame.parameters.x > 0.5) scatter = materialEncodeSrgb(scatter);

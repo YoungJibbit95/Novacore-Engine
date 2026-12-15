@@ -180,6 +180,16 @@ struct RenderBackendFrameStats final {
     std::size_t lastMaterialAnisotropicDrawCount = 0;
     // Subset of resident material images uploaded one mip lower due to budget pressure.
     std::size_t residentReducedMaterialImageCount = 0;
+    std::size_t lastGpuDrivenWorldBoxCount = 0; // Inputs to the GPU visibility pass.
+    bool linearHdrActive = false;
+    std::uint32_t worldRenderWidth = 0;
+    std::uint32_t worldRenderHeight = 0;
+    bool temporalResolveActive = false;
+    bool temporalHistoryValid = false;
+    bool screenReflectionsActive = false;
+    bool indirectLightingActive = false;
+    std::size_t residentBlockCompressedImageCount = 0;
+    std::uint64_t materialStreamDeferralCount = 0;
 };
 
 struct MeshResourceView final {
@@ -227,6 +237,11 @@ struct RendererCreateInfo final {
     // Startup cap for mipmapped trilinear material maps. 1 disables anisotropy.
     // Choose 1, 4, 8 or 16. Invalid requests revert to 4 before device clamping.
     std::uint32_t materialAnisotropy = 4;
+    // Optional floating point world, reconstructed into the native display before UI.
+    bool linearHdr = false;
+    float linearHdrScale = 1.0F;
+    bool materialBlockCompression = false;
+    std::uint32_t materialStreamImagesPerFrame = 0; // 0 keeps eager loading.
 };
 
 // Public material-frame support for coloured illumination and bounded local emitters.
@@ -462,6 +477,12 @@ struct RenderFrameInfo final {
     // Optional short-range screen-space occlusion of the opaque world.
     // Fraction of the SDR signal available for contact shading, before overlays.
     float gtaoStrength = 0.0F;
+    bool gpuDrivenWorldBoxes = false;
+    // Screen-space lighting and accumulation operate on opaque linear HDR only.
+    bool temporalResolve = false;
+    bool resetTemporalHistory = false;
+    float screenReflectionStrength = 0.0F;
+    float indirectLightingStrength = 0.0F;
 };
 
 class Renderer final {

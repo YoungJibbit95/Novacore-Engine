@@ -20,6 +20,10 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/passes/world/WorldBoxPass.cpp
     engine/src/render/vulkan/passes/postprocessing/PostProcessPass.cpp
     engine/src/render/vulkan/passes/postprocessing/GtaoPass.cpp
+    engine/src/render/vulkan/passes/postprocessing/HdrResolvePass.cpp
+    engine/src/render/vulkan/passes/postprocessing/WorldHistoryPass.cpp
+    engine/src/render/vulkan/passes/world/GpuWorldBoxes.cpp
+    engine/src/render/vulkan/materials/MaterialBlockCompression.cpp
     engine/src/render/vulkan/passes/compute/SkinningPass.cpp
     engine/src/render/vulkan/passes/shadows/DirectionalShadowPass.cpp
     engine/src/render/vulkan/pipelines/SkinningPipeline.cpp

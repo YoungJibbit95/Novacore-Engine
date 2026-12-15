@@ -18,6 +18,8 @@
 #include "vulkan/passes/compute/SkinningPass.hpp"
 #include "vulkan/passes/postprocessing/PostProcessPass.hpp"
 #include "vulkan/passes/postprocessing/GtaoPass.hpp"
+#include "vulkan/passes/postprocessing/WorldHistoryPass.hpp"
+#include "vulkan/passes/world/GpuWorldBoxes.hpp"
 #include "vulkan/device/VulkanDeviceCapabilities.hpp"
 #include "vulkan/device/VulkanDeviceContext.hpp"
 #include "CameraMath.hpp"
@@ -154,6 +156,9 @@ struct VulkanBackend::Impl final {
     VkPipeline skyPipeline = VK_NULL_HANDLE;
     detail::PostProcessPass postProcess;
     detail::GtaoPass gtao;
+    detail::WorldHistoryPass worldHistory;
+    detail::GpuWorldBoxes gpuWorldBoxes;
+    std::size_t lastGpuDrivenWorldBoxCount = 0;
     bool fxaaSupported = false;
     bool fxaaRequested = false;
     detail::AtmosphericParticlePass atmosphericParticles;
@@ -261,7 +266,12 @@ struct VulkanBackend::Impl final {
     }
 
     [[nodiscard]] detail::PipelineBuildTarget pipelineBuildTarget() {
-        return {deviceContext, renderTargets.worldPass(), swapchainResources.extent(), pipelineBuildCounters};
+        return {deviceContext, renderTargets.worldPass(), renderTargets.worldExtent(), pipelineBuildCounters,
+                renderTargets.linearHdr()};
+    }
+
+    [[nodiscard]] detail::PipelineBuildTarget displayBuildTarget() {
+        return {deviceContext, renderTargets.displayPass(), swapchainResources.extent(), pipelineBuildCounters};
     }
 
     [[nodiscard]] bool createWorldBoxPipeline(bool shadowed = false) {
@@ -368,7 +378,7 @@ struct VulkanBackend::Impl final {
     }
 
     void prepareDirectionalShadows(const RenderFrameInfo& frame) {
-        directionalShadowsPrepared = directionalShadowMap.prepare(currentFrame, frame, swapchainResources.extent());
+        directionalShadowsPrepared = directionalShadowMap.prepare(currentFrame, frame, renderTargets.worldExtent());
         if (!directionalShadowsPrepared) {
             directionalShadowsReady = false;
             lastDirectionalShadowCasterDrawCount = 0;
@@ -391,7 +401,7 @@ struct VulkanBackend::Impl final {
         materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainResources.format(), commandPool, deviceContext.graphicsQueue(),
                                                                 skyPipeline != VK_NULL_HANDLE);
         if (frame.camera3D.enabled) {
-            materialTextureOwner.updateFrame(currentFrame, frame, swapchainResources.extent(), swapchainResources.format(),
+            materialTextureOwner.updateFrame(currentFrame, frame, renderTargets.worldExtent(), swapchainResources.format(),
                                              skyPipeline != VK_NULL_HANDLE);
         }
         materialTexturesReady = false;
@@ -435,7 +445,12 @@ struct VulkanBackend::Impl final {
             auto& asset = found->second;
             if (!asset.attemptedMaterialUpload && asset.textureSource) {
                 asset.attemptedMaterialUpload = true;
-                asset.materialTextures = materialTextureOwner.upload(*asset.textureSource, commandPool, deviceContext.graphicsQueue());
+                asset.materialTextures = materialTextureOwner.upload(*asset.textureSource, asset.materialStream,
+                                                                      commandPool, deviceContext.graphicsQueue());
+                if (materialTextureOwner.streamDeferred()) {
+                    asset.attemptedMaterialUpload = false;
+                    break;
+                }
                 if (!asset.materialTextures) {
                     core::logWarning("render",
                                      "Mesh material upload failed; retaining factor rendering for " + asset.assetId);
@@ -474,13 +489,21 @@ struct VulkanBackend::Impl final {
             meshStore.pendingSkinning(), currentFrame, lastGpuSkinningDispatchCount, lastGpuSkinnedVertexCount);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterSkinning);
         detail::recordDirectionalShadows(deviceContext, commandBuffer, directionalShadowMap, meshStore.resources(),
-            frame, swapchainResources.extent(), currentFrame, frameSerial, directionalShadowsPrepared,
+            frame, renderTargets.worldExtent(), currentFrame, frameSerial, directionalShadowsPrepared,
             {directionalShadowsReady, lastDirectionalShadowCasterDrawCount, lastDirectionalShadowDynamicCasterDrawCount,
              lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices});
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterShadow);
 
+        const auto worldViewProjection = frame.camera3D.enabled
+            ? worldHistory.projection(viewProjectionForCamera(frame.camera3D, renderTargets.worldExtent())) : Mat4{};
+        const auto* boxShadows = directionalShadowsPrepared ? &directionalShadowMap : nullptr;
+        const bool indirectBoxes = worldBoxPipeline && frame.camera3D.enabled && frame.gpuDrivenWorldBoxes &&
+            gpuWorldBoxes.dispatch(deviceContext, pipelineBuildTarget(), commandBuffer, currentFrame, frame,
+                                   worldViewProjection, materialTextureOwner, boxShadows);
+        lastGpuDrivenWorldBoxCount = indirectBoxes ? frame.worldBoxes.size() : 0U;
+
         std::array<VkClearValue, 2> clearValues{};
-        clearValues[0].color = {{frame.clearColor[0], frame.clearColor[1], frame.clearColor[2], frame.clearColor[3]}};
+        clearValues[0].color = {{frame.clearColor[0], frame.clearColor[1], frame.clearColor[2], renderTargets.linearHdr() ? 1.0F : frame.clearColor[3]}};
         clearValues[1].depthStencil = {1.0F, 0};
 
         VkRenderPassBeginInfo renderPassInfo{};
@@ -488,18 +511,18 @@ struct VulkanBackend::Impl final {
         renderPassInfo.renderPass = gtao.active() ? renderTargets.occlusionSource() : renderTargets.worldPass();
         renderPassInfo.framebuffer = renderTargets.framebuffer(imageIndex);
         renderPassInfo.renderArea.offset = {0, 0};
-        renderPassInfo.renderArea.extent = swapchainResources.extent();
+        renderPassInfo.renderArea.extent = renderTargets.worldExtent();
         renderPassInfo.clearValueCount = static_cast<std::uint32_t>(clearValues.size());
         renderPassInfo.pClearValues = clearValues.data();
 
         vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
         deviceContext.beginDebugRegion(commandBuffer, "World Render Pass", {0.18F, 0.42F, 0.75F, 1.0F});
 
-        const auto worldViewProjection = frame.camera3D.enabled
-            ? viewProjectionForCamera(frame.camera3D, swapchainResources.extent()) : Mat4{};
         if (worldBoxPipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldBoxes.empty()) {
             deviceContext.beginDebugRegion(commandBuffer, "World Boxes", {0.24F, 0.72F, 0.42F, 1.0F});
-            lastWorldBoxDrawCount = detail::recordWorldBoxes(commandBuffer, worldViewProjection,
+            lastWorldBoxDrawCount = indirectBoxes
+                ? gpuWorldBoxes.draw(commandBuffer, currentFrame, frame, worldViewProjection, materialTextureOwner, boxShadows)
+                : detail::recordWorldBoxes(commandBuffer, worldViewProjection,
                 directionalShadowsPrepared ? worldBoxShadowedPipeline : worldBoxPipeline,
                 directionalShadowsPrepared ? worldBoxShadowedPipelineLayout : worldBoxPipelineLayout,
                 currentFrame, frame, materialTextureOwner, directionalShadowsPrepared ? &directionalShadowMap : nullptr);
@@ -520,7 +543,7 @@ struct VulkanBackend::Impl final {
             {worldMeshTexturedShadowedPipeline, worldMeshTexturedShadowedPipelineLayout},
             {worldMeshEnvironmentPipeline, worldMeshEnvironmentPipelineLayout},
             {worldMeshEnvironmentShadowedPipeline, worldMeshEnvironmentShadowedPipelineLayout}};
-        const detail::MeshPassInputs meshInputs{frame, swapchainResources.extent(), currentFrame, frameSerial,
+        const detail::MeshPassInputs meshInputs{frame, renderTargets.worldExtent(), currentFrame, frameSerial,
             directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
         const detail::MeshPassResources meshResources{meshStore.resources(), materialTextureOwner, directionalShadowMap};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
@@ -542,13 +565,14 @@ struct VulkanBackend::Impl final {
         }
 
         // Keep world depth for the background and projected shadows until the viewmodel resets it.
-        detail::recordSky(deviceContext, commandBuffer, swapchainResources.extent(),
+        detail::recordSky(deviceContext, commandBuffer, renderTargets.worldExtent(),
             skyPipeline, skyPipelineLayout, frame.sky, frame.camera3D, frame.lighting, loggedSkySubmission);
         gtao.record(commandBuffer, imageIndex, renderTargets, renderPassInfo, frame.camera3D);
-        detail::recordContactShadows(deviceContext, commandBuffer, swapchainResources.extent(),
+        worldHistory.record(commandBuffer, renderTargets, renderPassInfo);
+        detail::recordContactShadows(deviceContext, commandBuffer, renderTargets.worldExtent(),
             contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lighting,
             frame.contactShadows, loggedContactShadowSubmission);
-        detail::recordLightImpulses(deviceContext, commandBuffer, swapchainResources.extent(),
+        detail::recordLightImpulses(deviceContext, commandBuffer, renderTargets.worldExtent(),
             contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lightImpulses, RenderMeshLayer::World);
         lastAtmosphericParticleCount = atmosphericParticles.record(deviceContext, commandBuffer);
         detail::recordViewModel(deviceContext, commandBuffer, meshInputs, meshPipelines, meshResources,
@@ -579,6 +603,7 @@ struct VulkanBackend::Impl final {
         }
 
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
+        renderTargets.resolveHdr(commandBuffer, imageIndex, renderPassInfo, frame.debugView != RenderDebugView::Lit);
         fxaaRequested = frame.antiAliasing == RenderAntiAliasing::Fxaa;
         postProcess.record(commandBuffer, currentFrame, swapchainResources.image(imageIndex),
                            renderTargets.hudPass(), renderPassInfo, frame);
@@ -604,6 +629,9 @@ struct VulkanBackend::Impl final {
             return;
         }
         fxaaRequested = fxaaSupported = false;
+        lastGpuDrivenWorldBoxCount = 0;
+        gpuWorldBoxes.destroy(deviceContext);
+        worldHistory.destroy(deviceContext.device());
         gtao.destroy(deviceContext.device());
         postProcess.destroy(deviceContext.device());
         atmosphericParticles.destroy(deviceContext);
@@ -717,7 +745,7 @@ struct VulkanBackend::Impl final {
         swapchainResources.destroy(deviceContext, presentationTiming());
     }
 
-    [[nodiscard]] bool createSwapchainResources(platform::Window& window) {
+    [[nodiscard]] bool createSwapchainResources(platform::Window& window, bool allowHdr = true) {
         if (!swapchainResources.createHandle(deviceContext, window, presentationTiming())) {
             destroySwapchainResources();
             return false;
@@ -725,14 +753,17 @@ struct VulkanBackend::Impl final {
         requestedSwapchainWidth = swapchainResources.extent().width;
         requestedSwapchainHeight = swapchainResources.extent().height;
         if (!swapchainResources.createImageResources(deviceContext) ||
-            !renderTargets.create(deviceContext, swapchainResources.format(), swapchainResources.extent(), swapchainResources.views())) {
+            !renderTargets.create(deviceContext, swapchainResources.format(), swapchainResources.extent(),
+                                  swapchainResources.views(), pipelineBuildCounters,
+                                  allowHdr && createInfo.linearHdr, createInfo.linearHdrScale)) {
             destroySwapchainResources();
             return false;
         }
 
         if (!materialTextureOwnerInitialized) {
             if (!materialTextureOwner.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight,
-                                             deviceContext.materialSamplerAnisotropyEnabled(), createInfo)) {
+                                             deviceContext.materialSamplerAnisotropyEnabled(),
+                                             deviceContext.materialBlockCompressionEnabled(), createInfo)) {
                 core::logWarning("render", "Vulkan world frame descriptors could not be created");
                 destroySwapchainResources();
                 return false;
@@ -748,9 +779,14 @@ struct VulkanBackend::Impl final {
         (void)detail::createContactShadowPipeline(pipelineBuildTarget(), contactShadowPipelineLayout, contactShadowPipeline);
         (void)detail::createWorldLinePipeline(pipelineBuildTarget(), worldLinePipelineLayout, worldLinePipeline);
         (void)createWorldMeshPipeline();
-        (void)detail::createUiRectPipeline(pipelineBuildTarget(), uiRectPipelineLayout, uiRectPipeline);
-        (void)detail::createUiLinePipeline(pipelineBuildTarget(), uiLinePipelineLayout, uiLinePipeline);
-        uiGeometryReady = uiRenderer.create(deviceContext.physicalDevice(), deviceContext.device(), renderTargets.worldPass(), swapchainResources.format());
+        if (renderTargets.linearHdr() && (!worldMeshPipeline || !worldBoxPipeline || !skyPipeline)) {
+            core::logWarning("render", "HDR world pipeline unavailable, retrying at native SDR resolution");
+            destroySwapchainResources();
+            return createSwapchainResources(window, false);
+        }
+        (void)detail::createUiRectPipeline(displayBuildTarget(), uiRectPipelineLayout, uiRectPipeline);
+        (void)detail::createUiLinePipeline(displayBuildTarget(), uiLinePipelineLayout, uiLinePipeline);
+        uiGeometryReady = uiRenderer.create(deviceContext.physicalDevice(), deviceContext.device(), renderTargets.displayPass(), swapchainResources.format());
         return true;
     }
 
@@ -919,7 +955,8 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->prepareMaterialTextures(frame);
         impl_->gtao.prepare(impl_->deviceContext, impl_->renderTargets, impl_->swapchainResources,
                              impl_->pipelineBuildCounters, frame);
-        impl_->postProcess.prepare(impl_->deviceContext, impl_->pipelineBuildTarget(), impl_->renderTargets,
+        impl_->worldHistory.prepare(impl_->deviceContext, impl_->renderTargets, impl_->pipelineBuildCounters, frame);
+        impl_->postProcess.prepare(impl_->deviceContext, impl_->displayBuildTarget(), impl_->renderTargets,
             impl_->swapchainResources.format(), impl_->swapchainResources.readableSceneColor(), kMaxFramesInFlight, frame);
         (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->deviceContext.graphicsQueue());
         impl_->atmosphericParticles.prepare(impl_->deviceContext, impl_->pipelineBuildTarget(),
@@ -1159,9 +1196,16 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.materialTexturesReady = impl_->materialTexturesReady;
     stats.residentMaterialImageCount = impl_->materialTextureOwner.residentImageCount();
     stats.residentReducedMaterialImageCount = impl_->materialTextureOwner.residentReducedImageCount();
+    stats.residentBlockCompressedImageCount = impl_->materialTextureOwner.residentBlockCompressedImageCount();
+    stats.materialStreamDeferralCount = impl_->materialTextureOwner.streamDeferralCount();
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
     stats.fxaaSupported = impl_->fxaaSupported;
     stats.fxaaRequested = impl_->fxaaRequested;
+    stats.linearHdrActive = impl_->renderTargets.linearHdr();
+    stats.worldRenderWidth = impl_->renderTargets.worldExtent().width;
+    stats.worldRenderHeight = impl_->renderTargets.worldExtent().height;
+    stats.lastGpuDrivenWorldBoxCount = impl_->lastGpuDrivenWorldBoxCount;
+    impl_->worldHistory.report(stats);
     stats.gtaoActive = impl_->gtao.active();
     stats.fxaaActive = impl_->postProcess.fxaaActive();
     stats.materialImageBudgetBytes = impl_->materialTextureOwner.imageBudgetBytes();

@@ -20,6 +20,11 @@ function(novacore_configure_shaders)
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/sky/sky.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/environment/sky/sky.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/occlusion/gtao.frag"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/hdr/hdr_resolve.frag"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/world_history.comp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_cull.comp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_instanced.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_shadowed_instanced.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/bloom/bloom.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/antialiasing/fxaa/fxaa.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/effects/particles/atmospheric_particle.vert"
@@ -53,11 +58,18 @@ function(novacore_configure_shaders)
     )
         get_filename_component(shader_name "${shader_source}" NAME)
         set(shader_output "${NOVACORE_SHADER_BINARY_DIR}/${shader_name}.spv")
+        set(history_dependencies "")
+        if(shader_name STREQUAL "world_history.comp")
+            set(history_dependencies
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/reprojection.glsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/indirect.glsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/reflections.glsl")
+        endif()
         add_custom_command(
             OUTPUT "${shader_output}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${NOVACORE_SHADER_BINARY_DIR}"
             COMMAND "${Vulkan_GLSLC_EXECUTABLE}" -O "${shader_source}" -o "${shader_output}"
-            DEPENDS "${shader_source}"
+            DEPENDS "${shader_source}" ${history_dependencies}
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/box_geometry.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_vert.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_vert.glsl"

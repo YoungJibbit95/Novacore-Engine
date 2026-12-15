@@ -67,9 +67,9 @@ bool GtaoPass::bindDepth(VkDevice device, VkImageView depth) {
 bool GtaoPass::create(VulkanDeviceContext& context, VulkanRenderTargets& targets,
                       const VulkanSwapchain& swap, PipelineBuildCounters& counters) {
     const auto device = context.device();
-    const auto format = swap.format();
+    const auto format = targets.linearHdr() ? HdrResolvePass::format : swap.format();
     encoded_ = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_R8G8B8A8_UNORM;
-    if (!encoded_ && format != VK_FORMAT_B8G8R8A8_SRGB && format != VK_FORMAT_R8G8B8A8_SRGB) return false;
+    if (!targets.linearHdr() && !encoded_ && format != VK_FORMAT_B8G8R8A8_SRGB && format != VK_FORMAT_R8G8B8A8_SRGB) return false;
     VkFormatProperties props{};
     vkGetPhysicalDeviceFormatProperties(context.physicalDevice(), format, &props);
     if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) ||
@@ -103,14 +103,15 @@ bool GtaoPass::create(VulkanDeviceContext& context, VulkanRenderTargets& targets
     info.pDependencies = &dependency;
     if (createDeviceObject(device, info, pass_, vkCreateRenderPass) != VK_SUCCESS) return false;
 
-    const auto extent = swap.extent();
+    const auto extent = targets.worldExtent();
     VkFramebufferCreateInfo buffer{};
     buffer.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
     buffer.renderPass = pass_;
     buffer.attachmentCount = buffer.layers = 1;
     buffer.width = extent.width;
     buffer.height = extent.height;
-    const auto views = swap.views();
+    const VkImageView hdr = targets.hdrView();
+    const auto views = targets.linearHdr() ? std::span<const VkImageView>{&hdr, 1} : swap.views();
     buffers_.resize(views.size());
     for (std::size_t i = 0; i < views.size(); ++i) {
         buffer.pAttachments = &views[i];
@@ -142,7 +143,7 @@ void GtaoPass::record(VkCommandBuffer cmd, std::uint32_t image, const VulkanRend
     world.pClearValues = nullptr;
     auto composite = world;
     composite.renderPass = pass_;
-    composite.framebuffer = buffers_[image];
+    composite.framebuffer = buffers_[targets.linearHdr() ? 0 : image];
     vkCmdBeginRenderPass(cmd, &composite, VK_SUBPASS_CONTENTS_INLINE);
     const auto extent = world.renderArea.extent;
     const auto p = cameraProjection(camera, extent.width, extent.height);

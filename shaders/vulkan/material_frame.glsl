@@ -1,3 +1,5 @@
+layout(constant_id = 0) const bool linearHdr = false;
+
 layout(set = 1, binding = 0, std140) uniform MaterialFrame {
     vec4 right;
     vec4 down;
@@ -41,7 +43,7 @@ vec3 inspectionColor(vec3 worldNormal, vec3 baseColor, float roughness, float me
     if (material_frame.inspection.x == debugMetallic) color = vec3(metallic);
     if (material_frame.inspection.x == debugOcclusion) color = vec3(visibility);
     color = clamp(color, vec3(0.0), vec3(1.0));
-    return material_frame.parameters.x > 0.5 ? materialEncodeSrgb(color) : color;
+    return !linearHdr && material_frame.parameters.x > 0.5 ? materialEncodeSrgb(color) : color;
 }
 
 // World boxes have no glTF surface data.

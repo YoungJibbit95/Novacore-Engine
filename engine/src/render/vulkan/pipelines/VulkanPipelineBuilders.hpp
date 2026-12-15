@@ -23,11 +23,12 @@ struct PipelineBuildCounters final {
 class PipelineBuildTarget final {
 public:
     PipelineBuildTarget(VulkanDeviceContext& context, VkRenderPass pass, VkExtent2D extent,
-                        PipelineBuildCounters& counters)
-        : renderPass(pass), swapchainExtent(extent), context_(context), counters_(counters) {}
+                        PipelineBuildCounters& counters, bool hdr = false)
+        : renderPass(pass), swapchainExtent(extent), linearHdr(hdr), context_(context), counters_(counters) {}
 
     const VkRenderPass renderPass;
     const VkExtent2D swapchainExtent;
+    const bool linearHdr;
 
     [[nodiscard]] VkDevice device() const { return context_.device(); }
     void setObjectName(std::uint64_t handle, VkObjectType type, std::string_view name) {
@@ -45,12 +46,20 @@ private:
     PipelineBuildCounters& counters_;
 };
 
-enum class FullscreenPass { Sky, Bloom, Fxaa, Gtao };
+// Constant ID 0 is shared only by the opaque world and sky fragment stages.
+// Keeping the false default also keeps legacy pipelines on their original path.
+struct WorldOutputSpecialization final {
+    const VkBool32 enabled = VK_TRUE;
+    const VkSpecializationMapEntry entry{0, 0, sizeof(enabled)};
+    const VkSpecializationInfo info{1, &entry, sizeof(enabled), &enabled};
+};
+
+enum class FullscreenPass { Sky, Bloom, Fxaa, Gtao, HdrResolve };
 [[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, FullscreenPass pass, VkDescriptorSetLayout descriptor,
     VkPipelineLayout& layout, VkPipeline& pipeline);
 [[nodiscard]] bool createContactShadowPipeline(PipelineBuildTarget build, VkPipelineLayout& contactShadowPipelineLayout, VkPipeline& contactShadowPipeline);
 [[nodiscard]] bool createWorldBoxPipeline(PipelineBuildTarget build, bool shadowed, const std::array<VkDescriptorSetLayout, 2>& layouts,
-    VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
+    VkPipelineLayout& outputLayout, VkPipeline& outputPipeline, bool instanced = false);
 [[nodiscard]] bool createWorldLinePipeline(PipelineBuildTarget build, VkPipelineLayout& worldLinePipelineLayout, VkPipeline& worldLinePipeline);
 [[nodiscard]] bool createWorldMeshPipeline(PipelineBuildTarget build, bool shadowed, bool textured, bool environment,
     const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
