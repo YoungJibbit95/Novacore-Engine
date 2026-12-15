@@ -2,6 +2,7 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "novacore/core/Log.hpp"
+#include "vulkan/passes/shadows/ShadowCasterBindings.hpp"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -61,6 +62,7 @@ struct VulkanDirectionalShadowMap::Impl final {
     VkPipelineLayout casterLayout = VK_NULL_HANDLE;
     VkPipeline meshPipeline = VK_NULL_HANDLE;
     VkPipeline boxPipeline = VK_NULL_HANDLE;
+    detail::ShadowCasterBindings<VkCommandBuffer, VkPipeline> casterBindings;
     std::vector<Slot> slots;
     VkDeviceSize uniformStride = 0;
     std::uint32_t resolution = 0;
@@ -70,6 +72,12 @@ struct VulkanDirectionalShadowMap::Impl final {
     bool loggedAllocation = false;
     bool attemptedCore = false;
     bool coreReady = false;
+
+    void bindCasterPipeline(VkCommandBuffer command, VkPipeline pipeline) {
+        casterBindings.bind(command, pipeline, [](VkCommandBuffer buffer, VkPipeline next) {
+            vkCmdBindPipeline(buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, next);
+        });
+    }
 
     std::optional<std::uint32_t> memoryType(std::uint32_t mask, VkMemoryPropertyFlags flags) const {
         VkPhysicalDeviceMemoryProperties properties{};
@@ -495,6 +503,7 @@ const detail::DirectionalShadowCamera& VulkanDirectionalShadowMap::lightCamera()
 std::uint32_t VulkanDirectionalShadowMap::resolution() const { return impl_->resolution; }
 
 void VulkanDirectionalShadowMap::begin(VkCommandBuffer command, std::uint32_t slot) {
+    impl_->casterBindings.reset();
     const VkClearValue clear{.depthStencil = {1.0F, 0}};
     const VkExtent2D extent{impl_->resolution, impl_->resolution};
     VkRenderPassBeginInfo info{};
@@ -513,7 +522,7 @@ void VulkanDirectionalShadowMap::begin(VkCommandBuffer command, std::uint32_t sl
 
 void VulkanDirectionalShadowMap::drawMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices,
                                           VkBuffer indices, const detail::VisibleMeshIndexRanges& visible) {
-    vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, impl_->meshPipeline);
+    impl_->bindCasterPipeline(command, impl_->meshPipeline);
     vkCmdPushConstants(command, impl_->casterLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(lightFromLocal),
                        &lightFromLocal);
     const VkDeviceSize offset = 0;
@@ -529,12 +538,15 @@ void VulkanDirectionalShadowMap::drawBox(VkCommandBuffer command, const RenderBo
     const ShadowBoxPush push{impl_->light.viewProjection.value,
                              {box.center.x, box.center.y, box.center.z, 0},
                              {box.halfExtents.x, box.halfExtents.y, box.halfExtents.z, 0}};
-    vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, impl_->boxPipeline);
+    impl_->bindCasterPipeline(command, impl_->boxPipeline);
     vkCmdPushConstants(command, impl_->casterLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
     vkCmdDraw(command, 36, 1, 0, 0);
 }
 
-void VulkanDirectionalShadowMap::end(VkCommandBuffer command) { vkCmdEndRenderPass(command); }
+void VulkanDirectionalShadowMap::end(VkCommandBuffer command) {
+    vkCmdEndRenderPass(command);
+    impl_->casterBindings.reset();
+}
 
 void VulkanDirectionalShadowMap::bindReceiver(VkCommandBuffer command, VkPipelineLayout layout, std::uint32_t slot,
                                               bool receives) const {

@@ -1,5 +1,28 @@
 # Recovery progress
 
+## Vulkan · Directional shadow recording · 15 December 2026
+
+RND-SH04B remembers the last command buffer and depth pipeline during
+serial caster recording. A new command buffer, a mesh/box change or a new
+pass always gets a bind. Both pass boundaries clear the state. Every
+caster still receives its original constants, buffers and draw commands.
+An intervening graphics pipeline bind would require invalidation here.
+
+The standalone MinGW build passed 25 tests including interleaved command
+buffers, handle reuse, empty passes and pipeline changes. A Release game
+and World Studio also linked against the changed Vulkan implementation.
+
+On a private desktop an instrumented Aurelia camera run counted 686,731
+caster calls across 1,113 directional passes including warm-up. The previous
+path bound the pipeline on each call. The candidate recorded one bind in
+843 passes and two in 270 (1,383 total). The 13 sampled 1920 × 1080 frames
+at intervals of 30 from frame 740 to 1,100 were byte-identical to the
+reference, with the same 2,084-object content, animation and 2,048 shadow
+resolution. Instrumentation and camera overrides are local to the test.
+These counts measure redundant CPU commands. They do not measure a gain
+in GPU time. Repeat on the dressed park route before attributing any
+frame time change to this optimization.
+
 ## Studio · Inspector to catalog · 15 December 2026
 
 STU05 adds **Find in Assets** to the World inspector. A mesh reveals its
