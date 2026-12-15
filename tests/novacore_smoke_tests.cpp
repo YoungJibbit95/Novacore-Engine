@@ -711,6 +711,55 @@ void testGltfMetadataAndMeshCatalog() {
            "metadata path is derived from cooked glTF path");
     expect(novacore::assets::validateGltfAssetMetadata(meshRecord, metadata).empty(), "glTF metadata validates against record");
 
+    novacore::core::ConfigDocument source;
+    source.set("id", metadata.id);
+    source.set("export", metadata.exportPath.generic_string());
+    source.set("source", metadata.sourcePath.generic_string());
+    source.set("scale_meters", "true");
+    source.set("runtime_up_axis", "Y");
+    source.set("gameplay_forward_axis", "+Z");
+    const auto accepted = [&] {
+        novacore::assets::GltfAssetMetadata asset;
+        return novacore::assets::parseGltfAssetMetadata(source, asset).ok() &&
+               novacore::assets::validateGltfAssetMetadata(meshRecord, asset).empty();
+    };
+    source.set("license", "original_project_asset + CC BY 4.0");
+    expect(!accepted(), "a composite mesh needs attribution and source metadata");
+    source.set("attribution", "Crate by Example Studio");
+    source.set("external_assets.0", "https://example.org/crate");
+    source.set("license_url", "https://creativecommons.org/licenses/by/4.0/");
+    expect(!accepted(), "the sidecar must say how the source was changed");
+    source.set("modifications", "Reworked UVs");
+    expect(accepted(), "a credited composite mesh validates");
+    source.set("license", "CC BY 4.0");
+    source.set("modifications", "none");
+    expect(accepted(), "an unmodified attributed source mesh validates");
+    const auto credited = source;
+    for (const auto* field : {"attribution", "modifications"}) {
+        for (const auto* scalar : {"null", "true", "3.7e2"}) {
+            novacore::core::ConfigDocument invalid;
+            const auto json = std::string{"{\""} + field + "\":" + scalar + "}";
+            expect(novacore::core::parseJsonConfig(json, invalid).ok(), "parse a JSON scalar in a credit field");
+            source.set(field, invalid.stringOr(field, ""));
+            expect(!accepted(), "credit fields reject flattened JSON scalars");
+            source = credited;
+        }
+    }
+    source.set("external_assets.0", "https://:443");
+    expect(!accepted(), "the credit link cannot have an empty host");
+    source = credited;
+    source.set("license_url", "https://creativecommons.org/licenses/by-nc/4.0/");
+    expect(!accepted(), "a different license link fails closed");
+    source.set("license_url", "https://creativecommons.org/licenses/by/4.0/");
+    source.set("external_assets.0", "   ");
+    expect(!accepted(), "a source URL is required");
+    source.set("external_assets.0", "https://example.org/crate");
+    source.set("attribution", "   ");
+    expect(!accepted(), "whitespace is not an attribution");
+    source.set("attribution", "Crate by Example Studio");
+    source.set("license", "unverified");
+    expect(!accepted(), "the license allowlist still rejects unknown values");
+
     const auto glbPath = std::filesystem::temp_directory_path() / "novacore_smoke_mesh.glb";
     writeTinyGlb(glbPath);
 

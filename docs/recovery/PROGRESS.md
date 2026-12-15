@@ -1,5 +1,21 @@
 # Recovery progress
 
+## Assets · Attributed glTF records · 15 December 2026
+
+AST08 extends the glTF metadata validator from #161 (daeef38) for
+CC BY 4.0 sources and project meshes incorporating credited material.
+Use the exact license label CC BY 4.0 or original_project_asset + CC BY 4.0.
+The validator requires attribution, the canonical license_url,
+an HTTPS link in external_assets[0] and a modifications note. Use
+"none" for an unchanged source. Unknown labels remain rejected.
+Credit validation is local. The publisher still reviews provenance
+and carries the original notices with any distributed files.
+
+The four appended metadata fields require clients to rebuild.
+The standalone MinGW Debug suite passed 30/30, including parsed scalar
+and malformed link cases. Next, pin the merged revision in Nemisis for
+the Iris presentation and repeat the Ready and deployment smoke tests.
+
 ## Vulkan · Mesh visibility and presentation · 15 December 2026
 
 RND18 adds RenderFrameInfo.gpuDrivenMeshes (off by default). A single compute
