@@ -66,6 +66,8 @@ void testDeterministicCornerManifold() {
     const auto forward = makeCornerWorld(false).sweepCharacter(query);
     const auto reverse = makeCornerWorld(true).sweepCharacter(query);
     expect(forward.hit, "diagonal capsule sweep hits the corner");
+    expect(forward.hitColliderId == "corner_x" && reverse.hitColliderId == "corner_x",
+        "exact time-of-impact ties use collider ID for the primary hit");
     expect(forward.sweepContacts.size() >= 2U, "corner sweep emits a multi-contact manifold");
     expect(hasContact(forward.sweepContacts, "corner_x", CharacterContactRole::Sweep),
         "corner manifold contains the X wall");
@@ -512,6 +514,10 @@ void testSandboxReplayDuration() {
         const auto replay = runCharacterMotorReplay(world, {}, script);
         expect(replay.simulatedTicks == expected && replay.frames.size() == expected,
                "sandbox replay and telemetry respect the requested tick budget");
+        if (requested == 720U) {
+            std::cout << "KCC_TRACE sandbox-720 " << replay.deterministicHash << ' '
+                      << hashCharacterMotorState(replay.finalState) << '\n';
+        }
     }
 }
 } // namespace
