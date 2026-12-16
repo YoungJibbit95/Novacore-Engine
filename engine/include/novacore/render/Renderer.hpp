@@ -197,6 +197,11 @@ struct RenderBackendFrameStats final {
     std::uint64_t completedGpuMeshFrame = 0;
     std::size_t completedGpuMeshRejectedDraws = 0;
     std::uint64_t completedGpuMeshRejectedIndices = 0;
+    // Same completed submission as completedGpuMeshFrame. A call may cover
+    // several commands, including commands removed by the GPU before drawing.
+    std::size_t completedGpuMeshCalls = 0;
+    std::size_t completedGpuMeshCompactedDraws = 0;
+    std::size_t completedGpuMeshOcclusionRejects = 0;
 };
 
 struct MeshResourceView final {
@@ -492,6 +497,11 @@ struct RenderFrameInfo final {
     float indirectLightingStrength = 0.0F;
     // Retains direct drawing when indirect commands are unavailable.
     bool gpuDrivenMeshes = false;
+    // Independently selectable refinements to the indirect mesh path.
+    // Each leaves the original commands available on unsupported devices.
+    bool gpuMeshMultiDraw = false;
+    bool gpuMeshCompaction = false;
+    bool gpuMeshHiZ = false;
 };
 
 class Renderer final {

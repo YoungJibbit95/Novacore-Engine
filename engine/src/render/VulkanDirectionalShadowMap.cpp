@@ -3,6 +3,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "novacore/core/Log.hpp"
 #include "vulkan/passes/shadows/ShadowCasterBindings.hpp"
+#include "vulkan/passes/mesh/MeshInstanceStream.hpp"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -61,6 +62,7 @@ struct VulkanDirectionalShadowMap::Impl final {
     VkSampler sampler = VK_NULL_HANDLE;
     VkPipelineLayout casterLayout = VK_NULL_HANDLE;
     VkPipeline meshPipeline = VK_NULL_HANDLE;
+    VkPipeline instancedMeshPipeline = VK_NULL_HANDLE;
     VkPipeline boxPipeline = VK_NULL_HANDLE;
     detail::ShadowCasterBindings<VkCommandBuffer, VkPipeline> casterBindings;
     std::vector<Slot> slots;
@@ -71,6 +73,7 @@ struct VulkanDirectionalShadowMap::Impl final {
     bool loggedInvalid = false;
     bool loggedAllocation = false;
     bool attemptedCore = false;
+    bool attemptedMeshInstances = false;
     bool coreReady = false;
 
     void bindCasterPipeline(VkCommandBuffer command, VkPipeline pipeline) {
@@ -221,8 +224,8 @@ struct VulkanDirectionalShadowMap::Impl final {
         return vkCreateSampler(device, &info, nullptr, &sampler) == VK_SUCCESS;
     }
 
-    bool createPipeline(bool mesh, VkPipeline& pipeline) {
-        const auto shader = shadowShader(device, mesh ? "shadow_mesh.vert.spv" : "shadow_box.vert.spv");
+    bool createPipeline(bool mesh, VkPipeline& pipeline, bool instanced = false) {
+        const auto shader = shadowShader(device, instanced ? "shadow_mesh_instanced.vert.spv" : mesh ? "shadow_mesh.vert.spv" : "shadow_box.vert.spv");
         if (shader == VK_NULL_HANDLE) {
             return false;
         }
@@ -231,15 +234,21 @@ struct VulkanDirectionalShadowMap::Impl final {
         stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
         stage.module = shader;
         stage.pName = "main";
-        // Same position/normal/UV vertex layout as the backend, position only.
-        const VkVertexInputBindingDescription binding{0, 10 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
-        const VkVertexInputAttributeDescription attribute{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
+        const VkVertexInputBindingDescription bindings[]{
+            {0, sizeof(detail::VulkanMeshVertex), VK_VERTEX_INPUT_RATE_VERTEX},
+            {1, sizeof(detail::MeshInstanceData), VK_VERTEX_INPUT_RATE_INSTANCE},
+        };
+        std::array<VkVertexInputAttributeDescription, 5> attributes{{{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}}};
+        if (instanced) {
+            for (std::uint32_t i = 0; i < 4; ++i)
+                attributes[i + 1] = {4 + i, 1, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};
+        }
         VkPipelineVertexInputStateCreateInfo vertex{};
         vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        vertex.vertexBindingDescriptionCount = mesh ? 1U : 0U;
-        vertex.pVertexBindingDescriptions = mesh ? &binding : nullptr;
-        vertex.vertexAttributeDescriptionCount = mesh ? 1U : 0U;
-        vertex.pVertexAttributeDescriptions = mesh ? &attribute : nullptr;
+        vertex.vertexBindingDescriptionCount = instanced ? 2U : (mesh ? 1U : 0U);
+        vertex.pVertexBindingDescriptions = bindings;
+        vertex.vertexAttributeDescriptionCount = instanced ? 5U : (mesh ? 1U : 0U);
+        vertex.pVertexAttributeDescriptions = attributes.data();
         VkPipelineInputAssemblyStateCreateInfo assembly{};
         assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -417,6 +426,9 @@ void VulkanDirectionalShadowMap::shutdown() {
     if (impl_->meshPipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, impl_->meshPipeline, nullptr);
     }
+    if (impl_->instancedMeshPipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, impl_->instancedMeshPipeline, nullptr);
+    }
     if (impl_->boxPipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, impl_->boxPipeline, nullptr);
     }
@@ -465,6 +477,10 @@ bool VulkanDirectionalShadowMap::prepare(std::uint32_t slot, const RenderFrameIn
     }
     if (!impl_->coreReady) {
         return false;
+    }
+    if (frame.gpuDrivenMeshes && frame.gpuMeshMultiDraw && !impl_->attemptedMeshInstances) {
+        impl_->attemptedMeshInstances = true;
+        (void)impl_->createPipeline(true, impl_->instancedMeshPipeline, true);
     }
     if (impl_->resolution != settings.resolution) {
         if (impl_->failedResolution == settings.resolution) {
@@ -527,6 +543,19 @@ void VulkanDirectionalShadowMap::bindMesh(VkCommandBuffer command, const detail:
                        &lightFromLocal);
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(command, 0, 1, &vertices, &offset);
+    vkCmdBindIndexBuffer(command, indices, 0, VK_INDEX_TYPE_UINT32);
+}
+
+bool VulkanDirectionalShadowMap::supportsMeshInstances() const {
+    return impl_->instancedMeshPipeline != VK_NULL_HANDLE;
+}
+
+void VulkanDirectionalShadowMap::bindMeshInstances(VkCommandBuffer command, VkBuffer vertices, VkBuffer indices,
+                                                    VkBuffer instances) {
+    impl_->bindCasterPipeline(command, impl_->instancedMeshPipeline);
+    const VkBuffer buffers[]{vertices, instances};
+    const VkDeviceSize offsets[2]{};
+    vkCmdBindVertexBuffers(command, 0, 2, buffers, offsets);
     vkCmdBindIndexBuffer(command, indices, 0, VK_INDEX_TYPE_UINT32);
 }
 

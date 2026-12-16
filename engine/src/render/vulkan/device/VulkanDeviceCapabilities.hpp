@@ -32,6 +32,7 @@ struct PhysicalDeviceSelection final {
 };
 
 [[nodiscard]] bool hasInstanceExtension(std::string_view name);
+[[nodiscard]] bool hasDeviceExtension(VkPhysicalDevice device, std::string_view name);
 [[nodiscard]] std::string rayTracingFeatureSummary(VkPhysicalDevice device);
 [[nodiscard]] SwapchainSupport querySwapchainSupport(VkPhysicalDevice device, VkSurfaceKHR surface);
 

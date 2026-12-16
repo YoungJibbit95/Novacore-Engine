@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "mesh_hiz.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -19,22 +21,25 @@ struct IndexedCommand {
 
 layout(std430, set = 0, binding = 0) readonly buffer InputBatch {
     uvec4 dispatchAndCount;
+    uvec2 runStarts[256]; // Two 32-lane masks per 64-candidate workgroup.
     Candidate candidates[];
 };
 
 layout(std430, set = 0, binding = 1) writeonly buffer Commands {
-    IndexedCommand commands[];
+    IndexedCommand commands[16384];
+    uint drawCounts[];
 };
 
 layout(std430, set = 0, binding = 2) writeonly buffer Diagnostics {
-    uint rejectedIndices[];
+    uvec2 rejections[]; // rejected index count, HiZ rejection
 };
-layout(push_constant) uniform Settings { uint profile; };
+layout(push_constant) uniform Settings { uint flags; };
+shared uint visibleMask[2];
 
 // Vulkan clip volume, including the asymmetric 0 <= Z <= W test. Work in
 // local space so a rotated, mirrored or non-uniformly scaled box stays tight.
 bool outside(Candidate p) {
-    if (p.draw.w == 0u) return false;
+    if ((p.draw.w & 1u) == 0u) return false;
     mat4 rows = transpose(p.clip);
     vec4 scale = max(max(abs(rows[0]), abs(rows[1])), max(abs(rows[2]), abs(rows[3])));
     // Cover cancellation on the far plane and fused multiply-add differences.
@@ -48,13 +53,54 @@ bool outside(Candidate p) {
     return false;
 }
 
+uint throughBit(uint lane) {
+    return 0xffffffffu >> (31u - (lane & 31u));
+}
+
+uint populationThrough(uvec2 mask, uint lane) {
+    return lane < 32u ? bitCount(mask.x & throughBit(lane)) :
+        bitCount(mask.x) + bitCount(mask.y & throughBit(lane));
+}
+
 void main() {
     uint id = gl_GlobalInvocationID.x;
-    if (id >= dispatchAndCount.w) return;
-    Candidate p = candidates[id];
-    bool rejected = outside(p);
-    // Keep source order and each primitive's descriptor, geometry and push
-    // constants. Only the GPU decides which individual draws execute.
-    commands[id] = IndexedCommand(p.draw.y, rejected ? 0u : 1u, p.draw.x, 0, p.draw.z);
-    if (profile != 0u) rejectedIndices[id] = rejected ? p.draw.y : 0u;
+    uint lane = gl_LocalInvocationID.x;
+    bool inRange = id < dispatchAndCount.w;
+    bool visible = false;
+    IndexedCommand draw;
+    if (inRange) {
+        Candidate p = candidates[id];
+        bool clipped = outside(p);
+        bool occluded = !clipped && (p.draw.w & 2u) != 0u && meshHiZOccluded(p.clip, p.center, p.extent);
+        visible = !clipped && !occluded;
+        draw = IndexedCommand(p.draw.y, visible ? 1u : 0u, p.draw.x, 0, p.draw.z);
+        if ((flags & 1u) != 0u) rejections[id] = uvec2(visible ? 0u : p.draw.y, occluded ? 1u : 0u);
+    }
+
+    if ((flags & 2u) == 0u) {
+        if (inRange) commands[id] = draw;
+        return;
+    }
+
+    // Atomics publish membership only. Destination indices depend on original
+    // lane order, even when execution interleaves waves or rejects whole runs.
+    if (lane < 2u) visibleMask[lane] = 0u;
+    barrier();
+    if (visible) atomicOr(visibleMask[lane / 32u], 1u << (lane & 31u));
+    barrier();
+    if (!inRange) return;
+
+    uvec2 starts = runStarts[gl_WorkGroupID.x];
+    uint hi = lane < 32u ? 0u : starts.y & throughBit(lane);
+    uint lo = lane < 32u ? starts.x & throughBit(lane) : starts.x;
+    uint startLane = hi != 0u ? 32u + uint(findMSB(hi)) : uint(findMSB(lo | 1u));
+    uint base = id - lane + startLane;
+    uvec2 mask = uvec2(visibleMask[0], visibleMask[1]);
+    uint preceding = startLane == 0u ? 0u : populationThrough(mask, startLane - 1u);
+    uint rank = populationThrough(mask, lane) - preceding;
+    if (visible) commands[base + rank - 1u] = draw;
+    uint nextLane = (lane + 1u) & 63u;
+    bool last = lane == 63u || id + 1u == dispatchAndCount.w ||
+        (starts[nextLane / 32u] & (1u << (nextLane & 31u))) != 0u;
+    if (last) drawCounts[base] = rank;
 }

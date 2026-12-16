@@ -1,9 +1,10 @@
 #pragma once
-#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../../CameraMath.hpp"
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../../visibility/GeometryLod.hpp"
 #include "../../resources/mesh/GpuMeshResources.hpp"
 #include <vulkan/vulkan.h>
+#endif
 #include <cmath>
 
 namespace novacore::render::detail::mesh_draw {
@@ -72,9 +73,35 @@ namespace novacore::render::detail::mesh_draw {
 }
 
 [[nodiscard]] inline Mat4 modelMatrixForMesh(const RenderMesh3D& mesh) {
+    // Both mesh passes validate rotation and scale before calling. For upright
+    // geometry each TRS matrix element has at most one nonzero product.
+    if (mesh.pitchDegrees == 0.0F && mesh.rollDegrees == 0.0F && finiteVec3(mesh.position)) {
+        Mat4 result{};
+        if (mesh.yawDegrees == 0.0F) {
+            result.at(0, 0) = mesh.scale.x;
+            result.at(2, 2) = mesh.scale.z;
+        } else {
+            const float yaw = renderDegreesToRadians(mesh.yawDegrees);
+            const float s = std::sin(yaw), c = std::cos(yaw);
+            // Preserve multiply()'s positive zero after a product underflows,
+            // including on targets that contract multiply-add operations.
+            const auto canonicalZero = [](float value) { return value == 0.0F ? 0.0F : value; };
+            result.at(0, 0) = canonicalZero(c * mesh.scale.x);
+            result.at(2, 0) = canonicalZero(-s * mesh.scale.x);
+            result.at(0, 2) = canonicalZero(s * mesh.scale.z);
+            result.at(2, 2) = canonicalZero(c * mesh.scale.z);
+        }
+        result.at(1, 1) = mesh.scale.y;
+        result.at(0, 3) = 0.0F + mesh.position.x;
+        result.at(1, 3) = 0.0F + mesh.position.y;
+        result.at(2, 3) = 0.0F + mesh.position.z;
+        result.at(3, 3) = 1.0F;
+        return result;
+    }
     return multiply(translation(mesh.position), multiply(meshRotation(mesh), scale(mesh.scale)));
 }
 
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 [[nodiscard]] inline detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
     const GpuMeshAsset& asset, const Mat4& model, std::size_t slot, VkExtent2D extent,
     const Mat4* cameraClip, float& pixelsAtOneMeter) {
@@ -95,6 +122,6 @@ namespace novacore::render::detail::mesh_draw {
                                           pixelsAtOneMeter, cameraClip == nullptr);
 }
 
+#endif
 
 } // namespace novacore::render::detail::mesh_draw
-#endif

@@ -40,6 +40,11 @@ function(novacore_configure_shaders)
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/skin_mesh.comp"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_mesh.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_mesh_instanced.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_instanced.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_shadowed_instanced.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_instanced.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_textured_shadowed_instanced.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/shadow_box.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_shadowed.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_shadowed.frag"
@@ -59,18 +64,20 @@ function(novacore_configure_shaders)
     )
         get_filename_component(shader_name "${shader_source}" NAME)
         set(shader_output "${NOVACORE_SHADER_BINARY_DIR}/${shader_name}.spv")
-        set(history_dependencies "")
+        set(shader_dependencies "")
         if(shader_name STREQUAL "world_history.comp")
-            set(history_dependencies
+            set(shader_dependencies
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/reprojection.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/indirect.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/reflections.glsl")
+        elseif(shader_name STREQUAL "mesh_cull.comp")
+            set(shader_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/mesh_hiz.glsl")
         endif()
         add_custom_command(
             OUTPUT "${shader_output}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${NOVACORE_SHADER_BINARY_DIR}"
             COMMAND "${Vulkan_GLSLC_EXECUTABLE}" -O "${shader_source}" -o "${shader_output}"
-            DEPENDS "${shader_source}" ${history_dependencies}
+            DEPENDS "${shader_source}" ${shader_dependencies}
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/box_geometry.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_box_vert.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/world_mesh_vert.glsl"

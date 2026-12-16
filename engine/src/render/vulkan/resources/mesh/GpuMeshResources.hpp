@@ -68,6 +68,7 @@ struct GpuMeshPrimitive final {
     std::uint32_t indexCount = 0;
     int materialIndex = -1;
     bool dynamicVertices = false;
+    bool opaqueUnitBox = false;
     std::vector<math::Vec2> texcoords;
     std::vector<math::Vec2> texcoords1;
 

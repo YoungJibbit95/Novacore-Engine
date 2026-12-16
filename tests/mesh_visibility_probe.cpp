@@ -27,19 +27,22 @@ int main(int argc, char** argv) {
         !renderer.create(window, {.preferVulkan = true, .requireVulkan = true}) ||
         renderer.backendName() != "vulkan-world") return 2;
 
-    assets::GltfMeshData split, moving;
+    assets::GltfMeshData split, moving, repeated;
     addTriangle(split, 0);
     addTriangle(split, 1000);
     addTriangle(moving, 0);
+    addTriangle(repeated, 0);
     const auto scene = renderer.registerMeshResource("split", split);
     const auto actor = renderer.registerMeshResource("moving", moving, render::MeshResourceUsage::DynamicVertices);
-    if (!scene.isValid() || !actor.isValid()) return 3;
+    const auto triangle = renderer.registerMeshResource("repeated", repeated);
+    if (!scene.isValid() || !actor.isValid() || !triangle.isValid()) return 3;
     render::RenderFrameInfo frame;
     frame.camera3D.enabled = true;
     frame.camera3D.position = {};
     frame.camera3D.verticalFovDegrees = 60.0F;
     frame.gpuTimingEnabled = true;
     frame.gpuDrivenMeshes = gpu;
+    frame.gpuMeshMultiDraw = frame.gpuMeshCompaction = frame.gpuMeshHiZ = gpu;
     frame.worldMeshes.resize(3);
     auto& world = frame.worldMeshes[0];
     world.mesh = scene;
@@ -57,11 +60,29 @@ int main(int argc, char** argv) {
     overlay.castsShadow = false;
     overlay.color = {0.15F, 1, 0.2F, 1};
 
+    // Cross multiple compute workgroups with a partial tail. Alternating
+    // visible and hidden transforms expose a bad remap of firstInstance.
+    for (unsigned i = 0; i < 131; ++i) {
+        auto& copy = frame.worldMeshes.emplace_back();
+        copy.mesh = triangle;
+        const auto row = static_cast<float>(i / 3) / 44.0F;
+        copy.position = {(static_cast<float>(i % 3) - 1) * 5, (row - 0.5F) * 3, 10};
+        copy.scale = {0.4F, 0.16F, 1};
+        copy.color = {row, 0.8F, 1 - row, 1};
+        copy.castsShadow = false;
+    }
+
     unsigned unculledFrames = 0;
     unsigned culledFrames = 0;
+    bool occluded = false;
+    bool revealed = false;
     for (unsigned index = 0; index < 12; ++index) {
         frame.worldMeshFrustumCulling = index >= 2;
         frame.directionalShadows.enabled = index >= 4;
+        frame.worldBoxes.clear();
+        if (index >= 4 && index < 8) {
+            frame.worldBoxes.push_back({{0, 0, 5}, {1.5F, 1.5F, 0.1F}});
+        }
         moving.primitives[0].positions[2].x = 0.04F * static_cast<float>(index);
         if (!renderer.updateMeshResourceVertices(actor, moving)) return 4;
         renderer.beginFrame(frame);
@@ -70,6 +91,9 @@ int main(int argc, char** argv) {
         std::cout << "frame=" << stats.submittedFrames << " color=" << stats.lastGpuDrivenMeshDrawCount
                   << " shadow=" << stats.lastGpuDrivenShadowMeshDrawCount
                   << " completed=" << stats.completedGpuMeshFrame
+                  << " calls=" << stats.completedGpuMeshCalls
+                  << " compacted=" << stats.completedGpuMeshCompactedDraws
+                  << " hidden=" << stats.completedGpuMeshOcclusionRejects
                   << " rejected=" << stats.completedGpuMeshRejectedDraws
                   << " indices=" << stats.completedGpuMeshRejectedIndices << '\n';
         if (stats.pipelineCreateFailureCount || stats.submittedFrames != index + 1) return 5;
@@ -80,6 +104,15 @@ int main(int argc, char** argv) {
         }
         if (stats.completedGpuMeshFrame) {
             if (!gpu || stats.completedGpuMeshFrame >= stats.submittedFrames) return 9;
+            if (!stats.completedGpuMeshCalls ||
+                stats.completedGpuMeshCompactedDraws > stats.completedGpuMeshRejectedDraws ||
+                stats.completedGpuMeshOcclusionRejects > stats.completedGpuMeshRejectedDraws) return 14;
+            if (stats.completedGpuMeshFrame >= 5 && stats.completedGpuMeshFrame <= 8) {
+                occluded |= stats.completedGpuMeshOcclusionRejects > 0;
+            } else {
+                if (stats.completedGpuMeshOcclusionRejects) return 15;
+                revealed |= stats.completedGpuMeshFrame > 8;
+            }
             // Before shadows are enabled, only the static world layer can reject anything.
             if (stats.completedGpuMeshFrame <= 2) {
                 if (stats.completedGpuMeshRejectedIndices || stats.completedGpuMeshRejectedDraws) return 10;
@@ -90,7 +123,7 @@ int main(int argc, char** argv) {
             }
         }
     }
-    if (gpu && (unculledFrames != 2 || culledFrames != 2)) return 12;
+    if (gpu && (unculledFrames != 2 || culledFrames != 2 || !occluded || !revealed)) return 12;
     frame.gpuDrivenMeshes = false;
     for (unsigned i = 0; i < 4; ++i) {
         renderer.beginFrame(frame);
@@ -98,5 +131,7 @@ int main(int argc, char** argv) {
     }
     const auto retired = renderer.backendFrameStats();
     return retired.completedGpuMeshFrame || retired.completedGpuMeshRejectedIndices ||
-        retired.completedGpuMeshRejectedDraws || retired.lastGpuDrivenMeshDrawCount ? 13 : 0;
+        retired.completedGpuMeshRejectedDraws || retired.lastGpuDrivenMeshDrawCount ||
+        retired.completedGpuMeshCalls || retired.completedGpuMeshOcclusionRejects ||
+        retired.completedGpuMeshCompactedDraws ? 13 : 0;
 }

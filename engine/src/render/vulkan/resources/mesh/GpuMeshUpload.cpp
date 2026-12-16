@@ -3,6 +3,7 @@
 #include "../../../VulkanDiagnostics.hpp"
 #include "../../../GpuSkinningData.hpp"
 #include "../../../RenderMath.hpp"
+#include "../../passes/mesh/MeshHiZ.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
 #include "novacore/core/Log.hpp"
 
@@ -109,6 +110,7 @@ namespace { constexpr auto kMaxFramesInFlight = kDynamicMeshFrameCount; }
 
     outPrimitive.dynamicVertices = usage == MeshResourceUsage::DynamicVertices;
     if (!outPrimitive.dynamicVertices && opaque && source.skinIndex < 0) {
+        outPrimitive.opaqueUnitBox = isSolidUnitBox(source.positions, source.indices);
         outPrimitive.spatialIndexRanges = detail::buildSpatialIndexRanges(source.positions, source.indices, bounds);
     }
     outPrimitive.materialIndex = source.materialIndex;

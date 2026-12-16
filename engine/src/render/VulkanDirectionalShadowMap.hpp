@@ -23,6 +23,8 @@ class VulkanDirectionalShadowMap final {
     [[nodiscard]] std::uint32_t resolution() const;
     void begin(VkCommandBuffer command, std::uint32_t slot);
     void bindMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices, VkBuffer indices);
+    [[nodiscard]] bool supportsMeshInstances() const;
+    void bindMeshInstances(VkCommandBuffer command, VkBuffer vertices, VkBuffer indices, VkBuffer instances);
     void drawBox(VkCommandBuffer command, const RenderBox3D& box);
     void end(VkCommandBuffer command);
     void bindReceiver(VkCommandBuffer command, VkPipelineLayout layout, std::uint32_t slot, bool receives) const;

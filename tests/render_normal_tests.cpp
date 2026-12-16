@@ -1,4 +1,7 @@
 #include "../engine/src/render/MeshLighting.hpp"
+#include "../engine/src/render/vulkan/passes/mesh/MeshDrawMath.hpp"
+
+#include <bit>
 
 #include <algorithm>
 #include <array>
@@ -95,6 +98,39 @@ void testInverseTransposeInstanceNormals() {
             }
         }
     }
+}
+
+void testMeshTransformEquivalence() {
+    using namespace novacore::render::detail;
+    using namespace mesh_draw;
+    RenderMesh3D mesh{};
+    mesh.position = {-0.0F, 3.125F, -71.5F};
+    for (auto size : {Vec3{1, 1, 1}, Vec3{-2, 3, 0.125F}, Vec3{1.25F, -7, -0.003F},
+                      Vec3{-1.0e-37F, 2.0F, 1.0e37F}, Vec3{1.0e-37F, -2.0F, -1.0e37F}}) {
+        mesh.scale = size;
+        for (auto yaw : {-360.0F, -90.0F, -0.0F, 0.0F, 1.0e-8F, 37.25F, 90.0F, 180.0F,
+                         2791.125F, std::numeric_limits<float>::max()}) {
+            mesh.yawDegrees = yaw;
+            for (auto pitch : {-0.0F, 0.0F, 10.0F}) {
+                mesh.pitchDegrees = pitch;
+                for (auto roll : {-0.0F, 0.0F, -17.5F}) {
+                    mesh.rollDegrees = roll;
+                    const auto reference = multiply(translation(mesh.position), multiply(meshRotation(mesh), scale(size)));
+                    const auto actual = modelMatrixForMesh(mesh);
+                    using Bits = std::array<std::uint32_t, 16>;
+                    expect(std::bit_cast<Bits>(actual.value) == std::bit_cast<Bits>(reference.value),
+                           "model transform matches full matrix multiplication bit for bit");
+                }
+            }
+        }
+    }
+
+    mesh = {};
+    mesh.scale.x = std::numeric_limits<float>::denorm_min();
+    expect(!meshInverseScale(mesh) && !meshNormalTransform(mesh), "both passes reject an overflowing inverse scale");
+    mesh.scale.x = 1;
+    mesh.rollDegrees = std::numeric_limits<float>::quiet_NaN();
+    expect(!meshInverseScale(mesh) && !meshNormalTransform(mesh), "both passes reject nonfinite rotations");
 }
 
 void testRotationLightingAndBakedVertices() {
@@ -226,6 +262,7 @@ void testBoundedPushPacking() {
 
 int main() {
     testInverseTransposeInstanceNormals();
+    testMeshTransformEquivalence();
     testRotationLightingAndBakedVertices();
     testBoundedPushPacking();
     testMeshLayerLighting();

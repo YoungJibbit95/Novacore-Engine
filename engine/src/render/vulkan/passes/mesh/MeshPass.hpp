@@ -7,10 +7,13 @@
 namespace novacore::render::detail {
 class VulkanDeviceContext;
 class GpuMeshDraws;
+class MeshInstanceStream;
+struct MeshHiZPacket;
 
 struct MeshPassPipeline {
     VkPipeline pipeline;
     VkPipelineLayout layout;
+    VkPipeline instanced{};
 };
 struct MeshPassPipelines {
     MeshPassPipeline base, shadowed, textured, texturedShadowed, environment, environmentShadowed;
@@ -29,6 +32,8 @@ struct MeshPassResources {
     const VulkanMaterialTextures& textures;
     const VulkanDirectionalShadowMap& shadows;
     GpuMeshDraws* indirect{};
+    MeshInstanceStream* instances{};
+    MeshHiZPacket* hiZ{};
 };
 struct MaterialDrawCounts {
     std::size_t textured = 0;

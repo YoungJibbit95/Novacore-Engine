@@ -62,7 +62,8 @@ enum class FullscreenPass { Sky, Bloom, Fxaa, Gtao, HdrResolve };
     VkPipelineLayout& outputLayout, VkPipeline& outputPipeline, bool instanced = false);
 [[nodiscard]] bool createWorldLinePipeline(PipelineBuildTarget build, VkPipelineLayout& worldLinePipelineLayout, VkPipeline& worldLinePipeline);
 [[nodiscard]] bool createWorldMeshPipeline(PipelineBuildTarget build, bool shadowed, bool textured, bool environment,
-    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline);
+    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline,
+    bool instanced = false);
 [[nodiscard]] bool createUiRectPipeline(PipelineBuildTarget build, VkPipelineLayout& uiRectPipelineLayout, VkPipeline& uiRectPipeline);
 [[nodiscard]] bool createUiLinePipeline(PipelineBuildTarget build, VkPipelineLayout& uiLinePipelineLayout, VkPipeline& uiLinePipeline);
 

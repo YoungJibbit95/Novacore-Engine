@@ -90,12 +90,12 @@ struct QueueFamilySelection final {
     return std::ranges::any_of(extensions, [name](const auto& extension) { return name == extension.extensionName; });
 }
 
-[[nodiscard]] bool hasRequiredDeviceExtensions(VkPhysicalDevice device) {
-    const auto extensions = deviceExtensions(device);
-    return extensions && advertises(*extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-}
-
 } // namespace
+
+bool hasDeviceExtension(VkPhysicalDevice device, std::string_view name) {
+    const auto extensions = deviceExtensions(device);
+    return extensions && advertises(*extensions, name);
+}
 
 std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
     const auto extensions = deviceExtensions(device);
@@ -177,7 +177,7 @@ std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
         vkGetPhysicalDeviceProperties(candidate, &properties);
 
         const auto queues = findQueueFamilies(candidate, surface);
-        const bool extensionsOk = hasRequiredDeviceExtensions(candidate);
+        const bool extensionsOk = hasDeviceExtension(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         const auto swapSupport = extensionsOk ? querySwapchainSupport(candidate, surface) : SwapchainSupport{};
         if (!queues.complete() || !extensionsOk || !swapSupport.usable()) {
             continue;
