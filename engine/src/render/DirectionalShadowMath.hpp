@@ -130,12 +130,12 @@ directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float d
 // transform, preserving the existing 128-byte instance push block.
 struct DirectionalShadowUniforms final {
     std::array<float, 16> lightViewProjection{};
-    std::array<float, 4> cameraRight{};
+    std::array<float, 4> cameraRight{}; // xyz ray basis, w world metres per shadow texel
     std::array<float, 4> cameraDown{};
     std::array<float, 4> cameraForward{};
     std::array<float, 4> cameraPositionDistance{};
     std::array<float, 4> parameters{}; // receiver depth bias, normal bias, texel size, enabled
-    std::array<float, 4> towardSun{};
+    std::array<float, 4> towardSun{}; // xyz light direction, w penumbra texels per unit of light depth
 };
 static_assert(sizeof(DirectionalShadowUniforms) == 160);
 static_assert(offsetof(DirectionalShadowUniforms, cameraRight) == 64);
@@ -147,16 +147,23 @@ static_assert(offsetof(DirectionalShadowUniforms, towardSun) == 144);
 
 [[nodiscard]] inline DirectionalShadowUniforms
 directionalShadowUniforms(const DirectionalShadowCamera& light, const RenderCamera3D& camera, std::uint32_t width,
-                          std::uint32_t height, float depthBias, float normalBias, bool enabled) {
+                          std::uint32_t height, float depthBias, float normalBias, bool enabled,
+                          float sunAngularRadiusDegrees = 0.27F) {
     const auto rays = skyRayBasis(camera, width, height);
+    const auto angularRadius = std::isfinite(sunAngularRadiusDegrees)
+        ? std::clamp(sunAngularRadiusDegrees, 0.05F, 12.0F) : 0.27F;
+    // Convert blocker/receiver separation in normalized light depth to penumbra
+    // radius in shadow texels for the solar disk used by the sky pass.
+    const float penumbraScale = 4.0F * light.radius * std::tan(renderDegreesToRadians(angularRadius))
+        / light.texelWorldSize;
     return {
         light.viewProjection.value,
-        {rays.right.x, rays.right.y, rays.right.z, 0},
+        {rays.right.x, rays.right.y, rays.right.z, light.texelWorldSize},
         {rays.down.x, rays.down.y, rays.down.z, 0},
         {rays.forward.x, rays.forward.y, rays.forward.z, 0},
         {camera.position.x, camera.position.y, camera.position.z, light.receiverDistance},
         {depthBias, normalBias, light.texelWorldSize / (2.0F * light.radius), enabled ? 1.0F : 0.0F},
-        {light.towardSun.x, light.towardSun.y, light.towardSun.z, 0},
+        {light.towardSun.x, light.towardSun.y, light.towardSun.z, penumbraScale},
     };
 }
 

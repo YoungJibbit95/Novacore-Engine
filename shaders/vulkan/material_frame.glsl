@@ -20,6 +20,7 @@ layout(set = 1, binding = 0, std140) uniform MaterialFrame {
 } material_frame;
 
 vec3 materialWorldPosition(vec4 camera_clip) {
+    camera_clip.xy -= 2.0 * vec2(material_frame.right.w, material_frame.down.w) * camera_clip.w;
     return material_frame.eye.xyz + material_frame.right.xyz * camera_clip.x
         + material_frame.down.xyz * camera_clip.y + material_frame.forward.xyz * camera_clip.w;
 }

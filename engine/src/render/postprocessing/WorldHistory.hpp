@@ -10,7 +10,7 @@ struct WorldHistoryParams final {
     Mat4 previousClipFromView{};
     std::array<float, 4> projection{}; // ray scales and near/far
     std::array<float, 4> sampling{};   // jitter in UV, valid history weight, frame sequence
-    std::array<float, 4> lighting{};   // reflected, indirect
+    std::array<float, 4> lighting{};   // reflected, indirect, stationary projection
 };
 static_assert(sizeof(WorldHistoryParams) == 112);
 
@@ -61,6 +61,14 @@ inline WorldHistoryParams historyParams(const RenderFrameInfo& frame, const Worl
                        (y[phase] - 4.5F) / (9.0F * static_cast<float>(std::max(1U, height))),
                        reusable ? 0.9F : 0.0F, static_cast<float>(phase)};
     if (!reusable) return params;
+
+    // At rest every subpixel sample belongs to the same output pixel.
+    // Avoid resampling the accumulated color at a different jitter on every
+    // frame. Any change to the view or projection resumes depth reprojection.
+    params.lighting[2] = (camera.position - old.position).lengthSquared() == 0 &&
+        camera.yawDegrees == old.yawDegrees && camera.pitchDegrees == old.pitchDegrees &&
+        camera.rollDegrees == old.rollDegrees && camera.verticalFovDegrees == old.verticalFovDegrees &&
+        camera.nearPlane == old.nearPlane && camera.farPlane == old.farPlane ? 1.0F : 0.0F;
 
     Mat4 world = identity();
     const std::array columns{axes.right, axes.up * -1.0F, axes.forward, camera.position};

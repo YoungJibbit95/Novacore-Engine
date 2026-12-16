@@ -104,12 +104,12 @@ namespace novacore::render::detail::mesh_draw {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 [[nodiscard]] inline detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
     const GpuMeshAsset& asset, const Mat4& model, std::size_t slot, VkExtent2D extent,
-    const Mat4* cameraClip, float& pixelsAtOneMeter) {
+    const Mat4* cameraClip, float& pixelsAtOneMeter, VkExtent2D displayExtent = {}) {
     const bool nominal = mesh.geometryLodHeightMeters > 0.0F;
     const bool fromBounds = mesh.geometryLodFromBounds && asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(slot);
     if (!asset.hasIndexLods || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
     if (!nominal && cameraClip) {
-        return geometryLodForScreenBounds(asset.cameraBounds[slot], *cameraClip, extent.width, extent.height);
+        return geometryLodForScreenBounds(asset.cameraBounds[slot], *cameraClip, displayExtent.width, displayExtent.height);
     }
     if (pixelsAtOneMeter == 0.0F) {
         const auto projection = detail::cameraProjection(camera, extent.width, extent.height);

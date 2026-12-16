@@ -21,6 +21,8 @@ int main(int argc, char** argv) {
     frame.camera3D.position = {};
     frame.camera3D.verticalFovDegrees = 60.0F;
     frame.directionalShadows.enabled = true;
+    // The box behind the eye can cast onto visible receivers in this direction.
+    frame.lighting.sunDirection = {0, 0.2F, -1};
     frame.worldBoxFrustumCulling = !reference;
     frame.gpuDrivenWorldBoxes = indirect;
     frame.worldBoxes = {

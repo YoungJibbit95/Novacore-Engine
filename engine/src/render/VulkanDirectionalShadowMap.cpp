@@ -218,8 +218,8 @@ struct VulkanDirectionalShadowMap::Impl final {
         info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
         info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
         info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-        info.compareEnable = VK_TRUE;
-        info.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        // The receiver filters raw blocker depths from the existing depth image.
+        info.compareEnable = VK_FALSE;
         info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
         return vkCreateSampler(device, &info, nullptr, &sampler) == VK_SUCCESS;
     }
@@ -264,7 +264,8 @@ struct VulkanDirectionalShadowMap::Impl final {
         raster.lineWidth = 1.0F;
         raster.depthBiasEnable = VK_TRUE;
         raster.depthBiasConstantFactor = 1.25F;
-        raster.depthBiasSlopeFactor = 1.75F;
+        // Per-texel receiver plane correction handles most of the slope.
+        raster.depthBiasSlopeFactor = 0.65F;
         VkPipelineMultisampleStateCreateInfo samples{};
         samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -506,7 +507,8 @@ bool VulkanDirectionalShadowMap::prepare(std::uint32_t slot, const RenderFrameIn
     }
     impl_->light = *light;
     auto constants = detail::directionalShadowUniforms(*light, frame.camera3D, extent.width, extent.height,
-                                                       settings.depthBias, settings.normalBias, true);
+                                                       settings.depthBias, settings.normalBias, true,
+                                                       frame.sky.sunAngularRadiusDegrees);
     auto* mapped = static_cast<std::byte*>(impl_->slots[slot].mapped);
     std::memcpy(mapped, &constants, sizeof(constants));
     constants.parameters[3] = 0;

@@ -74,6 +74,7 @@ void testJitter() {
         const auto params = historyParams(frame, previous, width, height, sequence);
         const std::array jitter{params.sampling[0], params.sampling[1]};
         expect(params.sampling[3] == static_cast<float>(sequence), "phase indexes each jitter sample");
+        expect(params.lighting[2] == 1, "stationary projection accumulates at the pixel center");
         sum[0] += jitter[0];
         sum[1] += jitter[1];
         expect(std::abs(jitter[0]) * width < 0.5F && std::abs(jitter[1]) * height < 0.5F,
@@ -142,9 +143,19 @@ void testFlagsAndHistoryRejection() {
     expect(historyParams(frame, {}, width, height, 1).sampling[2] == 0.0F, "first frame has no reusable history");
 
     frame.resetTemporalHistory = true;
+    expect(historyParams(frame, valid, width, height, 1).lighting[2] == 0, "reset invalidates stationary coverage");
     expect(historyParams(frame, valid, width, height, 1).sampling[2] == 0.0F, "explicit reset discards history");
     frame.resetTemporalHistory = false;
     auto old = valid;
+    old.camera.position.x += 0.00001F;
+    expect(historyParams(frame, old, width, height, 1).lighting[2] == 0, "small translations require reprojection");
+    old = valid;
+    old.camera.rollDegrees = 0.001F;
+    expect(historyParams(frame, old, width, height, 1).lighting[2] == 0, "roll requires reprojection");
+    old = valid;
+    old.camera.nearPlane *= 2;
+    expect(historyParams(frame, old, width, height, 1).lighting[2] == 0, "projection changes require reprojection");
+    old = valid;
     old.camera.position.x += 2.0F;
     expect(historyParams(frame, old, width, height, 1).sampling[2] == 0.0F, "translation cut discards history");
     old = valid;
