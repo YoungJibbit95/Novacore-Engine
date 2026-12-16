@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <tuple>
 #include <utility>
 
 namespace novacore::physics {
@@ -55,6 +56,12 @@ void appendContact(CharacterResolveResult& result, CharacterContact contact) {
     contact.normal = normalizeOrZero(contact.normal);
     for (auto& existing : result.contacts) {
         if (existing.colliderId == contact.colliderId && existing.role == contact.role) {
+            // A single collider (including world_bounds) can constrain more than
+            // one axis. Merge repeat sweeps only on the same slide plane.
+            if (contact.role == CharacterContactRole::Sweep &&
+                !equivalentPlane(existing.normal, contact.normal)) {
+                continue;
+            }
             if (contact.distance <= existing.distance || contact.penetrationDepth >= existing.penetrationDepth) {
                 existing = std::move(contact);
             }
@@ -70,22 +77,8 @@ void finalizeContacts(CharacterResolveResult& result) {
         result.contacts.begin(),
         result.contacts.end(),
         [](const CharacterContact& lhs, const CharacterContact& rhs) {
-            if (lhs.role != rhs.role) {
-                return lhs.role < rhs.role;
-            }
-            if (lhs.colliderId != rhs.colliderId) {
-                return lhs.colliderId < rhs.colliderId;
-            }
-            if (std::abs(lhs.fraction - rhs.fraction) > 0.00001F) {
-                return lhs.fraction < rhs.fraction;
-            }
-            if (std::abs(lhs.normal.x - rhs.normal.x) > 0.00001F) {
-                return lhs.normal.x < rhs.normal.x;
-            }
-            if (std::abs(lhs.normal.y - rhs.normal.y) > 0.00001F) {
-                return lhs.normal.y < rhs.normal.y;
-            }
-            return lhs.normal.z < rhs.normal.z;
+            return std::tie(lhs.role, lhs.colliderId, lhs.fraction, lhs.normal.x, lhs.normal.y, lhs.normal.z) <
+                   std::tie(rhs.role, rhs.colliderId, rhs.fraction, rhs.normal.x, rhs.normal.y, rhs.normal.z);
         });
 
     result.blockingContactCount = 0;

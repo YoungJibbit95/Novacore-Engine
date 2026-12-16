@@ -1,5 +1,21 @@
 # Recovery progress
 
+## Physics · Stable character sweep contacts · 16 December 2026
+
+MOV27-PHYS advances PHY-P01a on cb0e209. CharacterSweepHits owns narrow
+phase and the early contact window. CharacterSweeps retains stepping and
+clipping. The private split leaves the public SDK unchanged. The earliest
+fraction now anchors all simultaneous contacts. World corners retain both
+sweep planes even when the collider ID is shared. Corrected contacts can
+change hashes, so run prediction and authority against the same revision.
+
+The focused GCC run reproduced 15 failed checks before the fix. All six
+permutations at two spacings and both world-boundary planes passed after
+it. The 18 existing KCC_TRACE lines matched across extraction and fix.
+The standalone Windows MSVC Debug build without SDL, Vulkan or sandbox
+passed 32/32. Before advancing either consumer pin, verify Nemisis movement
+replay, collision and authoritative match tests on this candidate.
+
 ## Assets · Attributed glTF records · 15 December 2026
 
 AST08 extends the glTF metadata validator from #161 (daeef38) for
