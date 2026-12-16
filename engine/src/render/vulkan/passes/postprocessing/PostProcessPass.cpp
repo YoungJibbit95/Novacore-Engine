@@ -18,6 +18,7 @@ void PostProcessPass::destroy(VkDevice device) {
     fxaa_.destroy(device);
     bloom_.destroy(device);
     lastFxaa_ = false;
+    lastBlur_ = false;
 }
 
 void PostProcessPass::prepare(VulkanDeviceContext& context, PipelineBuildTarget build,
@@ -39,29 +40,32 @@ void PostProcessPass::prepare(VulkanDeviceContext& context, PipelineBuildTarget 
         }
         filter.attempted = true;
     };
-    if (plan.fxaa) ensure.template operator()<FullscreenPass::Fxaa>(fxaa_);
+    if (plan.fxaa || plan.backdropBlur > 0) ensure.template operator()<FullscreenPass::Fxaa>(fxaa_);
     if (plan.bloom > 0) ensure.template operator()<FullscreenPass::Bloom>(bloom_);
 }
 
 void PostProcessPass::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage scene, VkRenderPass hudPass,
     VkRenderPassBeginInfo& begin, const RenderFrameInfo& frame) {
     const auto plan = postProcessPlan(frame);
-    lastFxaa_ = plan.fxaa && fxaa_.pipeline;
+    // Blur and FXAA share the same native-sized scene capture and fullscreen draw.
+    const bool nativeFilter = (plan.fxaa || plan.backdropBlur > 0) && fxaa_.pipeline;
+    lastBlur_ = nativeFilter && plan.backdropBlur > 0;
+    lastFxaa_ = nativeFilter && plan.fxaa && !lastBlur_;
     const bool bloom = plan.bloom > 0 && bloom_.pipeline;
-    if (!lastFxaa_ && !bloom) return;
+    if (!nativeFilter && !bloom) return;
 
     vkCmdEndRenderPass(cmd);
     // Both samples derive from the unfiltered scene. Each capture returns the
     // source in color attachment layout. Only the first starts in present.
-    if (lastFxaa_) fxaa_.source.capture(cmd, slot, scene, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-    if (bloom) bloom_.source.capture(cmd, slot, scene, lastFxaa_ ?
+    if (nativeFilter) fxaa_.source.capture(cmd, slot, scene, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    if (bloom) bloom_.source.capture(cmd, slot, scene, nativeFilter ?
         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
     begin.renderPass = hudPass;
     begin.clearValueCount = 0;
     begin.pClearValues = nullptr;
     vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    if (lastFxaa_) fxaa_.source.composite(cmd, slot, fxaa_.pipeline, fxaa_.layout, 0, 0);
+    if (nativeFilter) fxaa_.source.composite(cmd, slot, fxaa_.pipeline, fxaa_.layout, plan.backdropBlur, 0);
     if (bloom) bloom_.source.composite(cmd, slot, bloom_.pipeline, bloom_.layout, plan.bloom, plan.threshold);
 }
 

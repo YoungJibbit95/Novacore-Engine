@@ -3,7 +3,7 @@
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 outColor;
 layout(set = 0, binding = 0) uniform sampler2D scene;
-layout(push_constant) uniform Sampling { float displayEncoded; float reserved; } settings;
+layout(push_constant) uniform Sampling { float displayEncoded; float backdropBlur; } settings;
 
 // Contrast decisions use perceptual brightness even on sRGB swapchains,
 // where the sampler has already linearized our scene. Filter in sampler space.
@@ -16,8 +16,30 @@ vec3 sampleAt(vec2 offset) {
     return textureLod(scene, uv + offset, 0.0).rgb;
 }
 
+// Five bilinear samples per axis group the taps of a nine-pixel Gaussian.
+// Normalize in scene space so constant surfaces retain their brightness.
+vec3 blurBackdrop(vec2 texel) {
+    const float coord[5] = float[](-3.230769, -1.384615, 0.0, 1.384615, 3.230769);
+    const float weight[5] = float[](0.07027027, 0.31621622, 0.22702702, 0.31621622, 0.07027027);
+    float radius = settings.backdropBlur * clamp(1.65 / (texel.y * 1080.0), 0.75, 4.0);
+    vec3 sum = vec3(0);
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 5; ++x) {
+            vec3 c = sampleAt(texel * radius * vec2(coord[x], coord[y]));
+            // Full-resolution UNORM copies contain display-encoded color.
+            if (settings.displayEncoded > 0.5) c *= c;
+            sum += weight[x] * weight[y] * c;
+        }
+    }
+    return settings.displayEncoded > 0.5 ? sqrt(sum) : sum;
+}
+
 void main() {
     vec2 texel = 1.0 / vec2(textureSize(scene, 0));
+    if (settings.backdropBlur > 0.0) {
+        outColor = vec4(blurBackdrop(texel), 1.0);
+        return;
+    }
     vec4 center = textureLod(scene, uv, 0.0);
     float mid = luma(center.rgb);
     vec3 a = sampleAt(-texel);

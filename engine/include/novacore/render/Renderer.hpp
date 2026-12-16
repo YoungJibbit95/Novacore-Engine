@@ -202,6 +202,7 @@ struct RenderBackendFrameStats final {
     std::size_t completedGpuMeshCalls = 0;
     std::size_t completedGpuMeshCompactedDraws = 0;
     std::size_t completedGpuMeshOcclusionRejects = 0;
+    bool menuBackdropBlurActive = false;
 };
 
 struct MeshResourceView final {
@@ -211,12 +212,19 @@ struct MeshResourceView final {
     MeshResourceUsage usage = MeshResourceUsage::Static;
 };
 
+#define NOVACORE_RENDER_HAS_UI_SURFACES 1
+// Normalized across the rectangle. Glow fades from the center to the
+// inscribed ellipse. Gradients interpolate both RGB and alpha.
+enum class UiSurface : std::uint32_t { Flat, HorizontalGradient, VerticalGradient, Glow };
+
 struct DebugRect final {
     float x = 0.0F;
     float y = 0.0F;
     float width = 0.0F;
     float height = 0.0F;
     std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+    UiSurface surface = UiSurface::Flat;
+    std::array<float, 4> endColor{};
 };
 
 struct DebugLine final {
@@ -502,6 +510,9 @@ struct RenderFrameInfo final {
     bool gpuMeshMultiDraw = false;
     bool gpuMeshCompaction = false;
     bool gpuMeshHiZ = false;
+    // Gaussian scene blur before overlays on readable Vulkan swapchains.
+    // 0 disables the filter, 1 selects its full radius.
+    float menuBackdropBlur = 0.0F;
 };
 
 class Renderer final {

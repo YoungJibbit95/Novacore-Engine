@@ -130,6 +130,13 @@ void testPostProcessPlan() {
     frame.camera3D.enabled = true;
     auto plan = detail::postProcessPlan(frame);
     expect(!plan.fxaa && plan.bloom == 0 && plan.gtao == 0, "no implicit world processing");
+    expect(plan.backdropBlur == 0, "backdrop sampling is opt-in");
+    frame.menuBackdropBlur = std::numeric_limits<float>::quiet_NaN();
+    expect(detail::postProcessPlan(frame).backdropBlur == 0, "invalid blur is ignored");
+    frame.menuBackdropBlur = -0.5F;
+    expect(detail::postProcessPlan(frame).backdropBlur == 0, "negative blur is disabled");
+    frame.menuBackdropBlur = 2.0F;
+    expect(detail::postProcessPlan(frame).backdropBlur == 1, "blur is bounded and independent of FXAA");
     frame.antiAliasing = RenderAntiAliasing::Fxaa;
     frame.gtaoStrength = std::numeric_limits<float>::infinity();
     expect(detail::postProcessPlan(frame).gtao == 0, "invalid AO is disabled");
@@ -150,7 +157,8 @@ void testPostProcessPlan() {
                       RenderDebugView::Metallic, RenderDebugView::Occlusion}) {
         frame.debugView = view;
         plan = detail::postProcessPlan(frame);
-        expect(!plan.fxaa && plan.bloom == 0 && plan.gtao == 0, "inspection colour remains unchanged");
+        expect(!plan.fxaa && plan.bloom == 0 && plan.gtao == 0 && plan.backdropBlur == 0,
+               "inspection colour remains unchanged");
     }
     frame.debugView = RenderDebugView::Lit;
     frame.camera3D.enabled = false;
