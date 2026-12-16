@@ -10,7 +10,7 @@ layout(push_constant) uniform Reprojection {
     mat4 previousClipFromView;
     vec4 projection; // horizontal and vertical view slopes, near, far
     vec4 sampling;   // jitter in UV, history weight or zero, sample phase
-    vec4 lighting;   // screen reflection and diffuse bounce strengths
+    vec4 lighting;   // reflection, diffuse bounce, stationary projection
 } frame;
 
 float viewDepth(float raw) {
@@ -60,8 +60,13 @@ void main() {
             if (frame.lighting.x > 0.0)
                 result += frame.lighting.x * localReflection(uv, texel, p, normal, source.a, source.rgb);
         }
-        if (frame.sampling.z > 0.0) result = resolveHistory(pixel, uv, texel, p, result);
+        if (frame.sampling.z > 0.0 && frame.lighting.z == 0.0)
+            result = resolveHistory(pixel, uv, texel, p, result);
     }
-    float storedDepth = reusable && z < 65000.0 ? z : 0.0;
+    bool sky = raw >= 1.0 && source.a >= 0.0;
+    // A sky sample may cover the same pixel as foliage when jitter changes.
+    // It must never pass the positive-depth match while the camera moves.
+    float storedDepth = sky ? -1.0 : (reusable && z < 65000.0 ? z : 0.0);
+    if (frame.lighting.z > 0.0 && storedDepth != 0.0) result = resolveStationary(pixel, result, storedDepth);
     imageStore(nextScene, pixel, vec4(clamp(result, 0.0, 65000.0), storedDepth));
 }

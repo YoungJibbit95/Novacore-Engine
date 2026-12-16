@@ -946,8 +946,9 @@ void testProjectedMeshLod() {
         return multiply(cameraViewProjection(camera, 2560, 1440), model);
     };
     expect(geometryLodForScreenBounds(local, clipAt(100, 0), 2560, 1440) == Full &&
-           geometryLodForScreenBounds(local, clipAt(100, 24), 2560, 1440) == Medium &&
-           geometryLodForScreenBounds(local, clipAt(100, 45), 2560, 1440) == Far,
+           geometryLodForScreenBounds(local, clipAt(100, 24), 2560, 1440) == Full &&
+           geometryLodForScreenBounds(local, clipAt(100, 33), 2560, 1440) == Medium &&
+           geometryLodForScreenBounds(local, clipAt(100, 60), 2560, 1440) == Far,
            "mirrored, offset authored mesh selects all tiers around its transformed center");
     expect(geometryLodForScreenBounds({}, clipAt(100, 45), 2560, 1440) == Full &&
            geometryLodForShadowBounds(local, model, {1,-2,1}, {100,-4,24}, 720) == Medium,
@@ -968,6 +969,26 @@ void testProjectedMeshLod() {
            geometryLodForScreenBounds(beam, clipAt(100, 45), 0, 1440) == Full &&
            geometryLodForScreenBounds(beam, invalidClip, 2560, 1440) == Full,
            "bounds crossing the eye plane and invalid projection inputs retain full detail");
+    const CameraBounds smallProp{{0,2,0}, {0.25F,0.12F,0.20F}, true};
+    expect(geometryLodForScreenBounds(smallProp, clipAt(100, 5.1F), 1920, 1080) == Full &&
+           geometryLodForScreenBounds(smallProp, clipAt(100, 5.3F), 1920, 1080) == Medium &&
+           geometryLodForScreenBounds(smallProp, clipAt(100, 8.0F), 1920, 1080) == Far &&
+           geometryLodForScreenBounds(smallProp, clipAt(100, -5.0F), 1920, 1080) == Far,
+           "small props retain detail within five metres of view depth, then simplify and skip the near tier behind the eye");
+    novacore::render::RenderCamera3D offsetCamera{};
+    offsetCamera.position = {80,-4,15};
+    offsetCamera.yawDegrees = 180.0F;
+    offsetCamera.verticalFovDegrees = 90.0F;
+    const auto fullClip = multiply(cameraViewProjection(offsetCamera, 1920, 1080), model);
+    auto scaledClip = multiply(cameraViewProjection(offsetCamera, 1536, 864), model);
+    // One subpixel translation in clip space matches temporal jitter.
+    for (std::size_t column = 0; column < 4; ++column) {
+        scaledClip.at(0,column) += 0.0002F * scaledClip.at(3,column);
+        scaledClip.at(1,column) -= 0.0003F * scaledClip.at(3,column);
+    }
+    expect(geometryLodForScreenBounds(sign, fullClip, 1920, 1080) == Medium &&
+           geometryLodForScreenBounds(sign, scaledClip, 1920, 1080) == Medium,
+           "internal resolution scaling and temporal jitter preserve tiers at the edge for the same display coverage");
     expect(geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, false) == Full &&
            geometryLodForCoverage({0, 0, 4}, 1.8F, 720.0F, true) == Full,
            "close actors keep full detail in both passes");

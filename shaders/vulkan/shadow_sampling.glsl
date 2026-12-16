@@ -1,23 +1,46 @@
-layout(set = 0, binding = 1) uniform sampler2DShadow directional_shadow;
+layout(set = 0, binding = 1) uniform sampler2D directional_shadow;
 
-float shadowPcf3x3(vec2 uv, float reference) {
-    float texel_size = shadow.parameters.z;
-    vec2 texel_position = uv / texel_size - 0.5;
-    vec2 fraction = fract(texel_position);
-    vec2 complement = 1.0 - fraction;
-    vec2 lower = floor(texel_position) * texel_size;
-    vec2 upper = lower + 2.0 * texel_size;
-    // Blend adjacent 3x3 box filters. Each axis has weights (1-f, 1, 1, f).
-    // Each gather reads a disjoint 2x2 quadrant in order (0,1), (1,1), (1,0), (0,0).
-    vec4 lower_left = textureGather(directional_shadow, lower, reference);
-    vec4 lower_right = textureGather(directional_shadow, vec2(upper.x, lower.y), reference);
-    vec4 upper_left = textureGather(directional_shadow, vec2(lower.x, upper.y), reference);
-    vec4 upper_right = textureGather(directional_shadow, upper, reference);
-    float visible = dot(lower_left, vec4(complement.x, 1.0, complement.y, complement.x * complement.y))
-        + dot(lower_right, vec4(1.0, fraction.x, fraction.x * complement.y, complement.y))
-        + dot(upper_left, vec4(complement.x * fraction.y, fraction.y, 1.0, complement.x))
-        + dot(upper_right, vec4(fraction.y, fraction.x * fraction.y, fraction.x, 1.0));
-    return visible * (1.0 / 9.0);
+// Each gather covers a 2x2 quadrant in order (0,1), (1,1), (1,0), (0,0).
+// The plane of the receiver gives the comparison depth at each texel center.
+vec4 blockerGap(vec2 uv, vec4 receiver_depth) {
+    return max(receiver_depth - textureGather(directional_shadow, uv, 0), vec4(0.0));
+}
+
+float filteredShadow(vec2 uv, float reference, vec2 gradient) {
+    float texel = shadow.parameters.z;
+    vec2 p = uv / texel - 0.5;
+    vec2 f = fract(p);
+    vec2 d = 1.0 - f;
+    vec2 lower = floor(p) * texel;
+    vec2 upper = lower + 2.0 * texel;
+    float origin = reference - dot(f + 1.0, gradient);
+    vec4 depths = origin + vec4(gradient.y, gradient.x + gradient.y, gradient.x, 0);
+    vec4 g00 = blockerGap(lower, depths);
+    vec4 g10 = blockerGap(vec2(upper.x, lower.y), depths + 2.0 * gradient.x);
+    vec4 g01 = blockerGap(vec2(lower.x, upper.y), depths + 2.0 * gradient.y);
+    vec4 g11 = blockerGap(upper, depths + 2.0 * (gradient.x + gradient.y));
+
+    // A fully lit neighborhood needs no blocker-size or filter arithmetic.
+    if (all(equal(g00 + g10 + g01 + g11, vec4(0.0)))) {
+        return 1.0;
+    }
+    vec4 occupied00 = sign(g00), occupied10 = sign(g10);
+    vec4 occupied01 = sign(g01), occupied11 = sign(g11);
+    vec4 w00 = vec4(d.x, 1, d.y, d.x*d.y);
+    vec4 w10 = vec4(1, f.x, f.x*d.y, d.y);
+    vec4 w01 = vec4(d.x*f.y, f.y, 1, d.x);
+    vec4 w11 = vec4(f.y, f.x*f.y, f.x, 1);
+    float blocked = dot(w00, occupied00) + dot(w10, occupied10)
+                  + dot(w01, occupied01) + dot(w11, occupied11);
+    float broad = blocked * (1.0 / 9.0);
+    // Mean blocker separation determines solar penumbra size. Both kernels
+    // vary continuously with subtexel motion. Bound the widest footprint to
+    // the same four gathers even for a very distant blocker.
+    float gap_sum = dot(w00, g00) + dot(w10, g10) + dot(w01, g01) + dot(w11, g11);
+    float radius = gap_sum * shadow.toward_sun.w / max(blocked, 0.001);
+    float contact = mix(mix(occupied00.y, occupied10.x, f.x),
+                        mix(occupied01.z, occupied11.w, f.x), f.y);
+    return 1.0 - mix(contact, broad, smoothstep(0.0, 1.5, radius));
 }
 
 float directionalVisibility(vec3 world_position, vec3 world_normal) {
@@ -34,8 +57,16 @@ float directionalVisibility(vec3 world_position, vec3 world_normal) {
         return 1.0;
     }
     vec2 uv = position.xy * 0.5 + 0.5;
-    float slope = 1.0 - max(dot(normalize(world_normal), shadow.toward_sun.xyz), 0.0);
+    vec3 n = normalize(world_normal);
+    float incidence = dot(n, shadow.toward_sun.xyz);
+    float slope = 1.0 - max(incidence, 0.0);
     float reference = position.z - shadow.parameters.x - shadow.parameters.y * slope;
     float edge_fade = smoothstep(0.8, 1.0, normalized_distance);
-    return mix(shadowPcf3x3(uv, reference), 1.0, edge_fade);
+    // Project the tangent plane into light space. The XY projection spans
+    // 2R while normalized depth spans 4R. Clamp grazing incidence where
+    // interpolated normals give an unreliable estimate of the depth slope.
+    vec2 gradient = (mat3(shadow.light_view_projection) * n).xy
+        * (0.25 * shadow.camera_right.w / max(abs(incidence), 0.25))
+        * (incidence < 0.0 ? -1.0 : 1.0);
+    return mix(filteredShadow(uv, reference, gradient), 1.0, edge_fade);
 }

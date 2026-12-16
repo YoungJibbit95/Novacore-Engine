@@ -5,6 +5,7 @@
 #include "../mesh/MeshInstanceStream.hpp"
 #include "../mesh/MeshInstanceBatch.hpp"
 #include "../../../MeshLighting.hpp"
+#include "../../../visibility/ShadowReceiverVolume.hpp"
 namespace novacore::render::detail {
 using mesh_draw::modelMatrixForMesh;
 using mesh_draw::geometryLodForMesh;
@@ -22,10 +23,13 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
         return;
     }
     const auto& lightFromWorld = directionalShadowMap.lightCamera().viewProjection;
+    const ShadowReceiverVolume receivers(frame.camera3D, extent.width, extent.height,
+                                         directionalShadowMap.lightCamera());
     deviceContext.beginDebugRegion(command, "Directional Shadow Depth", {0.40F, 0.36F, 0.18F, 1.0F});
     directionalShadowMap.begin(command, currentFrame);
     for (const auto& box : frame.worldBoxes) {
-        if (!box.castsShadow || !detail::shadowCasterBoxVisible(lightFromWorld, box.center, box.halfExtents)) {
+        if (!box.castsShadow || !detail::shadowCasterBoxVisible(lightFromWorld, box.center, box.halfExtents) ||
+            (frame.worldBoxFrustumCulling && !receivers.intersects(worldBoxCameraBounds(box.center, box.halfExtents)))) {
             continue;
         }
         directionalShadowMap.drawBox(command, box);
@@ -46,11 +50,12 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
         const auto model = modelMatrixForMesh(mesh);
         const auto lightFromLocal = detail::multiply(lightFromWorld, model);
         const auto& asset = uploaded->second;
-        // Coarse rejection limits command recording for distant assets. It
-        // uses the light volume only and never trusts a bind-pose bound.
+        // Never use a bind-pose bound for an animated caster.
         const auto& bounds = asset.cameraBounds[currentFrame];
-        if (indirect && !asset.hasGpuPose(currentFrame) && bounds.valid &&
-            !detail::shadowCasterBoxVisible(lightFromLocal, bounds.center, bounds.extent)) continue;
+        if (bounds.valid && !asset.hasGpuPose(currentFrame)) {
+            if (indirect && !detail::shadowCasterBoxVisible(lightFromLocal, bounds.center, bounds.extent)) continue;
+            if (frame.worldMeshFrustumCulling && !receivers.intersects(worldCameraBounds(bounds, model))) continue;
+        }
         const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
         const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
         const auto lod = geometryLodForMesh(mesh, frame.camera3D, asset, model, currentFrame, extent,

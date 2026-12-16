@@ -16,6 +16,7 @@ public:
     WorldHistoryPass& operator=(const WorldHistoryPass&) = delete;
     void prepare(VulkanDeviceContext&, const VulkanRenderTargets&, PipelineBuildCounters&, const RenderFrameInfo&);
     [[nodiscard]] Mat4 projection(Mat4 original) const;
+    [[nodiscard]] std::array<float, 2> jitter() const { return temporal_ ? current_.jitter : std::array<float, 2>{}; }
     void record(VkCommandBuffer, const VulkanRenderTargets&, VkRenderPassBeginInfo world);
     void destroy(VkDevice);
     void report(RenderBackendFrameStats&) const;

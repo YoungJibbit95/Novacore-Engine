@@ -37,7 +37,7 @@ bool checkFrames(bool encode, bool environment, bool skyAvailable, bool textured
         detail::materialFrameOffset(RenderMeshLayer::World, true, stride) != 2 * stride) return false;
 
     std::vector<std::byte> bytes(3 * stride, std::byte{0xcd});
-    detail::writeMaterialFrame(bytes.data(), stride, frame, 1920, 1080, encode, environment, skyAvailable);
+    detail::writeMaterialFrame(bytes.data(), stride, frame, 1920, 1080, encode, environment, skyAvailable, {0.0002F, -0.0003F});
     std::array<detail::MaterialFrameUniforms, 3> layers;
     for (std::size_t i = 0; i < layers.size(); ++i) {
         const auto start = bytes.data() + i * stride;
@@ -50,7 +50,8 @@ bool checkFrames(bool encode, bool environment, bool skyAvailable, bool textured
     const std::array<float, 4> zero{};
     return world.parameters == expected && view.parameters == expected && panorama.parameters == expected &&
            world.eye == std::array<float, 4>{14, 2, -3, 0} && world.right != view.right &&
-           world.right == panorama.right && world.positionRadius[0] == std::array<float, 4>{8, 2, 1, 9} &&
+           world.right == panorama.right && world.right[3] == 0.0002F && world.down[3] == -0.0003F &&
+           view.right[3] == 0 && view.down[3] == 0 && world.positionRadius[0] == std::array<float, 4>{8, 2, 1, 9} &&
            world.positionRadius == view.positionRadius && world.pointRadiance == panorama.pointRadiance &&
            world.inspection[0] == static_cast<unsigned>(RenderDebugView::Metallic) && world.inspection[1] == 1 &&
            world.inspection == view.inspection && world.inspection == panorama.inspection &&
@@ -63,6 +64,16 @@ bool checkFrames(bool encode, bool environment, bool skyAvailable, bool textured
 } // namespace
 
 int main() {
+    std::array<detail::MaterialFrameUniforms, 3> layers{};
+    const auto bias = [&](unsigned height, std::array<float, 2> jitter) {
+        detail::writeMaterialFrame(reinterpret_cast<std::byte*>(layers.data()), sizeof(layers[0]), {},
+                                   1536, height, false, false, true, jitter, 1080);
+        return layers[0].forward[3];
+    };
+    const std::array jitter{0.0002F, -0.0003F};
+    if (bias(1080, jitter) != 0 || bias(864, {}) != 0 || bias(540, jitter) != -0.5F ||
+        bias(864, jitter) < -0.323F || bias(864, jitter) > -0.321F ||
+        layers[1].forward[3] != 0 || layers[2].forward[3] != 0) return 1;
     for (unsigned flags = 0; flags < 16; ++flags) {
         for (const auto alignment : {1U, 64U, 256U}) {
             if (!checkFrames(flags & 1, flags & 2, flags & 4, flags & 8, alignment)) {

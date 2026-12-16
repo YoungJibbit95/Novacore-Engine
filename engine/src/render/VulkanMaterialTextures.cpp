@@ -941,11 +941,12 @@ bool VulkanMaterialTextures::prepare(const RenderFrameInfo& frame, VkFormat outp
 }
 
 void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent,
-                                         VkFormat outputFormat, bool skyAvailable) {
+                                         VkFormat outputFormat, bool skyAvailable, std::array<float, 2> worldJitter,
+                                         std::uint32_t outputHeight) {
     const bool encode = outputFormat != VK_FORMAT_B8G8R8A8_SRGB && outputFormat != VK_FORMAT_R8G8B8A8_SRGB;
     auto* destination = static_cast<std::byte*>(impl_->frames[slot]->mapped);
     detail::writeMaterialFrame(destination, impl_->cameraStride, frame, extent.width, extent.height,
-                               encode, impl_->environmentPrepared, skyAvailable);
+                               encode, impl_->environmentPrepared, skyAvailable, worldJitter, outputHeight);
 }
 
 std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(

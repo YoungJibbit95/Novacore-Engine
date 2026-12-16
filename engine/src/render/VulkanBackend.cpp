@@ -429,7 +429,8 @@ struct VulkanBackend::Impl final {
                                                                 skyPipeline != VK_NULL_HANDLE);
         if (frame.camera3D.enabled) {
             materialTextureOwner.updateFrame(currentFrame, frame, renderTargets.worldExtent(), swapchainResources.format(),
-                                             skyPipeline != VK_NULL_HANDLE);
+                                             skyPipeline != VK_NULL_HANDLE, worldHistory.jitter(),
+                                             swapchainResources.extent().height);
         }
         materialTexturesReady = false;
         materialDraws = {};
@@ -583,8 +584,8 @@ struct VulkanBackend::Impl final {
             {worldMeshTexturedShadowedPipeline, worldMeshTexturedShadowedPipelineLayout, variants.get(true, true, false)},
             {worldMeshEnvironmentPipeline, worldMeshEnvironmentPipelineLayout, variants.get(false, true, true)},
             {worldMeshEnvironmentShadowedPipeline, worldMeshEnvironmentShadowedPipelineLayout, variants.get(true, true, true)}};
-        const detail::MeshPassInputs meshInputs{frame, renderTargets.worldExtent(), currentFrame, frameSerial,
-            directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
+        const detail::MeshPassInputs meshInputs{frame, renderTargets.worldExtent(), swapchainResources.extent(),
+            currentFrame, frameSerial, directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
         const detail::MeshPassResources meshResources{
             meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes, instances, hiZ};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
@@ -1004,11 +1005,11 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         }
         impl_->meshStore.processDynamicMeshUpdates(impl_->currentFrame);
         impl_->prepareDirectionalShadows(frame);
+        impl_->worldHistory.prepare(impl_->deviceContext, impl_->renderTargets, impl_->pipelineBuildCounters, frame);
         impl_->prepareMaterialTextures(frame);
         impl_->prepareMeshInstances(frame);
         impl_->gtao.prepare(impl_->deviceContext, impl_->renderTargets, impl_->swapchainResources,
                              impl_->pipelineBuildCounters, frame);
-        impl_->worldHistory.prepare(impl_->deviceContext, impl_->renderTargets, impl_->pipelineBuildCounters, frame);
         impl_->postProcess.prepare(impl_->deviceContext, impl_->displayBuildTarget(), impl_->renderTargets,
             impl_->swapchainResources.format(), impl_->swapchainResources.readableSceneColor(), kMaxFramesInFlight, frame);
         (void)impl_->uiRenderer.prepare(frame.ui, impl_->currentFrame, impl_->commandPool, impl_->deviceContext.graphicsQueue());

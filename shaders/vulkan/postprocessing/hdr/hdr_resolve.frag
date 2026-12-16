@@ -28,7 +28,19 @@ vec3 upscaleWorld(vec2 coords) {
     vec3 result = (center * middle.x * middle.y + row * middle.y + column * middle.x) / weight;
     // Negative lobes near the sun or emissive pixels can black out adjacent
     // texels. Bound the correction relative to the positive central sample.
-    return clamp(result, center * 0.82, center * 1.18);
+    result = clamp(result, center * 0.82, center * 1.18);
+    // Recover fine contrast after temporal accumulation and 0.8x rendering.
+    // Four cardinal samples bound the correction to the local dynamic range,
+    // avoiding bright/dark halos on silhouettes and HDR emissive surfaces.
+    vec2 texel = 1.0 / size;
+    vec3 l = textureLod(world, coords - vec2(texel.x, 0), 0.0).rgb;
+    vec3 r = textureLod(world, coords + vec2(texel.x, 0), 0.0).rgb;
+    vec3 t = textureLod(world, coords - vec2(0, texel.y), 0.0).rgb;
+    vec3 b = textureLod(world, coords + vec2(0, texel.y), 0.0).rgb;
+    vec3 localMin = min(center, min(min(l, r), min(t, b)));
+    vec3 localMax = max(center, max(max(l, r), max(t, b)));
+    vec3 correction = center - 0.25 * (l + r + t + b);
+    return clamp(result + 0.16 * correction, localMin, localMax);
 }
 
 void main() {
@@ -36,7 +48,11 @@ void main() {
         : texelFetch(world, ivec2(gl_FragCoord.xy), 0).rgb;
     color = clamp(color, vec3(0.0), vec3(65504.0));
     if ((settings.flags & 1u) == 0u) {
-        color = color / (color + vec3(1.0));
+        // A gentle toe separates shaded materials from midtones. The
+        // rational shoulder keeps sunlit stone bright and tends to white
+        // without clipping bright emissive surfaces at a finite exposure.
+        // Linear 0.18 -> 0.15, 1 -> 0.61, 4 -> 0.90. Debug views bypass it.
+        color = color * (1.46 * color + 0.37) / (color * (1.46 * color + 0.98) + 0.54);
     }
     if (settings.encodeSrgb != 0u) {
         color = mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,

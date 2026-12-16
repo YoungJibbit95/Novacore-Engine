@@ -11,10 +11,9 @@ namespace novacore::render::detail {
 
 enum class GeometryLod : std::uint8_t { Full, Medium, Far };
 
-[[nodiscard]] inline GeometryLod geometryLodForProjectedSize(float projectedSquared, float distanceSquared, bool shadow) {
+[[nodiscard]] inline GeometryLod geometryLodForProjectedSize(float projectedSquared, float distanceSquared,
+    float fullPixels, float mediumPixels) {
     if (!(projectedSquared > 0.0F && distanceSquared > 0.0F) || !std::isfinite(distanceSquared)) return GeometryLod::Full;
-    const float fullPixels = shadow ? 240.0F : 165.0F;
-    const float mediumPixels = shadow ? 115.0F : 80.0F;
     if (projectedSquared >= distanceSquared * fullPixels * fullPixels) return GeometryLod::Full;
     if (projectedSquared >= distanceSquared * mediumPixels * mediumPixels) return GeometryLod::Medium;
     return GeometryLod::Far;
@@ -25,23 +24,32 @@ enum class GeometryLod : std::uint8_t { Full, Medium, Far };
                                                         float pixelsAtOneMeter, bool shadow) {
     if (!(heightMeters > 0.0F && pixelsAtOneMeter > 0.0F)) return GeometryLod::Full;
     const float projectedHeight = heightMeters * pixelsAtOneMeter;
-    return geometryLodForProjectedSize(projectedHeight * projectedHeight, toCenter.lengthSquared(), shadow);
+    return geometryLodForProjectedSize(projectedHeight * projectedHeight, toCenter.lengthSquared(),
+                                       shadow ? 240.0F : 165.0F, shadow ? 115.0F : 80.0F);
 }
 
 // A radial sphere underestimates coverage near the edge of a wide view
 // and overestimates it along the length of a narrow prop. Bound both
 // projected spans directly in the same clip transform used for drawing.
 [[nodiscard]] inline GeometryLod geometryLodForScreenBounds(const CameraBounds& local, const Mat4& clip,
-    std::uint32_t width, std::uint32_t height) {
-    if (!local.valid || !width || !height) return GeometryLod::Full;
+    std::uint32_t displayWidth, std::uint32_t displayHeight) {
+    if (!local.valid || !displayWidth || !displayHeight) return GeometryLod::Full;
     const auto row = [&](int axis) { return math::Vec3{clip.at(axis,0), clip.at(axis,1), clip.at(axis,2)}; };
     const auto support = [&](math::Vec3 v) {
         return dotVec3({std::abs(v.x), std::abs(v.y), std::abs(v.z)}, local.extent);
     };
     const auto depthAxis = row(3);
     const float w = dotVec3(depthAxis, local.center) + clip.at(3,3);
-    const float nearest = w - support(depthAxis);
-    if (!(nearest > 0.0F)) return GeometryLod::Full;
+    const float depthExtent = support(depthAxis);
+    if (!std::isfinite(w) || !std::isfinite(depthExtent)) return GeometryLod::Full;
+    if (w + depthExtent <= 0.0F) return GeometryLod::Far;
+
+    // Protect small props and foliage through close approaches, measured
+    // from the front of the transformed bound. In the perspective clip
+    // matrix W is camera-space depth in metres. This includes eye crossings.
+    constexpr float fullDetailDepth = 5.0F;
+    const float nearest = w - depthExtent;
+    if (nearest <= fullDetailDepth) return GeometryLod::Full;
 
     // For center (x,w) and any box offset (dx,dw), the NDC offset is
     // (w*dx - x*dw) / (w*(w+dw)). Bound the numerator over the box and
@@ -51,12 +59,13 @@ enum class GeometryLod : std::uint8_t { Full, Medium, Far };
         const float center = dotVec3(direction, local.center) + clip.at(axis,3);
         return static_cast<float>(pixels) * support(direction * w - depthAxis * center);
     };
-    const float x = span(0, width);
-    const float y = span(1, height);
+    // Choose the same geometry when rendering below display resolution.
+    const float x = span(0, displayWidth);
+    const float y = span(1, displayHeight);
     if (!std::isfinite(x) || !std::isfinite(y)) return GeometryLod::Full;
     const float projected = std::max(x, y);
     const float denominator = w * nearest;
-    return geometryLodForProjectedSize(projected * projected, denominator * denominator, false);
+    return geometryLodForProjectedSize(projected * projected, denominator * denominator, 105.0F, 52.0F);
 }
 
 // Off-screen casters retain a rotation-independent scaled sphere.
@@ -69,7 +78,7 @@ enum class GeometryLod : std::uint8_t { Full, Medium, Far };
     const float distanceSquared = toCenter.lengthSquared();
     if (!std::isfinite(radiusSquared) || distanceSquared <= radiusSquared) return GeometryLod::Full;
     return geometryLodForProjectedSize(4.0F * radiusSquared * pixelsAtOneMeter * pixelsAtOneMeter,
-                                       distanceSquared, true);
+                                       distanceSquared, 240.0F, 115.0F);
 }
 
 } // namespace novacore::render::detail

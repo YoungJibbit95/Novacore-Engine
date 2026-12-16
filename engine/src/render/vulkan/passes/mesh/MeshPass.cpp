@@ -142,7 +142,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         const auto& worldVariant = meshPipeline(pipelines, prepared && inputs.skyEnvironmentPrepared, prepared, shadowed);
         const bool canBatchAsset = batchWorld && worldVariant.instanced;
         const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
-                                                    inputs.extent, &clip, lodPixelsAtOneMeter)
+                                                    inputs.extent, &clip, lodPixelsAtOneMeter, inputs.displayExtent)
                                : detail::GeometryLod::Full;
 
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {

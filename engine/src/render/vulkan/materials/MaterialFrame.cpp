@@ -52,9 +52,17 @@ void setMaterialFrameLights(MaterialFrameUniforms& frame, const RenderWorldLight
 
 void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const RenderFrameInfo& frame,
                         std::uint32_t width, std::uint32_t height, bool encode, bool environmentPrepared,
-                        bool skyAvailable) {
+                        bool skyAvailable, std::array<float, 2> worldJitter, std::uint32_t outputHeight) {
     // Frame slots are world, viewmodel and unfogged world (distant sky geometry).
     auto world = materialFrameUniforms(frame.camera3D, width, height, encode);
+    // World clip coordinates include temporal jitter. Viewmodel coordinates do not.
+    world.right[3] = worldJitter[0];
+    world.down[3] = worldJitter[1];
+    // Sample base color at the reconstructed resolution. Bound the bias
+    // at low render scales and leave normals and microfacet filtering alone.
+    if (height && height < outputHeight && worldJitter != std::array<float, 2>{}) {
+        world.forward[3] = std::max(-0.5F, std::log2(static_cast<float>(height) / static_cast<float>(outputHeight)));
+    }
     setMaterialFrameLights(world, frame.lighting);
     world.inspection[0] = static_cast<std::uint32_t>(frame.debugView);
     world.parameters[1] = environmentPrepared ? 1.0F : 0.0F;
@@ -78,6 +86,7 @@ void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const Rend
 
     const auto& sky = frame.sky;
     world.hemisphereSlope = {}; // The distant panorama supplies its own lighting.
+    world.forward[3] = 0;
     world.fogColorDensity[3] = 0;
     world.panorama = {std::isfinite(sky.panoramaSeconds) ? sky.panoramaSeconds : 0,
                       std::clamp(sky.panoramaFlow, 0.F, 1.F),

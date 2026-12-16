@@ -1,4 +1,5 @@
 #include "../engine/src/render/DirectionalShadowMath.hpp"
+#include "../engine/src/render/visibility/ShadowReceiverVolume.hpp"
 #include "../engine/src/render/SpatialIndexRanges.hpp"
 #include "../engine/src/render/vulkan/passes/shadows/ShadowCasterBindings.hpp"
 
@@ -100,6 +101,40 @@ void testBilinearShadowFilter() {
     expect(near(nearestStep, 1.0F / 3) && smoothStep <= 1.0F / (3 * 64) + 0.0001F,
            "fractional camera samples trade the one-texel stair step for continuous coverage");
     expect(near(minimum, 2.0F / 3), "a one-texel caster still reaches the original maximum shadow coverage");
+}
+
+void testReceiverPlaneAndSolarPenumbra() {
+    render::RenderCamera3D camera{};
+    constexpr float angularRadius = 0.52F;
+    const Vec3 normal{0, 1, 0};
+    for (unsigned resolution : {256U, 1024U, 2048U}) {
+        const auto light = detail::directionalShadowCamera({}, {-0.87F, 0.54F, -0.46F}, 35.0F, resolution);
+        if (!light) {
+            expect(false, "Aurelia directional projection is valid");
+            continue;
+        }
+        const auto constants = detail::directionalShadowUniforms(
+            *light, camera, 1536, 864, 0.00006F, 0.00022F, true, angularRadius);
+        const float texel = light->texelWorldSize;
+        expect(near(constants.cameraRight[3], texel), "receiver plane offset uses the rendered world texel");
+        const auto alongPlane = light->up
+            - light->towardSun * (detail::dotVec3(light->up, normal) / detail::dotVec3(light->towardSun, normal));
+        const auto origin = detail::transformAffinePoint(light->viewProjection, {});
+        const auto next = detail::transformAffinePoint(light->viewProjection, alongPlane * -texel);
+        const float gradientY = light->viewProjection.at(1, 1) * (0.25F * constants.cameraRight[3])
+            / detail::dotVec3(light->towardSun, normal);
+        expect(near(next.y - origin.y, 2.0F / resolution, 1e-6F)
+                && near(next.z - origin.z, gradientY, 1e-6F),
+               "receiver depth advances along the sloped projection by one texel with the Vulkan Y sign");
+        // A 0.52 degree disk subtends a ~9.08 cm radius at ten metres.
+        const float tenMetresOfDepth = 10.0F / (4.0F * light->radius);
+        expect(near(tenMetresOfDepth * constants.towardSun[3] * texel, 0.09076F, 0.00002F),
+               "solar penumbra width in metres is independent of shadow resolution");
+        const auto fallback = detail::directionalShadowUniforms(
+            *light, camera, 1536, 864, 0, 0, true, std::numeric_limits<float>::quiet_NaN());
+        expect(std::isfinite(fallback.towardSun[3]) && fallback.towardSun[3] > 0,
+               "invalid sun disk uses a finite penumbra scale");
+    }
 }
 
 void testSettingsAndInvalidInputs() {
@@ -343,6 +378,50 @@ void testDirectionalCasterIndexRanges() {
            "light-volume index trimming preserves off-camera casters and boundary-crossing triangles");
 }
 
+void testSweptShadowReceivers() {
+    render::RenderCamera3D eye{};
+    eye.enabled = true;
+    eye.position = {14, 1, -22};
+    eye.verticalFovDegrees = 74;
+    const auto overhead = *detail::directionalShadowCamera(eye.position, {0, 1, 0}, 35, 2048);
+    const detail::ShadowReceiverVolume cone(eye, 1920, 1080, overhead);
+    const auto forward = detail::cameraFrame(eye).forward;
+    detail::CameraBounds rear{eye.position - forward * 5, {1, 1, 1}, true};
+    expect(!cone.intersects(rear), "reject a caster behind the eye under overhead sunlight");
+    const auto rearSun = *detail::directionalShadowCamera(eye.position, forward * -1, 35, 2048);
+    expect(detail::ShadowReceiverVolume(eye, 1920, 1080, rearSun).intersects(rear),
+           "the same caster projects into view with sunlight from behind");
+    expect(detail::ShadowReceiverVolume(eye, 0, 0, overhead).intersects(rear), "empty viewport fails open");
+    rear.extent = {6, 6, 6};
+    expect(cone.intersects(rear), "a large bound straddling a plane stays visible");
+    rear.valid = false;
+    rear.extent = {};
+    expect(cone.intersects(rear), "uncertified bounds fail open");
+
+    eye.yawDegrees = 37;
+    eye.pitchDegrees = -18;
+    eye.rollDegrees = 15;
+    const auto basis = detail::cameraFrame(eye);
+    for (const auto width : {480U, 1920U}) for (const auto resolution : {256U, 512U, 2048U}) {
+        const auto scale = detail::cameraProjection(eye, width, 1080);
+        for (auto sun : {Vec3{-0.87F, 0.54F, -0.46F}, Vec3{0, 1, 0}, basis.forward,
+                         basis.forward * -1, basis.right, basis.up}) {
+            const auto light = *detail::directionalShadowCamera(eye.position, sun, 35, resolution);
+            const detail::ShadowReceiverVolume volume(eye, width, 1080, light);
+            for (float x : {-1.0F, 0.0F, 1.0F}) for (float y : {-1.0F, 0.0F, 1.0F}) {
+                const auto ray = detail::normalizedRenderDirection(basis.forward +
+                    basis.right * (x * scale.horizontalRayScale) + basis.up * (y * scale.verticalRayScale));
+                for (float depth : {0.01F, 12.0F, 35.0F}) for (float travel : {0.0F, 8.0F, 60.0F}) {
+                    const auto caster = eye.position + ray * depth + light.towardSun * travel;
+                    const auto tap = (light.right * x + light.up * y) * (2 * light.texelWorldSize);
+                    expect(volume.intersects({caster + tap, {}, true}),
+                           "keep filtered offscreen casters along every corner and fog ray");
+                }
+            }
+        }
+    }
+}
+
 void testShadowCasterPipelineBindings() {
     constexpr int first = 1, second = 2, box = 3, mesh = 4;
     using Bind = std::pair<int, int>;
@@ -383,6 +462,7 @@ void testShadowCasterPipelineBindings() {
 
 int main() {
     testBilinearShadowFilter();
+    testReceiverPlaneAndSolarPenumbra();
     testSettingsAndInvalidInputs();
     testWorldLightProjectionAndCoverage();
     testTexelStabilityAndConservativeCasterCulling();
@@ -390,6 +470,7 @@ int main() {
     testWorldReconstructionAndUniformContract();
     testInstanceBoundsAndIndependentOcclusion();
     testDirectionalCasterIndexRanges();
+    testSweptShadowReceivers();
     testShadowCasterPipelineBindings();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

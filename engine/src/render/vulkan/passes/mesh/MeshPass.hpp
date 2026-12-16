@@ -21,6 +21,7 @@ struct MeshPassPipelines {
 struct MeshPassInputs {
     const RenderFrameInfo& frame;
     VkExtent2D extent;
+    VkExtent2D displayExtent;
     std::uint32_t currentFrame;
     std::uint64_t frameSerial;
     bool directionalShadowsPrepared;

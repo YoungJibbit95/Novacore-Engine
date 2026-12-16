@@ -58,6 +58,6 @@ void setMaterialFrameLights(MaterialFrameUniforms& frame, const RenderWorldLight
 // Only shader-visible bytes are written. Alignment gaps belong to the caller.
 void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const RenderFrameInfo& frame,
                         std::uint32_t width, std::uint32_t height, bool encode, bool environmentPrepared,
-                        bool skyAvailable);
+                        bool skyAvailable, std::array<float, 2> worldJitter = {}, std::uint32_t outputHeight = 0);
 
 } // namespace novacore::render::detail

@@ -35,7 +35,8 @@ float fogShaftVisibility(vec3 direction, float start, float lengthInFog, float d
     for (int i = 0; i < fogShadowSamples; ++i) {
         float t = (float(i) + offset) / float(fogShadowSamples);
         vec3 p = first + t * delta;
-        vec4 visibility = textureGather(directional_shadow, p.xy * 0.5 + 0.5, p.z - shadow.parameters.x);
+        vec4 depths = textureGather(directional_shadow, p.xy * 0.5 + 0.5, 0);
+        vec4 visibility = step(vec4(p.z - shadow.parameters.x), depths);
         float occlusion = 1.0 - dot(visibility, vec4(0.25));
         float edge = 1.0 - smoothstep(0.8, 1.0, (start + t * covered) / radius);
         float weight = fogSampleWeight(t, densityChange * coverage, depth * coverage);
