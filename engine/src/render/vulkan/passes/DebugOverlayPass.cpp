@@ -85,6 +85,8 @@ void drawUiRect(VkCommandBuffer commandBuffer, VkExtent2D extent, VkPipelineLayo
     }
     auto constants = uiConstants(extent, {rect.x, rect.y, rect.width, rect.height}, rect.color);
     constants.glyphRows = glyphMask;
+    constants.endColor = rect.endColor;
+    constants.surface = static_cast<std::uint32_t>(rect.surface);
     vkCmdPushConstants(
         commandBuffer,
         layout,

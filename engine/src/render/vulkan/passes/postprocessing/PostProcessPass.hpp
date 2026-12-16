@@ -22,6 +22,7 @@ public:
     void record(VkCommandBuffer, std::uint32_t slot, VkImage scene, VkRenderPass hudPass,
                 VkRenderPassBeginInfo&, const RenderFrameInfo&);
     void destroy(VkDevice);
+    [[nodiscard]] bool backdropBlurActive() const { return lastBlur_; }
     [[nodiscard]] bool fxaaActive() const { return lastFxaa_; }
 
 private:
@@ -35,6 +36,7 @@ private:
     Filter bloom_;
     Filter fxaa_;
     bool lastFxaa_ = false;
+    bool lastBlur_ = false;
 };
 } // namespace novacore::render::detail
 #endif

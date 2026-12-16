@@ -58,6 +58,8 @@ struct UiPushConstants final {
     std::array<std::uint32_t, 2> glyphRows{};
     std::array<float, 4> rectOrLine{};
     std::array<float, 4> color{};
+    std::array<float, 4> endColor{};
+    std::uint32_t surface{};
 };
 
 struct VulkanMeshVertex final {
@@ -77,6 +79,7 @@ static_assert(offsetof(WorldMeshPushConstants, inverseScale) == 96);
 static_assert(offsetof(WorldMeshPushConstants, sunDirection) == 108);
 static_assert(offsetof(WorldMeshPushConstants, lightingMaterial) == 112);
 static_assert(sizeof(WorldLinePushConstants) <= 128, "World line push constants must stay under the Vulkan minimum limit");
+static_assert(offsetof(UiPushConstants, endColor) == 48 && offsetof(UiPushConstants, surface) == 64);
 static_assert(sizeof(UiPushConstants) <= 128, "UI push constants must stay under the Vulkan minimum limit");
 static_assert(offsetof(UiPushConstants, glyphRows) == 8 && offsetof(UiPushConstants, rectOrLine) == 16);
 

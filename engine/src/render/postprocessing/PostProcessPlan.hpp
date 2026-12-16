@@ -10,6 +10,7 @@ struct PostProcessPlan final {
     float bloom = 0.0F;
     float threshold = 0.0F;
     float gtao = 0.0F;
+    float backdropBlur = 0.0F;
 };
 
 // Resolve authored settings separately from device/format availability.
@@ -24,6 +25,9 @@ struct PostProcessPlan final {
     if (std::isfinite(frame.gtaoStrength) && std::isfinite(frame.camera3D.verticalFovDegrees) &&
         std::isfinite(frame.camera3D.nearPlane) && std::isfinite(frame.camera3D.farPlane)) {
         plan.gtao = std::clamp(frame.gtaoStrength, 0.0F, 1.0F);
+    }
+    if (std::isfinite(frame.menuBackdropBlur)) {
+        plan.backdropBlur = std::clamp(frame.menuBackdropBlur, 0.0F, 1.0F);
     }
     return plan;
 }

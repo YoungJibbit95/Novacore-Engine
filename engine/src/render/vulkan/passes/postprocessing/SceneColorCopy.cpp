@@ -153,7 +153,7 @@ void SceneColorCopy::composite(VkCommandBuffer cmd, std::uint32_t slot, VkPipeli
     const float cutoff = !displayEncoded_ ? threshold :
         threshold <= 0.0031308F ? 12.92F * threshold : 1.055F * std::pow(threshold, 1.0F / 2.4F) - 0.055F;
     const std::array params = fullResolution_
-        ? std::array{displayEncoded_ ? 1.0F : 0.0F, 0.0F}
+        ? std::array{displayEncoded_ ? 1.0F : 0.0F, intensity}
         : std::array{intensity, cutoff};
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(params), params.data());
     vkCmdDraw(cmd, 3, 1, 0, 0);

@@ -7,6 +7,7 @@ layout(push_constant) uniform UiPushConstants {
 } pc;
 
 layout(location = 0) out vec4 v_color;
+layout(location = 1) out vec2 glowCoord;
 
 void main() {
     vec2 pixel = gl_VertexIndex == 0 ? pc.line.xy : pc.line.zw;
@@ -16,4 +17,5 @@ void main() {
     );
     gl_Position = vec4(ndc, 0.0, 1.0);
     v_color = pc.color;
+    glowCoord = vec2(0);
 }

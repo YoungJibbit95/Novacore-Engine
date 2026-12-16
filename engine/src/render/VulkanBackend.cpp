@@ -1263,6 +1263,7 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.residentBlockCompressedImageCount = impl_->materialTextureOwner.residentBlockCompressedImageCount();
     stats.materialStreamDeferralCount = impl_->materialTextureOwner.streamDeferralCount();
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
+    stats.menuBackdropBlurActive = impl_->postProcess.backdropBlurActive();
     stats.fxaaSupported = impl_->fxaaSupported;
     stats.fxaaRequested = impl_->fxaaRequested;
     stats.linearHdrActive = impl_->renderTargets.linearHdr();

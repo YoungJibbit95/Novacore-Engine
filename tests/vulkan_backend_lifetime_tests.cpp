@@ -25,7 +25,8 @@ bool testEmptyMoves() {
     return !third.ready();
 }
 
-bool submitFrame(VulkanBackend& backend) {
+bool submitFrame(VulkanBackend& backend, novacore::platform::Window& window) {
+    novacore::platform::InputSystem input;
     novacore::render::RenderFrameInfo frame;
     frame.clearColor = clearColor;
     frame.camera3D.enabled = true;
@@ -34,18 +35,30 @@ bool submitFrame(VulkanBackend& backend) {
     frame.gtaoStrength = 0.6F;
     frame.worldBoxes.push_back({{0, 0, 3}, {0.5F, 0.5F, 0.5F}, {1, 1, 1, 1}});
     const auto before = backend.frameStats().submittedFrames;
+    window.pollEvents(input);
     backend.beginFrame(frame);
     backend.endFrame();
     const auto after = backend.frameStats();
     if (after.submittedFrames <= before || !after.fxaaRequested ||
         (after.fxaaActive && !after.fxaaSupported)) return false;
     if (std::getenv("NOVACORE_TEST_REQUIRE_GTAO") && !after.gtaoActive) return false;
+    frame.menuBackdropBlur = 0.8F;
+    frame.debugRects = {{35, 40, 100, 25, {0.4F, 0.8F, 0.1F, 0.9F}, novacore::render::UiSurface::Glow},
+        {35, 45, 80, 14, {0, 0.1F, 0, 1}, novacore::render::UiSurface::HorizontalGradient, {0.3F, 0.8F, 0.1F, 1}}};
+    window.pollEvents(input);
+    backend.beginFrame(frame);
+    backend.endFrame();
+    const auto menu = backend.frameStats();
+    if (menu.submittedFrames <= after.submittedFrames || menu.fxaaActive ||
+        (after.fxaaActive && !menu.menuBackdropBlurActive)) return false;
+    frame.menuBackdropBlur = 0;
     frame.gtaoStrength = 0;
     frame.antiAliasing = novacore::render::RenderAntiAliasing::Off;
+    window.pollEvents(input);
     backend.beginFrame(frame);
     backend.endFrame();
     const auto disabled = backend.frameStats();
-    return disabled.submittedFrames > after.submittedFrames &&
+    return disabled.submittedFrames > menu.submittedFrames && !disabled.menuBackdropBlurActive &&
         !disabled.fxaaRequested && !disabled.fxaaActive && !disabled.gtaoActive;
 }
 
@@ -57,11 +70,11 @@ bool testNativeLifetime() {
     }
     for (int cycle = 0; cycle < 3; ++cycle) {
         VulkanBackend original;
-        if (!original.create(window, {.clearColor = clearColor, .materialAnisotropy = 1}) || !submitFrame(original) ||
+        if (!original.create(window, {.clearColor = clearColor, .materialAnisotropy = 1}) || !submitFrame(original, window) ||
             original.frameStats().materialAnisotropyEnabled != 1.F) return false;
         VulkanBackend active(std::move(original));
         original.shutdown();
-        if (!active.ready() || !submitFrame(active)) return false;
+        if (!active.ready() || !submitFrame(active, window)) return false;
 
         // Replacing a live backend must retire its GPU children before destroying
         // its device. The empty source leaves a reusable, initialized CPU object.
@@ -69,7 +82,7 @@ bool testNativeLifetime() {
         active = std::move(empty);
         empty.shutdown();
         if (active.ready()) return false;
-        if (!active.create(window, {.clearColor = clearColor}) || !submitFrame(active)) return false;
+        if (!active.create(window, {.clearColor = clearColor}) || !submitFrame(active, window)) return false;
         const auto stats = active.frameStats();
         if (stats.materialAnisotropyEnabled != std::min(stats.materialAnisotropySupported, 4.F)) return false;
         active.shutdown();
