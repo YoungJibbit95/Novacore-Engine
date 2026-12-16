@@ -8,6 +8,16 @@ layout(location = 7) out vec2 v_uv1;
 #endif
 #include "material_frame.glsl"
 
+#ifdef MESH_INSTANCES
+layout(location = 4) in mat4 instance_world_view_projection;
+layout(location = 8) in vec4 instance_color;
+layout(location = 9) in vec4 instance_normal_rotation;
+layout(location = 10) in vec3 instance_inverse_scale;
+layout(location = 11) in uint instance_sun_direction;
+layout(location = 12) in uvec4 instance_lighting_material;
+layout(location = 13) in uint instance_reactive;
+#define MESH_FIELD(name) instance_ ## name
+#else
 layout(push_constant) uniform MeshPushConstants {
     mat4 world_view_projection;
     vec4 color;
@@ -16,6 +26,8 @@ layout(push_constant) uniform MeshPushConstants {
     uint sun_direction;
     uvec4 lighting_material;
 } pc;
+#define MESH_FIELD(name) pc.name
+#endif
 
 layout(location = 0) out vec4 v_color;
 layout(location = 1) out vec3 v_normal;
@@ -42,24 +54,28 @@ vec3 rotateNormal(vec4 rotation, vec3 value) {
 }
 
 void main() {
-    v_color = pc.color;
+    v_color = MESH_FIELD(color);
+#ifdef MESH_INSTANCES
+    v_dynamic = instance_reactive;
+#else
     v_dynamic = gl_InstanceIndex != 0 ? 1u : 0u;
+#endif
     // Inverse transpose of the render instance T*R*S. Imported/skinned vertex
     // normals already include their node transforms; apply the instance once.
-    vec3 scaled_normal = in_normal * pc.inverse_scale;
+    vec3 scaled_normal = in_normal * MESH_FIELD(inverse_scale);
     // Remove a common magnitude before squaring/rotating, avoiding overflow for
     // small finite instance scales without changing the normal's direction.
     float normal_scale = max(max(abs(scaled_normal.x), abs(scaled_normal.y)), abs(scaled_normal.z));
     scaled_normal = normal_scale > 0.0 ? scaled_normal / normal_scale : vec3(0.0, 1.0, 0.0);
-    v_normal = normalize(rotateNormal(pc.normal_rotation, scaled_normal));
+    v_normal = normalize(rotateNormal(MESH_FIELD(normal_rotation), scaled_normal));
     v_uv = in_texcoord;
 #ifdef MATERIAL_TEXTURES
     v_uv1 = in_texcoord1;
 #endif
-    vec2 ambient_fill = unpackUnorm2x16(pc.lighting_material.y);
-    v_light_direction_ambient = vec4(unpackDirection(pc.sun_direction), ambient_fill.x);
-    v_fill_direction_intensity = vec4(unpackDirection(pc.lighting_material.x), ambient_fill.y);
-    v_material_response = vec4(unpackUnorm2x16(pc.lighting_material.z), unpackUnorm2x16(pc.lighting_material.w));
-    gl_Position = pc.world_view_projection * vec4(in_position, 1.0);
+    vec2 ambient_fill = unpackUnorm2x16(MESH_FIELD(lighting_material).y);
+    v_light_direction_ambient = vec4(unpackDirection(MESH_FIELD(sun_direction)), ambient_fill.x);
+    v_fill_direction_intensity = vec4(unpackDirection(MESH_FIELD(lighting_material).x), ambient_fill.y);
+    v_material_response = vec4(unpackUnorm2x16(MESH_FIELD(lighting_material).z), unpackUnorm2x16(MESH_FIELD(lighting_material).w));
+    gl_Position = MESH_FIELD(world_view_projection) * vec4(in_position, 1.0);
     v_world_position = materialWorldPosition(gl_Position);
 }

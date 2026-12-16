@@ -3,6 +3,7 @@
 #include "vulkan/VulkanShaderInterfaces.hpp"
 #include "vulkan/VulkanObjectHandle.hpp"
 #include "vulkan/pipelines/VulkanPipelineBuilders.hpp"
+#include "vulkan/pipelines/MeshInstancePipelines.hpp"
 #include "vulkan/pipelines/SkinningPipeline.hpp"
 #include "vulkan/presentation/VulkanSwapchain.hpp"
 #include "vulkan/presentation/VulkanRenderTargets.hpp"
@@ -14,6 +15,8 @@
 #include "vulkan/passes/effects/AtmosphericParticlePass.hpp"
 #include "vulkan/passes/mesh/MeshPass.hpp"
 #include "vulkan/passes/mesh/GpuMeshDraws.hpp"
+#include "vulkan/passes/mesh/MeshHiZ.hpp"
+#include "vulkan/passes/mesh/MeshInstanceStream.hpp"
 #include "vulkan/passes/world/WorldBoxPass.hpp"
 #include "vulkan/passes/shadows/DirectionalShadowPass.hpp"
 #include "vulkan/passes/compute/SkinningPass.hpp"
@@ -161,6 +164,9 @@ struct VulkanBackend::Impl final {
     detail::WorldHistoryPass worldHistory;
     detail::GpuWorldBoxes gpuWorldBoxes;
     detail::GpuMeshDraws gpuMeshDraws;
+    detail::MeshInstancePipelines meshInstancePipelines;
+    detail::MeshInstanceStream meshInstances;
+    detail::MeshHiZPacket meshHiZ{};
     std::size_t lastGpuDrivenMeshDrawCount = 0;
     std::size_t lastGpuDrivenShadowMeshDrawCount = 0;
     std::size_t lastGpuDrivenWorldBoxCount = 0;
@@ -288,6 +294,12 @@ struct VulkanBackend::Impl final {
         return detail::createWorldBoxPipeline(pipelineBuildTarget(), shadowed, layouts, outputLayout, outputPipeline);
     }
 
+    [[nodiscard]] auto meshLayouts(bool shadowed, bool textured) {
+        return std::array{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
+                          textured ? materialTextureOwner.layout() : materialTextureOwner.frameLayout(),
+                          materialTextureOwner.environmentLayout()};
+    }
+
     [[nodiscard]] bool createWorldMeshPipeline(bool shadowed = false, bool textured = false, bool environment = false) {
         auto& outputLayout =
             environment ? (shadowed ? worldMeshEnvironmentShadowedPipelineLayout : worldMeshEnvironmentPipelineLayout) :
@@ -296,10 +308,19 @@ struct VulkanBackend::Impl final {
         auto& outputPipeline = environment ? (shadowed ? worldMeshEnvironmentShadowedPipeline : worldMeshEnvironmentPipeline) :
                                textured ? (shadowed ? worldMeshTexturedShadowedPipeline : worldMeshTexturedPipeline)
                                         : (shadowed ? worldMeshShadowedPipeline : worldMeshPipeline);
-        const std::array layouts{shadowed ? directionalShadowMap.receiverLayout() : materialTextureOwner.emptyLayout(),
-                                 textured ? materialTextureOwner.layout() : materialTextureOwner.frameLayout(),
-                                 materialTextureOwner.environmentLayout()};
-        return detail::createWorldMeshPipeline(pipelineBuildTarget(), shadowed, textured, environment, layouts, outputLayout, outputPipeline);
+        return detail::createWorldMeshPipeline(pipelineBuildTarget(), shadowed, textured, environment,
+            meshLayouts(shadowed, textured), outputLayout, outputPipeline);
+    }
+
+    void prepareMeshInstances(const RenderFrameInfo& frame) {
+        if (!frame.gpuDrivenMeshes || !frame.gpuMeshMultiDraw || !worldMeshPipeline ||
+            !frame.camera3D.enabled || frame.worldMeshes.empty()) return;
+        const bool shadows = directionalShadowsPrepared;
+        meshInstancePipelines.prepare(pipelineBuildTarget(), shadows, false, false, meshLayouts(shadows, false));
+        if (materialTexturesPrepared) {
+            meshInstancePipelines.prepare(pipelineBuildTarget(), shadows, true, skyEnvironmentPrepared,
+                                          meshLayouts(shadows, true));
+        }
     }
 
     [[nodiscard]] bool createCommandPoolAndBuffers() {
@@ -495,12 +516,14 @@ struct VulkanBackend::Impl final {
             meshStore.pendingSkinning(), currentFrame, lastGpuSkinningDispatchCount, lastGpuSkinnedVertexCount);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterSkinning);
         auto* indirectMeshes = frame.gpuDrivenMeshes && frame.camera3D.enabled && !frame.worldMeshes.empty() &&
-            gpuMeshDraws.begin(deviceContext, commandBuffer, currentFrame, frame.gpuTimingEnabled)
+            gpuMeshDraws.begin(deviceContext, commandBuffer, currentFrame, frame.gpuTimingEnabled, frame.gpuMeshCompaction)
             ? &gpuMeshDraws : nullptr;
+        auto* instances = indirectMeshes && frame.gpuMeshMultiDraw && meshInstances.begin(deviceContext, currentFrame)
+            ? &meshInstances : nullptr;
         detail::recordDirectionalShadows(deviceContext, commandBuffer, directionalShadowMap, meshStore.resources(),
             frame, renderTargets.worldExtent(), currentFrame, frameSerial, directionalShadowsPrepared,
             {directionalShadowsReady, lastDirectionalShadowCasterDrawCount, lastDirectionalShadowDynamicCasterDrawCount,
-             lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices}, indirectMeshes);
+             lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices}, indirectMeshes, instances);
         lastGpuDrivenShadowMeshDrawCount = indirectMeshes ? indirectMeshes->count() : 0;
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterShadow);
 
@@ -546,17 +569,24 @@ struct VulkanBackend::Impl final {
             }
         }
 
+        auto* hiZ = indirectMeshes && frame.gpuMeshHiZ && frame.worldMeshFrustumCulling ? &meshHiZ : nullptr;
+        if (hiZ) {
+            const auto extent = renderTargets.worldExtent();
+            detail::beginMeshHiZ(*hiZ, extent.width, extent.height);
+            if (lastWorldBoxDrawCount) detail::addMeshHiZWorldBoxes(*hiZ, worldViewProjection, frame.worldBoxes);
+        }
+        const auto& variants = meshInstancePipelines;
         const detail::MeshPassPipelines meshPipelines{
-            {worldMeshPipeline, worldMeshPipelineLayout},
-            {worldMeshShadowedPipeline, worldMeshShadowedPipelineLayout},
-            {worldMeshTexturedPipeline, worldMeshTexturedPipelineLayout},
-            {worldMeshTexturedShadowedPipeline, worldMeshTexturedShadowedPipelineLayout},
-            {worldMeshEnvironmentPipeline, worldMeshEnvironmentPipelineLayout},
-            {worldMeshEnvironmentShadowedPipeline, worldMeshEnvironmentShadowedPipelineLayout}};
+            {worldMeshPipeline, worldMeshPipelineLayout, variants.get(false, false, false)},
+            {worldMeshShadowedPipeline, worldMeshShadowedPipelineLayout, variants.get(true, false, false)},
+            {worldMeshTexturedPipeline, worldMeshTexturedPipelineLayout, variants.get(false, true, false)},
+            {worldMeshTexturedShadowedPipeline, worldMeshTexturedShadowedPipelineLayout, variants.get(true, true, false)},
+            {worldMeshEnvironmentPipeline, worldMeshEnvironmentPipelineLayout, variants.get(false, true, true)},
+            {worldMeshEnvironmentShadowedPipeline, worldMeshEnvironmentShadowedPipelineLayout, variants.get(true, true, true)}};
         const detail::MeshPassInputs meshInputs{frame, renderTargets.worldExtent(), currentFrame, frameSerial,
             directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
         const detail::MeshPassResources meshResources{
-            meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes};
+            meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes, instances, hiZ};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
             materialDraws, loggedInvalidMeshTransform, loggedTexturedViewModel};
 
@@ -589,6 +619,10 @@ struct VulkanBackend::Impl final {
         detail::recordViewModel(deviceContext, commandBuffer, meshInputs, meshPipelines, meshResources,
             meshDiagnostics, {contactShadowPipeline, contactShadowPipelineLayout});
         lastGpuDrivenMeshDrawCount = indirectMeshes ? indirectMeshes->count() - lastGpuDrivenShadowMeshDrawCount : 0;
+        if (hiZ) {
+            detail::finishMeshHiZ(*hiZ);
+            indirectMeshes->setHiZ(*hiZ);
+        }
         if (indirectMeshes) indirectMeshes->finish();
 
         if (worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
@@ -646,6 +680,8 @@ struct VulkanBackend::Impl final {
         gpuWorldBoxes.destroy(deviceContext);
         lastGpuDrivenMeshDrawCount = lastGpuDrivenShadowMeshDrawCount = 0;
         gpuMeshDraws.destroy(deviceContext);
+        meshInstances.destroy(deviceContext);
+        meshInstancePipelines.destroy(deviceContext.device());
         worldHistory.destroy(deviceContext.device());
         gtao.destroy(deviceContext.device());
         postProcess.destroy(deviceContext.device());
@@ -969,6 +1005,7 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         impl_->meshStore.processDynamicMeshUpdates(impl_->currentFrame);
         impl_->prepareDirectionalShadows(frame);
         impl_->prepareMaterialTextures(frame);
+        impl_->prepareMeshInstances(frame);
         impl_->gtao.prepare(impl_->deviceContext, impl_->renderTargets, impl_->swapchainResources,
                              impl_->pipelineBuildCounters, frame);
         impl_->worldHistory.prepare(impl_->deviceContext, impl_->renderTargets, impl_->pipelineBuildCounters, frame);
@@ -1237,6 +1274,9 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.completedGpuMeshFrame = meshResults.frame;
     stats.completedGpuMeshRejectedDraws = meshResults.rejectedDraws;
     stats.completedGpuMeshRejectedIndices = meshResults.rejectedIndices;
+    stats.completedGpuMeshCalls = meshResults.submittedCalls;
+    stats.completedGpuMeshCompactedDraws = meshResults.compactedDraws;
+    stats.completedGpuMeshOcclusionRejects = meshResults.occlusionRejectedDraws;
     impl_->worldHistory.report(stats);
     stats.gtaoActive = impl_->gtao.active();
     stats.fxaaActive = impl_->postProcess.fxaaActive();

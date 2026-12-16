@@ -17,6 +17,31 @@ static_assert(!meshBatchFits(kMeshCommandCapacity, 1));
 static_assert(!meshBatchFits(1, std::numeric_limits<std::size_t>::max()));
 static_assert(!meshBatchFits(std::numeric_limits<std::size_t>::max(), 1));
 
+constexpr bool compatibleSlices() {
+    // Two compatible runs meet at 63, then another change at 96. Split
+    // around group boundary 64 and respect a narrower device limit of 20.
+    MeshRunStarts starts{};
+    const auto emit = [&](std::uint32_t first, std::uint32_t remaining) {
+        while (remaining) {
+            const auto size = meshDrawSlice(first, remaining, 20, true);
+            markMeshRun(starts, first);
+            first += size;
+            remaining -= size;
+        }
+    };
+    emit(0, 63);
+    emit(63, 33);
+    emit(96, 7);
+    return starts[0] == ((1U << 20) | 1U) &&
+        starts[1] == ((1U << 8) | (1U << 28) | (1U << 31)) &&
+        starts[2] == ((1U << 20) | 1U) && starts[3] == 1U;
+}
+static_assert(compatibleSlices());
+static_assert(meshDrawSlice(62, 17, 100, true) == 2);
+static_assert(meshDrawSlice(62, 17, 100, false) == 17);
+static_assert(meshDrawSlice(62, 17, 1, false) == 1);
+static_assert(meshDrawSlice(kMeshCommandCapacity - 1, 1, 100, true) == 1);
+
 bool packet() {
     auto clip = identity();
     clip.at(0, 0) = -0.5F;
@@ -33,11 +58,12 @@ bool packet() {
 
 bool conservativeDraws() {
     const auto clip = identity();
-    const auto skin = meshCullCandidate(clip, {}, {0, 300}, 1);
+    const auto skin = meshCullCandidate(clip, {}, {0, 300}, 1, true);
     const auto viewModel = meshCullCandidate(clip, {}, {0, 90}, 0);
     if (skin.cull || skin.firstInstance != 1 || skin.indexCount != 300 ||
         viewModel.cull || viewModel.firstInstance != 0 || viewModel.indexCount != 90) return false;
     CameraBounds bounds{{0, 0, 0}, {1, 1, 1}, true};
+    if (meshCullCandidate(clip, bounds, {0, 3}, 15, true).cull != 3U) return false;
     bounds.extent.x = -1;
     if (meshCullCandidate(clip, bounds, {0, 3}, 0).cull) return false;
     bounds.extent.x = std::numeric_limits<float>::infinity();

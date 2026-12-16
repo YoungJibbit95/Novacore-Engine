@@ -19,21 +19,31 @@ struct MeshNormalTransform final {
     std::array<float, 3> inverseScale{};
 };
 
-[[nodiscard]] inline std::optional<MeshNormalTransform> meshNormalTransform(const RenderMesh3D& mesh) {
+// Shadow casters share the color pass's transform admission rules but do
+// not consume the normal quaternion. Keep the reciprocal overflow check here.
+[[nodiscard]] inline std::optional<std::array<float, 3>> meshInverseScale(const RenderMesh3D& mesh) {
     const std::array<float, 3> scale{mesh.scale.x, mesh.scale.y, mesh.scale.z};
     if (!std::isfinite(mesh.yawDegrees) || !std::isfinite(mesh.pitchDegrees) || !std::isfinite(mesh.rollDegrees)) {
         return std::nullopt;
     }
-    MeshNormalTransform result{};
+    std::array<float, 3> inverseScale{};
     for (std::size_t i = 0; i < scale.size(); ++i) {
         if (!std::isfinite(scale[i]) || scale[i] == 0.0F) {
             return std::nullopt;
         }
-        result.inverseScale[i] = 1.0F / scale[i];
-        if (!std::isfinite(result.inverseScale[i])) {
+        inverseScale[i] = 1.0F / scale[i];
+        if (!std::isfinite(inverseScale[i])) {
             return std::nullopt;
         }
     }
+    return inverseScale;
+}
+
+[[nodiscard]] inline std::optional<MeshNormalTransform> meshNormalTransform(const RenderMesh3D& mesh) {
+    const auto inverseScale = meshInverseScale(mesh);
+    if (!inverseScale) return std::nullopt;
+    MeshNormalTransform result{};
+    result.inverseScale = *inverseScale;
     constexpr float halfRadians = 3.14159265358979323846F / 360.0F;
     const float sy = std::sin(mesh.yawDegrees * halfRadians);
     const float cy = std::cos(mesh.yawDegrees * halfRadians);

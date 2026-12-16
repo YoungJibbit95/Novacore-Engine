@@ -10,15 +10,13 @@
 
 namespace novacore::render::detail {
 
+struct MeshHiZPacket;
+
 struct MeshIndirectSpan {
     VkBuffer buffer{};
     VkDeviceSize offset{};
     std::uint32_t count{};
     explicit operator bool() const { return count != 0; }
-
-    void draw(VkCommandBuffer command) const {
-        vkCmdDrawIndexedIndirect(command, buffer, offset, count, sizeof(VkDrawIndexedIndirectCommand));
-    }
 };
 
 // One compute dispatch before shadow/color rendering. append() writes the
@@ -30,9 +28,14 @@ public:
     GpuMeshDraws(const GpuMeshDraws&) = delete;
     GpuMeshDraws& operator=(const GpuMeshDraws&) = delete;
 
-    [[nodiscard]] bool begin(VulkanDeviceContext& context, VkCommandBuffer command, std::uint32_t slot, bool profile);
+    [[nodiscard]] bool begin(VulkanDeviceContext& context, VkCommandBuffer command, std::uint32_t slot,
+        bool profile, bool compact = true);
+    void setHiZ(const MeshHiZPacket& packet);
     [[nodiscard]] MeshIndirectSpan append(const Mat4& clip, const CameraBounds& bounds,
-        std::uint32_t indexCount, std::span<const BoundedMeshIndexRange> ranges, std::uint32_t firstInstance);
+        std::uint32_t indexCount, std::span<const BoundedMeshIndexRange> ranges, std::uint32_t firstInstance,
+        bool allowHiZ = false);
+    std::uint32_t draw(VkCommandBuffer command, MeshIndirectSpan span);
+    [[nodiscard]] bool compactionActive() const { return drawCount_ != nullptr; }
     [[nodiscard]] std::uint32_t count() const { return count_; }
     void finish();
     void submitted(std::uint32_t slot, std::uint64_t submittedFrame);
@@ -43,15 +46,20 @@ public:
         std::uint64_t frame{};
         std::size_t rejectedDraws{};
         std::uint64_t rejectedIndices{};
+        std::size_t submittedCalls{};
+        std::size_t compactedDraws{};
+        std::size_t occlusionRejectedDraws{};
     };
     [[nodiscard]] Results latest() const { return latest_; }
 
 private:
     struct Frame {
-        GpuBuffer candidates, commands, diagnostics;
+        GpuBuffer candidates, commands, diagnostics, hiZ;
         VkDescriptorSet set{};
         std::uint32_t profiledCount{};
         std::uint64_t submittedFrame{};
+        std::uint32_t submittedCalls{};
+        bool compact{};
     };
     [[nodiscard]] bool create(VulkanDeviceContext& context);
     [[nodiscard]] bool createBuffers(VulkanDeviceContext& context, Frame& frame);
@@ -64,6 +72,8 @@ private:
     Frame* active_{};
     bool attempted_{};
     bool profile_{};
+    PFN_vkCmdDrawIndexedIndirectCountKHR drawCount_{};
+    MeshRunStarts runStarts_{};
     std::uint32_t maxDrawCount_{};
     std::uint32_t count_{};
     Results latest_{};

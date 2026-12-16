@@ -1,6 +1,6 @@
 #include "VulkanPipelineBuilders.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../VulkanShaderInterfaces.hpp"
+#include "../passes/mesh/MeshInstanceStream.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../../ShaderModule.hpp"
 #include "../../VulkanDiagnostics.hpp"
@@ -17,12 +17,12 @@
 namespace novacore::render::detail {
 
 [[nodiscard]] bool createWorldMeshPipeline(PipelineBuildTarget build, bool shadowed, bool textured, bool environment,
-    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline) {
+    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline, bool instanced) {
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
     const std::string stem = textured ? (shadowed ? "world_mesh_textured_shadowed" : "world_mesh_textured")
                                       : (shadowed ? "world_mesh_shadowed" : "world_mesh");
-    const auto vertexShaderBytes = readBinaryFile(shaderDirectory / (stem + ".vert.spv"));
+    const auto vertexShaderBytes = readBinaryFile(shaderDirectory / (stem + (instanced ? "_instanced.vert.spv" : ".vert.spv")));
     const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (stem + (environment ? "_environment.frag.spv" : ".frag.spv")));
     if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
         build.skipPipelineCreate();
@@ -59,32 +59,34 @@ namespace novacore::render::detail {
 
     const VkPipelineShaderStageCreateInfo shaderStages[] = {vertexStage, fragmentStage};
 
-    VkVertexInputBindingDescription vertexBinding{};
-    vertexBinding.binding = 0;
-    vertexBinding.stride = sizeof(VulkanMeshVertex);
-    vertexBinding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-    std::array<VkVertexInputAttributeDescription, 4> vertexAttributes{};
-    vertexAttributes[0].binding = 0;
-    vertexAttributes[0].location = 0;
-    vertexAttributes[0].format = VK_FORMAT_R32G32B32_SFLOAT;
-    vertexAttributes[0].offset = offsetof(VulkanMeshVertex, position);
-    vertexAttributes[1].binding = 0;
-    vertexAttributes[1].location = 1;
-    vertexAttributes[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-    vertexAttributes[1].offset = offsetof(VulkanMeshVertex, normal);
-    vertexAttributes[2].binding = 0;
-    vertexAttributes[2].location = 2;
-    vertexAttributes[2].format = VK_FORMAT_R32G32_SFLOAT;
-    vertexAttributes[2].offset = offsetof(VulkanMeshVertex, texcoord);
-    vertexAttributes[3] = {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VulkanMeshVertex, texcoord1)};
+    const VkVertexInputBindingDescription bindings[]{
+        {0, sizeof(VulkanMeshVertex), VK_VERTEX_INPUT_RATE_VERTEX},
+        {1, sizeof(MeshInstanceData), VK_VERTEX_INPUT_RATE_INSTANCE},
+    };
+    std::array<VkVertexInputAttributeDescription, 14> attributes{{
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VulkanMeshVertex, position)},
+        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VulkanMeshVertex, normal)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VulkanMeshVertex, texcoord)},
+        {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VulkanMeshVertex, texcoord1)},
+    }};
+    std::uint32_t count = textured ? 4U : 3U;
+    if (instanced) {
+        for (std::uint32_t i = 0; i < 4; ++i)
+            attributes[count++] = {4 + i, 1, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};
+        attributes[count++] = {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(WorldMeshPushConstants, color)};
+        attributes[count++] = {9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(WorldMeshPushConstants, normalRotation)};
+        attributes[count++] = {10, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(WorldMeshPushConstants, inverseScale)};
+        attributes[count++] = {11, 1, VK_FORMAT_R32_UINT, offsetof(WorldMeshPushConstants, sunDirection)};
+        attributes[count++] = {12, 1, VK_FORMAT_R32G32B32A32_UINT, offsetof(WorldMeshPushConstants, lightingMaterial)};
+        attributes[count++] = {13, 1, VK_FORMAT_R32_UINT, offsetof(MeshInstanceData, reactive)};
+    }
 
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    vertexInput.vertexBindingDescriptionCount = 1;
-    vertexInput.pVertexBindingDescriptions = &vertexBinding;
-    vertexInput.vertexAttributeDescriptionCount = textured ? 4U : 3U;
-    vertexInput.pVertexAttributeDescriptions = vertexAttributes.data();
+    vertexInput.vertexBindingDescriptionCount = instanced ? 2U : 1U;
+    vertexInput.pVertexBindingDescriptions = bindings;
+    vertexInput.vertexAttributeDescriptionCount = count;
+    vertexInput.pVertexAttributeDescriptions = attributes.data();
 
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;

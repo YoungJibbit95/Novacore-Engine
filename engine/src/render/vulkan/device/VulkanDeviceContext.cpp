@@ -118,22 +118,28 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
     features.textureCompressionBC = supportedFeatures.textureCompressionBC;
     features.drawIndirectFirstInstance = supportedFeatures.drawIndirectFirstInstance;
     features.multiDrawIndirect = supportedFeatures.multiDrawIndirect;
-    std::array<const char*, 4> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    std::vector<const char*> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    const bool drawCountSupported = features.drawIndirectFirstInstance && features.multiDrawIndirect &&
+        hasDeviceExtension(physicalDevice_, VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
+    if (drawCountSupported) deviceExtensions.push_back(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.queueCreateInfoCount = queueCreateInfoCount;
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
     createInfo.pEnabledFeatures = &features;
-    createInfo.enabledExtensionCount = 1;
+    createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
     const VkDeviceCreateInfo* withTiming = nullptr;
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     VkDeviceCreateInfo timingInfo = createInfo;
+    auto timingExtensions = deviceExtensions;
     if (presentTiming && presentTiming->prepareDevice(physicalDevice_)) {
-        std::ranges::copy(detail::VulkanPresentTiming::deviceExtensions, deviceExtensions.begin() + 1);
-        timingInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+        const auto& extra = VulkanPresentTiming::deviceExtensions;
+        timingExtensions.insert(timingExtensions.end(), extra.begin(), extra.end());
+        timingInfo.enabledExtensionCount = static_cast<std::uint32_t>(timingExtensions.size());
+        timingInfo.ppEnabledExtensionNames = timingExtensions.data();
         timingInfo.pNext = presentTiming->enabledFeatures();
         withTiming = &timingInfo;
     }
@@ -163,6 +169,10 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
         return false;
     }
     device_ = creation.device;
+    if (drawCountSupported) {
+        drawIndexedIndirectCount_ = reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCountKHR>(
+            vkGetDeviceProcAddr(device_, "vkCmdDrawIndexedIndirectCountKHR"));
+    }
     if (creation.retriedLoss) {
         core::logInfo("render", "vkCreateDevice succeeded after startup retry on " + selectedDeviceName_);
     }
@@ -255,6 +265,7 @@ void VulkanDeviceContext::shutdown() {
     physicalDevice_ = VK_NULL_HANDLE;
     materialSamplerAnisotropyEnabled_ = false;
     materialBlockCompressionEnabled_ = false;
+    drawIndexedIndirectCount_ = nullptr;
     deviceLost_ = false;
     graphicsQueue_ = VK_NULL_HANDLE;
     presentQueue_ = VK_NULL_HANDLE;

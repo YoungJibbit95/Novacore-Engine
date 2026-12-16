@@ -18,6 +18,8 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
     engine/src/render/vulkan/passes/mesh/MeshPass.cpp
     engine/src/render/vulkan/passes/mesh/GpuMeshDraws.cpp
+    engine/src/render/vulkan/passes/mesh/MeshInstanceStream.cpp
+    engine/src/render/vulkan/passes/mesh/MeshHiZ.cpp
     engine/src/render/vulkan/passes/world/WorldBoxPass.cpp
     engine/src/render/vulkan/passes/postprocessing/PostProcessPass.cpp
     engine/src/render/vulkan/passes/postprocessing/GtaoPass.cpp

@@ -1,7 +1,9 @@
 #include "MeshPass.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "MeshDrawMath.hpp"
-#include "GpuMeshDraws.hpp"
+#include "MeshInstanceBatch.hpp"
+#include "MeshInstanceStream.hpp"
+#include "MeshHiZ.hpp"
 #include "../environment/EnvironmentPass.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
 #include "../../device/VulkanDeviceContext.hpp"
@@ -15,6 +17,23 @@
 
 namespace novacore::render::detail {
 namespace {
+struct MeshBatchState {
+    VkPipeline pipeline;
+    VkBuffer vertices;
+    VkBuffer indices;
+    const VulkanMaterialTextures::Asset* material;
+    int materialIndex;
+    bool panorama;
+    bool receivesShadow;
+    bool operator==(const MeshBatchState&) const = default;
+};
+
+const MeshPassPipeline& meshPipeline(const MeshPassPipelines& pipelines, bool environment, bool textured, bool shadowed) {
+    if (environment) return shadowed ? pipelines.environmentShadowed : pipelines.environment;
+    if (textured) return shadowed ? pipelines.texturedShadowed : pipelines.textured;
+    return shadowed ? pipelines.shadowed : pipelines.base;
+}
+
 [[nodiscard]] std::array<float, 4> packedMaterialResponse(
     const RenderWorldLighting& lighting,
     const RenderMaterialFallback& material,
@@ -68,6 +87,9 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
     const bool cull = world && frame.worldMeshFrustumCulling;
     const auto worldFrustum = cull ? detail::cameraFrustum(viewProjection) : detail::CameraFrustum{};
     detail::VulkanMeshBindings bindings;
+    MeshInstanceBatch<MeshBatchState> pending;
+    const VkDeviceSize offsets[2]{};
+    const bool batchWorld = world && resources.indirect && resources.instances;
     float lodPixelsAtOneMeter = 0.0F;
     for (const auto& mesh : frame.worldMeshes) {
         if (mesh.layer != layer || !mesh.mesh.isValid()) {
@@ -115,6 +137,10 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         uploaded->second.lastTouchedFrame = inputs.frameSerial;
         const auto& materials = uploaded->second.materialTextures;
         const bool prepared = inputs.materialTexturesPrepared && materials;
+        // World primitives share their asset's texture pipeline. The viewmodel
+        // selects its presentation per material after visibility is resolved.
+        const auto& worldVariant = meshPipeline(pipelines, prepared && inputs.skyEnvironmentPrepared, prepared, shadowed);
+        const bool canBatchAsset = batchWorld && worldVariant.instanced;
         const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
                                                     inputs.extent, &clip, lodPixelsAtOneMeter)
                                : detail::GeometryLod::Full;
@@ -126,18 +152,27 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
                 continue;
             }
-            // Vertex inputs are per-vertex. Carry a reactive mask in the
-            // first instance so deforming surfaces skip camera-only history.
+            const bool instanceAvailable = canBatchAsset && resources.instances->hasSpace();
             const auto dynamicInstance = world && primitive.dynamicVertices ? 1U : 0U;
             const bool ranged = testPrimitives && indices.count == primitive.indexCount &&
                 frame.worldMeshRangeCulling && !primitive.spatialIndexRanges.empty() && mesh.color[3] >= 1.0F;
+            const assets::GltfMaterialData* gltfMaterial = nullptr;
+            if (primitive.materialIndex >= 0 && static_cast<std::size_t>(primitive.materialIndex) < asset.materials.size())
+                gltfMaterial = &asset.materials[static_cast<std::size_t>(primitive.materialIndex)];
+            const bool hiZOccluder = resources.hiZ && world && primitive.opaqueUnitBox && !ranged &&
+                indices.buffer == primitive.indexBuffer.buffer && !asset.hasGpuPose(inputs.currentFrame) &&
+                !mesh.skyPanorama && mesh.color[3] >= 1.0F;
             MeshIndirectSpan indirect;
             if (resources.indirect) {
                 const bool bounded = cull && !asset.hasGpuPose(inputs.currentFrame);
+                const bool allowHiZ = resources.hiZ && !hiZOccluder && bounded && !primitive.dynamicVertices && !mesh.skyPanorama &&
+                    mesh.color[3] >= 1.0F && (!gltfMaterial || (gltfMaterial->alphaMode == "OPAQUE" &&
+                    gltfMaterial->baseColorFactor[3] >= 1.0F));
                 indirect = resources.indirect->append(clip,
                     bounded ? detail::cameraBounds(primitive.bounds[inputs.currentFrame]) : detail::CameraBounds{},
                     indices.count, ranged ? std::span{primitive.spatialIndexRanges}
-                                          : std::span<const BoundedMeshIndexRange>{}, dynamicInstance);
+                                          : std::span<const BoundedMeshIndexRange>{},
+                    instanceAvailable ? resources.instances->nextIndex() : dynamicInstance, allowHiZ);
             }
             if (!indirect && testPrimitives && !haveLocalFrustum) {
                 localFrustum = detail::cameraFrustum(clip);
@@ -162,27 +197,16 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 visible = detail::VisibleMeshIndexRanges::full(indices.count);
             }
 
+            // Only submitted complete, opaque baseline box geometry contributes depth.
+            if (hiZOccluder) addMeshHiZUnitBox(*resources.hiZ, clip);
+
             const auto maps = prepared ? resources.textures.mapUsage(*materials, primitive.materialIndex)
                                        : VulkanMaterialTextures::MapUsage{};
-            // Keep factor-only arms, sights and unsupported viewmodel materials on their existing presentation.
-            const bool textured = prepared && (layer == RenderMeshLayer::World || maps.textured);
+            const bool textured = prepared && (world || maps.textured);
             const bool environment = textured && inputs.skyEnvironmentPrepared;
-            const auto layout =
-                environment ? (shadowed ? pipelines.environmentShadowed.layout : pipelines.environment.layout) :
-                textured ? (shadowed ? pipelines.texturedShadowed.layout : pipelines.textured.layout)
-                         : (shadowed ? pipelines.shadowed.layout : pipelines.base.layout);
-            const auto pipeline =
-                environment ? (shadowed ? pipelines.environmentShadowed.pipeline : pipelines.environment.pipeline) :
-                textured ? (shadowed ? pipelines.texturedShadowed.pipeline : pipelines.textured.pipeline)
-                         : (shadowed ? pipelines.shadowed.pipeline : pipelines.base.pipeline);
-            bindings.apply(commandBuffer, inputs.currentFrame, layer, pipeline, layout, resources.textures,
-                           resources.shadows, environment, shadowed, textured ? materials.get() : nullptr,
-                           primitive.materialIndex, mesh);
-            const assets::GltfMaterialData* gltfMaterial = nullptr;
+            const auto& variant = world ? worldVariant : meshPipeline(pipelines, environment, textured, shadowed);
             auto primitiveColor = mesh.color;
-            if (primitive.materialIndex >= 0 &&
-                static_cast<std::size_t>(primitive.materialIndex) < uploaded->second.materials.size()) {
-                gltfMaterial = &uploaded->second.materials[static_cast<std::size_t>(primitive.materialIndex)];
+            if (gltfMaterial) {
                 for (std::size_t component = 0; component < primitiveColor.size(); ++component) {
                     primitiveColor[component] *= gltfMaterial->baseColorFactor[component];
                 }
@@ -204,19 +228,33 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 primitiveColor,
                 gltfMaterial,
                 textured);
-            vkCmdPushConstants(commandBuffer, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                               static_cast<std::uint32_t>(sizeof(WorldMeshPushConstants)), &constants);
-
-            const VkBuffer vertexBuffers[] = {vertexBuffer.buffer};
-            const VkDeviceSize offsets[] = {0};
-            vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
-            vkCmdBindIndexBuffer(commandBuffer, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-            if (indirect) {
-                indirect.draw(commandBuffer);
-            } else {
-                for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
-                    const auto& range = visible.ranges[draw];
-                    vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, dynamicInstance);
+            const bool instanced = indirect && instanceAvailable;
+            const auto pipeline = instanced ? variant.instanced : variant.pipeline;
+            const MeshBatchState state{pipeline, vertexBuffer.buffer, indices.buffer,
+                textured ? materials.get() : nullptr, textured ? primitive.materialIndex : -1,
+                mesh.skyPanorama, shadowed && mesh.receivesShadow};
+            if (instanced) resources.instances->write(constants, dynamicInstance);
+            if (!instanced || !pending.extend(state, indirect)) {
+                pending.flush(commandBuffer, resources.indirect);
+                bindings.apply(commandBuffer, inputs.currentFrame, layer, pipeline, variant.layout,
+                    resources.textures, resources.shadows, environment, shadowed, state.material,
+                    state.materialIndex, mesh);
+                const VkBuffer buffers[]{state.vertices, instanced ? resources.instances->buffer() : VK_NULL_HANDLE};
+                vkCmdBindVertexBuffers(commandBuffer, 0, instanced ? 2U : 1U, buffers, offsets);
+                vkCmdBindIndexBuffer(commandBuffer, state.indices, 0, VK_INDEX_TYPE_UINT32);
+                if (instanced) {
+                    pending = {state, indirect};
+                } else {
+                    vkCmdPushConstants(commandBuffer, variant.layout,
+                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
+                    if (indirect) {
+                        resources.indirect->draw(commandBuffer, indirect);
+                    } else {
+                        for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
+                            const auto& range = visible.ranges[draw];
+                            vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, dynamicInstance);
+                        }
+                    }
                 }
             }
             const auto drawCount = indirect ? indirect.count : visible.drawCount;
@@ -246,6 +284,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             ++diagnostics.visibility.culledInstances;
         }
     }
+    pending.flush(commandBuffer, resources.indirect);
     if (world) {
         diagnostics.visibility.pipelineBinds = bindings.pipelineBinds;
         diagnostics.visibility.descriptorBinds = bindings.descriptorBinds;

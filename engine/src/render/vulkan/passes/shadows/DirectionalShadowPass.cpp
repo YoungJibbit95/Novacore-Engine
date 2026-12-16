@@ -2,7 +2,8 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../device/VulkanDeviceContext.hpp"
 #include "../mesh/MeshDrawMath.hpp"
-#include "../mesh/GpuMeshDraws.hpp"
+#include "../mesh/MeshInstanceStream.hpp"
+#include "../mesh/MeshInstanceBatch.hpp"
 #include "../../../MeshLighting.hpp"
 namespace novacore::render::detail {
 using mesh_draw::modelMatrixForMesh;
@@ -10,7 +11,8 @@ using mesh_draw::geometryLodForMesh;
 void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffer command,
     VulkanDirectionalShadowMap& directionalShadowMap, GpuMeshResourceMap& gpuMeshes,
     const RenderFrameInfo& frame, VkExtent2D extent, std::uint32_t currentFrame,
-    std::uint64_t frameSerial, bool directionalShadowsPrepared, ShadowPassDiagnostics stats, GpuMeshDraws* indirect) {
+    std::uint64_t frameSerial, bool directionalShadowsPrepared, ShadowPassDiagnostics stats, GpuMeshDraws* indirect,
+    MeshInstanceStream* instances) {
     stats.ready = false;
     stats.casters = 0;
     stats.dynamicCasters = 0;
@@ -29,10 +31,12 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
         directionalShadowMap.drawBox(command, box);
         ++stats.casters;
     }
+    const bool batchMeshes = indirect && instances && directionalShadowMap.supportsMeshInstances();
+    MeshInstanceBatch<std::pair<VkBuffer, VkBuffer>> pending;
     float lodPixelsAtOneMeter = 0.0F;
     for (const auto& mesh : frame.worldMeshes) {
         if (!mesh.castsShadow || mesh.layer != RenderMeshLayer::World || !mesh.mesh.isValid() ||
-            !detail::finiteVec3(mesh.position) || !detail::meshNormalTransform(mesh)) {
+            !detail::finiteVec3(mesh.position) || !detail::meshInverseScale(mesh)) {
             continue;
         }
         const auto uploaded = gpuMeshes.find(resourceKey(mesh.mesh));
@@ -63,11 +67,13 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
             const bool ranged = useRanges && !skinned && indices.count == primitive.indexCount &&
                 !primitive.spatialIndexRanges.empty() &&
                 lightFrustum.classify(localBounds) == detail::FrustumRelation::Intersecting;
+            const bool instanceAvailable = batchMeshes && instances->hasSpace();
             MeshIndirectSpan batch;
             if (indirect) {
                 batch = indirect->append(lightFromLocal, skinned ? detail::CameraBounds{} : localBounds,
                     indices.count, ranged ? std::span{primitive.spatialIndexRanges}
-                                          : std::span<const BoundedMeshIndexRange>{}, 0);
+                                          : std::span<const BoundedMeshIndexRange>{},
+                    instanceAvailable ? instances->nextIndex() : 0U);
             }
             auto visible = detail::VisibleMeshIndexRanges::full(indices.count);
             if (!batch) {
@@ -77,13 +83,24 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
                     if (visible.drawCount == 0) continue;
                 }
             }
-            directionalShadowMap.bindMesh(command, lightFromLocal, vertices.buffer, indices.buffer);
-            if (batch) {
-                batch.draw(command);
+            if (batch && instanceAvailable) {
+                instances->writeShadow(lightFromLocal);
+                const std::pair state{vertices.buffer, indices.buffer};
+                if (!pending.extend(state, batch)) {
+                    pending.flush(command, indirect);
+                    directionalShadowMap.bindMeshInstances(command, vertices.buffer, indices.buffer, instances->buffer());
+                    pending = {state, batch};
+                }
             } else {
-                for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
-                    const auto& range = visible.ranges[draw];
-                    vkCmdDrawIndexed(command, range.indexCount, 1, range.firstIndex, 0, 0);
+                pending.flush(command, indirect);
+                directionalShadowMap.bindMesh(command, lightFromLocal, vertices.buffer, indices.buffer);
+                if (batch) {
+                    indirect->draw(command, batch);
+                } else {
+                    for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
+                        const auto& range = visible.ranges[draw];
+                        vkCmdDrawIndexed(command, range.indexCount, 1, range.firstIndex, 0, 0);
+                    }
                 }
             }
             const auto drawCount = batch ? batch.count : visible.drawCount;
@@ -96,6 +113,7 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
             }
         }
     }
+    pending.flush(command, indirect);
     directionalShadowMap.end(command);
     deviceContext.endDebugRegion(command);
     stats.ready = true;
