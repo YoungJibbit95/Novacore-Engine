@@ -3,6 +3,7 @@
 #include "novacore/physics/PhysicsSystem.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -85,6 +86,75 @@ void testDeterministicCornerManifold() {
     expect(near(forward.resolve.position.x, reverse.resolve.position.x) &&
         near(forward.resolve.position.z, reverse.resolve.position.z),
         "corner resolution is independent of collider insertion order");
+}
+
+void testNearSimultaneousSweepHits() {
+    using namespace novacore::physics;
+    CharacterSweepQuery query{};
+    query.desiredDisplacement = {4.0F, 0.0F, 4.0F};
+    query.enableStepUp = false;
+    query.enableGroundSnap = false;
+    query.maxIterations = 1; // Isolate the first manifold before the next slide.
+
+    // At 4 m per axis the manifold spans 0.4 mm. The third wall is within
+    // tolerance of the middle hit in both cases but not always of the first.
+    // Reverse alphabetical IDs also exercise near (but unequal) primary hits.
+    for (float spacing : {0.0003F, 0.00003F}) {
+        const bool includeThird = spacing < 0.0002F;
+        const std::array<StaticCollider, 3> walls{{
+            {"z_first", SurfaceKind::WallRun, {2.0F, 1.0F, 0.0F}, {0.1F, 1.0F, 4.0F}},
+            {"m_middle", SurfaceKind::Wall, {2.0F + spacing, 1.0F, 0.0F}, {0.1F, 1.0F, 4.0F}},
+            {"a_last", SurfaceKind::Wall, {0.0F, 1.0F, 2.0F + 2.0F * spacing}, {4.0F, 1.0F, 0.1F}},
+        }};
+        std::array<int, 3> order{0, 1, 2};
+        CharacterSweepResult reference{};
+        do {
+            PhysicsWorld world;
+            for (const int index : order) {
+                world.addStaticCollider(walls[index]);
+            }
+            const auto result = world.sweepCharacter(query);
+            expect(result.hitColliderId == "z_first" && result.hitKind == SurfaceKind::WallRun &&
+                   near(result.firstHitFraction, (1.9F - (query.radius + query.skinWidth)) / 4.0F, 0.000001F),
+                "first impact uses the earliest time even when a later ID sorts first");
+            expect(result.sweepContacts.size() == (includeThird ? 3U : 2U) &&
+                   hasContact(result.sweepContacts, "z_first", CharacterContactRole::Sweep) &&
+                   hasContact(result.sweepContacts, "m_middle", CharacterContactRole::Sweep) &&
+                   hasContact(result.sweepContacts, "a_last", CharacterContactRole::Sweep) == includeThird,
+                "the first impact alone anchors the contact window");
+            expect(result.slidePlaneCount == (includeThird ? 2U : 1U) &&
+                   result.stoppedOnCrease == includeThird,
+                "a later perpendicular wall cannot prematurely stop the slide");
+            if (std::is_sorted(order.begin(), order.end())) {
+                reference = result;
+            }
+            expect(result.contactHash == reference.contactHash &&
+                   result.resolve.contactHash == reference.resolve.contactHash &&
+                   result.appliedDisplacement.x == reference.appliedDisplacement.x &&
+                   result.appliedDisplacement.z == reference.appliedDisplacement.z,
+                "permuting near-simultaneous impacts preserves both contact hashes and motion");
+        } while (std::next_permutation(order.begin(), order.end()));
+    }
+}
+
+void testDistinctSweepPlanesOnOneCollider() {
+    using namespace novacore::physics;
+    PhysicsWorld world;
+    world.setBounds({2.0F, 8.0F, 2.0F});
+    CharacterSweepQuery query{};
+    query.desiredDisplacement = {4.0F, 0.0F, 4.0F};
+    const auto result = world.sweepCharacter(query);
+    expect(result.slidePlaneCount == 2U && result.sweepContacts.size() == 2U,
+        "the two sides of a world corner produce distinct sweep planes");
+    const auto& contacts = result.resolve.contacts;
+    const auto hasPlane = [&](float x, float z) {
+        return std::any_of(contacts.begin(), contacts.end(), [&](const CharacterContact& contact) {
+            return contact.role == CharacterContactRole::Sweep && contact.colliderId == "world_bounds" &&
+                   contact.normal.x == x && contact.normal.z == z;
+        });
+    };
+    expect(result.resolve.blockingContactCount == 2U && hasPlane(-1.0F, 0.0F) && hasPlane(0.0F, -1.0F),
+        "resolved contacts retain both normals even when collider ID and role match");
 }
 
 void traceSweep(std::string_view name, const novacore::physics::CharacterSweepResult& result) {
@@ -525,6 +595,8 @@ void testSandboxReplayDuration() {
 int main() {
     testSandboxReplayDuration();
     testDeterministicCornerManifold();
+    testNearSimultaneousSweepHits();
+    testDistinctSweepPlanesOnOneCollider();
     testColliderRelativeSweptFootprint();
     testRoundedCornerSweep();
     testStepClearanceAndTelemetry();

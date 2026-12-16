@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 namespace novacore::physics::detail::character {
@@ -19,19 +20,6 @@ namespace {
     return playerMaxY >= minY(collider) && playerMinY <= maxY(collider);
 }
 
-[[nodiscard]] bool preferSweepHit(const SweepHitCandidate& candidate, const SweepHitCandidate& current) {
-    if (!candidate.hit) {
-        return false;
-    }
-    if (!current.hit || candidate.fraction < current.fraction - 0.00001F) {
-        return true;
-    }
-    if (std::abs(candidate.fraction - current.fraction) <= 0.00001F) {
-        return candidate.colliderId < current.colliderId;
-    }
-    return false;
-}
-
 } // namespace
 
 [[nodiscard]] SweepHitSet findEarliestSweepHits(
@@ -44,23 +32,25 @@ namespace {
     bool implicitBoundaryCollision) {
     constexpr float kManifoldFractionEpsilon = 0.0001F;
     SweepHitSet hits{};
-    hits.primary.fraction = 1.0F;
     const auto addHit = [&](SweepHitCandidate candidate) {
-        if (!candidate.hit) {
+        if (!candidate.hit || !std::isfinite(candidate.fraction) ||
+            !std::isfinite(candidate.normal.x) || !std::isfinite(candidate.normal.y) ||
+            !std::isfinite(candidate.normal.z)) {
             return;
         }
-        if (!hits.primary.hit || candidate.fraction < hits.primary.fraction - kManifoldFractionEpsilon) {
-            hits.primary = candidate;
-            hits.contacts.clear();
-            hits.contacts.push_back(std::move(candidate));
+        // The earliest time can only decrease. Tolerance groups nearby contacts,
+        // but must never promote a later hit or shift the window forward.
+        if (hits.primary.hit && candidate.fraction - hits.primary.fraction > kManifoldFractionEpsilon) {
             return;
         }
-        if (std::abs(candidate.fraction - hits.primary.fraction) <= kManifoldFractionEpsilon) {
-            hits.contacts.push_back(candidate);
-            if (preferSweepHit(candidate, hits.primary)) {
-                hits.primary = std::move(candidate);
+        if (!hits.primary.hit || candidate.fraction < hits.primary.fraction ||
+            (candidate.fraction == hits.primary.fraction && candidate.colliderId < hits.primary.colliderId)) {
+            if (hits.primary.fraction - candidate.fraction > kManifoldFractionEpsilon) {
+                hits.contacts.clear();
             }
+            hits.primary = candidate;
         }
+        hits.contacts.push_back(std::move(candidate));
     };
 
     const auto end = position + displacement;
@@ -212,20 +202,16 @@ namespace {
             considerBound((minAllowedZ - position.z) / displacement.z, {0.0F, 0.0F, 1.0F});
         }
     }
+    // Earlier candidates may have narrowed the window since a hit was added.
+    std::erase_if(hits.contacts, [&](const SweepHitCandidate& hit) {
+        return hit.fraction - hits.primary.fraction > kManifoldFractionEpsilon;
+    });
     std::stable_sort(
         hits.contacts.begin(),
         hits.contacts.end(),
         [](const SweepHitCandidate& lhs, const SweepHitCandidate& rhs) {
-            if (lhs.colliderId != rhs.colliderId) {
-                return lhs.colliderId < rhs.colliderId;
-            }
-            if (std::abs(lhs.normal.x - rhs.normal.x) > 0.00001F) {
-                return lhs.normal.x < rhs.normal.x;
-            }
-            if (std::abs(lhs.normal.y - rhs.normal.y) > 0.00001F) {
-                return lhs.normal.y < rhs.normal.y;
-            }
-            return lhs.normal.z < rhs.normal.z;
+            return std::tie(lhs.colliderId, lhs.normal.x, lhs.normal.y, lhs.normal.z, lhs.fraction) <
+                   std::tie(rhs.colliderId, rhs.normal.x, rhs.normal.y, rhs.normal.z, rhs.fraction);
         });
     return hits;
 }
