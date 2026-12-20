@@ -14,6 +14,10 @@ float fogSampleWeight(float fraction, float logDensityChange, float opticalDepth
     return exp((fraction - 0.5F) * slope);
 }
 
+float fogSampleWeightRatio(float logDensityChange, float opticalDepth) {
+    return fogSampleWeight(0.5F + 1.0F / float(fogShadowSamples), logDensityChange, opticalDepth);
+}
+
 float fogSunVisibility(float blockedWeight, float totalWeight, float coverage) {
     // Retain a small diffuse contribution in deep shadow. Beyond the shadow
     // radius the analytic atmosphere supplies the remaining path length.

@@ -21,10 +21,15 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
     if (!(nv > 0.0) || !(nl > 0.0)) {
         return vec3(0.0);
     }
-    vec3 half_direction = materialSafeDirection(view + light);
-    if (!(dot(half_direction, half_direction) > 0.0)) {
+    // Both directions are bounded unit vectors. Keep the same scaling as
+    // materialSafeDirection for grazing cancellation and narrow highlights,
+    // without the general non-finite checks or a second length test.
+    vec3 halfSum = view + light;
+    float halfScale = max(max(abs(halfSum.x), abs(halfSum.y)), abs(halfSum.z));
+    if (!(halfScale > 0.0)) {
         return vec3(0.0);
     }
+    vec3 half_direction = normalize(halfSum / halfScale);
     float nh = clamp(dot(normal, half_direction), 0.0, 1.0);
     float vh = clamp(dot(view, half_direction), 0.0, 1.0);
     float nh_squared = nh * nh;

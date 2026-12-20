@@ -150,9 +150,13 @@ void main() {
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
         keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
 #endif
-        keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
-        lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
-            * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+        // A completely blocked sun has no cloud or direct BRDF term.
+        // Keep every positive penumbra value, however small.
+        if (keyVisibility > 0.0) {
+            keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
+            lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
+                * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+        }
     }
     lit += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared)
         * fill * material_frame.fill_radiance.rgb;
@@ -171,7 +175,9 @@ void main() {
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
         float environmentRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
-        indirect += materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic, environmentRoughness, lightDir);
+        vec4 environment = materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic,
+                                                   environmentRoughness, lightDir);
+        indirect = indirect * environment.a + environment.rgb;
     }
 #endif
     lit += indirect * ambientVisibility;

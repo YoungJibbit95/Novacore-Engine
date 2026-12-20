@@ -24,6 +24,11 @@ float filteredShadow(vec2 uv, float reference, vec2 gradient) {
     if (all(equal(g00 + g10 + g01 + g11, vec4(0.0)))) {
         return 1.0;
     }
+    // Both normalized kernels are completely covered. Return an exact
+    // zero so shaded receivers can skip work for the direct sun.
+    if (all(greaterThan(min(min(g00, g10), min(g01, g11)), vec4(0.0)))) {
+        return 0.0;
+    }
     vec4 occupied00 = sign(g00), occupied10 = sign(g10);
     vec4 occupied01 = sign(g01), occupied11 = sign(g11);
     vec4 w00 = vec4(d.x, 1, d.y, d.x*d.y);
