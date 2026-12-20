@@ -10,6 +10,14 @@
 #endif
 #include "mesh_hiz.glsl"
 
+// Independent of Hi-Z. Only an IndirectCount run can change command count.
+#ifndef NOVACORE_MESH_INSTANCE_RUNS
+#define NOVACORE_MESH_INSTANCE_RUNS 0
+#endif
+#if NOVACORE_MESH_INSTANCE_RUNS != 0 && NOVACORE_MESH_INSTANCE_RUNS != 1
+#error NOVACORE_MESH_INSTANCE_RUNS must be 0 or 1
+#endif
+
 layout(local_size_x = 64) in;
 
 struct Candidate {
@@ -70,6 +78,12 @@ uint populationThrough(uvec2 mask, uint lane) {
         bitCount(mask.x) + bitCount(mask.y & throughBit(lane));
 }
 
+#if NOVACORE_MESH_INSTANCE_RUNS
+#include "mesh_instance_runs.glsl"
+shared uvec4 instanceKeys[64];
+shared uint instanceLinks[2];
+#endif
+
 void main() {
     uint id = gl_GlobalInvocationID.x;
     uint lane = gl_LocalInvocationID.x;
@@ -93,12 +107,32 @@ void main() {
     // Atomics publish membership only. Destination indices depend on original
     // lane order, even when execution interleaves waves or rejects whole runs.
     if (lane < 2u) visibleMask[lane] = 0u;
+#if NOVACORE_MESH_INSTANCE_RUNS
+    uvec2 starts = runStarts[gl_WorkGroupID.x];
+    if (lane < 2u) instanceLinks[lane] = 0u;
+    // Both barriers also cover all rejected lanes and the inactive tail.
+    if (visible) instanceKeys[lane] = uvec4(draw.firstIndex, draw.indexCount, uint(draw.vertexOffset), draw.firstInstance);
+    else instanceKeys[lane] = uvec4(0u);
+#endif
     barrier();
+#if NOVACORE_MESH_INSTANCE_RUNS
+    bool head = visible;
+    if (visible && lane != 0u) {
+        if (meshInstanceLink(starts, lane, instanceKeys[lane - 1u], instanceKeys[lane])) {
+            atomicOr(instanceLinks[lane / 32u], 1u << (lane & 31u));
+            head = false;
+        }
+    }
+    if (head) atomicOr(visibleMask[lane / 32u], 1u << (lane & 31u));
+#else
     if (visible) atomicOr(visibleMask[lane / 32u], 1u << (lane & 31u));
+#endif
     barrier();
     if (!inRange) return;
 
+#if !NOVACORE_MESH_INSTANCE_RUNS
     uvec2 starts = runStarts[gl_WorkGroupID.x];
+#endif
     uint hi = lane < 32u ? 0u : starts.y & throughBit(lane);
     uint lo = lane < 32u ? starts.x & throughBit(lane) : starts.x;
     uint startLane = hi != 0u ? 32u + uint(findMSB(hi)) : uint(findMSB(lo | 1u));
@@ -106,7 +140,14 @@ void main() {
     uvec2 mask = uvec2(visibleMask[0], visibleMask[1]);
     uint preceding = startLane == 0u ? 0u : populationThrough(mask, startLane - 1u);
     uint rank = populationThrough(mask, lane) - preceding;
+#if NOVACORE_MESH_INSTANCE_RUNS
+    if (head) {
+        draw.instanceCount = meshInstanceCount(uvec2(instanceLinks[0], instanceLinks[1]), lane);
+        commands[base + rank - 1u] = draw;
+    }
+#else
     if (visible) commands[base + rank - 1u] = draw;
+#endif
     uint nextLane = (lane + 1u) & 63u;
     bool last = lane == 63u || id + 1u == dispatchAndCount.w ||
         (starts[nextLane / 32u] & (1u << (nextLane & 31u))) != 0u;

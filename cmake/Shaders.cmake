@@ -71,7 +71,9 @@ function(novacore_configure_shaders)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/indirect.glsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/postprocessing/history/reflections.glsl")
         elseif(shader_name STREQUAL "mesh_cull.comp")
-            set(shader_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/mesh_hiz.glsl")
+            set(shader_dependencies
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/mesh_hiz.glsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/mesh_instance_runs.glsl")
         endif()
         add_custom_command(
             OUTPUT "${shader_output}"
