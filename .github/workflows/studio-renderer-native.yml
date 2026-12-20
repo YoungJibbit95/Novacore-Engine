@@ -27,6 +27,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev glslc mesa-vulkan-drivers vulkan-validationlayers xvfb xauth openbox libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libudev-dev libasound2-dev
+      - name: Validate gtao edges kernels, descriptor layouts and shader variants
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends spirv-cross spirv-tools
+          python3 -B tests/check_gtao_edges.py --variants-dir "$RUNNER_TEMP/check_gtao_edges"
       - name: Configure and build the preserved studio renderer
         run: |
           cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON -DNOVACORE_BUILD_TESTS=ON

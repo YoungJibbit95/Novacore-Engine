@@ -1,11 +1,34 @@
-// Used by check_gtao_edges.py. First exercise the existing GTAO regressions
-// with the candidate selected. Then compare both kernels on the same virtual
-// depth attachment, independently projected in double precision.
-#define NOVACORE_GTAO_EDGE_CONTACTS 1
-#include "gtao_regression.inc"
-#undef NOVACORE_GTAO_EDGE_CONTACTS
+// Run both edge kernels on each receiver in the original regressions.
+#include "gtao_harness.inc"
 
 namespace {
+namespace regressionEdges {
+#define NOVACORE_GTAO_EDGE_CONTACTS 1
+#include "gtao_kernel.inc"
+#undef NOVACORE_GTAO_EDGE_CONTACTS
+}
+namespace regressionReuse {
+#define NOVACORE_GTAO_EDGE_CONTACTS 2
+#include "gtao_kernel.inc"
+#undef NOVACORE_GTAO_EDGE_CONTACTS
+}
+
+void shade() {
+    regressionEdges::shade();
+    const vec4 expected = factor;
+    const int reads = fetches, groups = gathers;
+    check(reads <= 18 && groups <= 2, "B regression read budget");
+    fetches = gathers = 0;
+    factor = vec4(-1);
+    regressionReuse::shade();
+    check(expected.r == factor.r && expected.g == factor.g && expected.b == factor.b && expected.a == factor.a,
+          "B/C regression factor mismatch");
+    check(fetches <= reads && gathers == groups, "C regression added a read or changed the gathers");
+}
+using regressionEdges::integrateSlice;
+#include "gtao_regression.inc"
+
+// Independently project a second virtual depth attachment in double precision.
 namespace probe {
 enum class Depth { D24, D32 };
 struct Scene {
@@ -70,6 +93,15 @@ vec4 textureGather(int, vec2 at, int) {
             sampleDepth(base + ivec2{1, 0}), sampleDepth(base)};
 }
 
+// Count explicit vec3 dot calls from the kernel. Normalization inside
+// the shared harness stays outside this source-level work estimate.
+int products;
+float dot(vec3 a, vec3 b) {
+    ++products;
+    return ::dot(a, b);
+}
+float dot(vec2 a, vec2 b) { return ::dot(a, b); }
+
 namespace control {
 #define NOVACORE_GTAO_EDGE_CONTACTS 0
 #include "gtao_kernel.inc"
@@ -77,6 +109,11 @@ namespace control {
 }
 namespace edges {
 #define NOVACORE_GTAO_EDGE_CONTACTS 1
+#include "gtao_kernel.inc"
+#undef NOVACORE_GTAO_EDGE_CONTACTS
+}
+namespace reuse {
+#define NOVACORE_GTAO_EDGE_CONTACTS 2
 #include "gtao_kernel.inc"
 #undef NOVACORE_GTAO_EDGE_CONTACTS
 }
@@ -88,32 +125,55 @@ namespace original {
 
 struct Result {
     float darkening;
-    int fetchCount, gatherCount, repeats;
+    int fetchCount, gatherCount, repeats, dotCount;
 };
 
 Result read(void (*shader)()) {
     uv = (vec2(receiver) + .5f) / vec2(extent);
-    fetches = gathers = duplicates = 0;
+    fetches = gathers = duplicates = products = 0;
     factor = vec4(-1);
     shader();
     check(factor.r >= .21999f && factor.r <= 1.f && factor.r == factor.g && factor.g == factor.b &&
           factor.a == 1.f, "finite, bounded visibility with neutral alpha");
     check(gathers <= 2 && fetches <= 18, "two gathers plus eighteen fetches");
-    return {1.f - factor.r, fetches, gathers, duplicates};
+    return {1.f - factor.r, fetches, gathers, duplicates, products};
 }
 
-struct Pair { Result a, b; };
-Pair compare() {
-    Pair result{read(control::shade), read(edges::shade)};
+struct Comparison { Result a, b, c; };
+Comparison compare() {
+    const Result a = read(control::shade);
+    const Result b = read(edges::shade);
+    const float visibility = factor.r;
+    // Derive the removable reads from the actual B trace, independently
+    // of reach, jitter and the shader's tap rounding thresholds. Only four
+    // of the six near directions have a matching gather component.
+    ivec2 expected[18];
+    int count = 0;
+    for (int i = 0; i < b.fetchCount; ++i) {
+        const ivec2 delta = visited[i] - receiver;
+        if ((delta.x == -1 || delta.x == 1) && (delta.y == 0 || delta.y == delta.x)) continue;
+        expected[count++] = visited[i];
+    }
+    const Result c = read(reuse::shade);
+    if (factor.r != visibility && failures == 0) {
+        std::fprintf(stderr, "B %.9g C %.9g at (%d,%d) %dx%d z %.9g tilt %.4g,%.4g shift %.4g,%.4g "
+                     "band %.4g/%.4g axis %.4g,%.4g\n", visibility, factor.r, receiver.x, receiver.y,
+                     extent.x, extent.y, scene.z, scene.tilt.x, scene.tilt.y, scene.shift.x, scene.shift.y,
+                     scene.start, scene.height, scene.axis.x, scene.axis.y);
+    }
+    check(factor.r == visibility, "B/C visibility changed");
+    check(c.gatherCount == b.gatherCount && c.fetchCount == count, "C gather reuse count");
+    check(c.repeats == 0 && c.dotCount <= b.dotCount, "C added repeated samples or extra dot products");
+    for (int i = 0; i < count && i < c.fetchCount; ++i)
+        check(!any(expected[i] != visited[i]), "C changed a non-gathered tap or its order");
 #if defined(GTAO_HAS_REFERENCE)
     const auto old = read(original::shade);
-    check(old.darkening == result.a.darkening && old.fetchCount == result.a.fetchCount &&
-          old.gatherCount == result.a.gatherCount && old.repeats == result.a.repeats, "control diverged from reference");
+    check(old.darkening == a.darkening && old.fetchCount == a.fetchCount &&
+          old.gatherCount == a.gatherCount && old.repeats == a.repeats, "control diverged from reference");
 #endif
-    check(result.b.fetchCount <= result.a.fetchCount && result.b.gatherCount <= result.a.gatherCount,
-          "candidate added a depth read");
-    check(result.b.repeats == 0, "a horizon texel supported itself");
-    return result;
+    check(b.fetchCount <= a.fetchCount && b.gatherCount <= a.gatherCount, "candidate added a depth read");
+    check(b.repeats == 0, "a horizon texel supported itself");
+    return {a, b, c};
 }
 
 void checkAdjacent() {
@@ -153,17 +213,20 @@ void checkMotion() {
     scene.start = 1.75;
     scene.width = .5;
     scene.height = .30;
-    float lowA = 1, lowB = 1, highA = 0, highB = 0;
+    float lowA = 1, lowB = 1, lowC = 1, highA = 0, highB = 0, highC = 0;
     for (int i = 0; i < 8; ++i) {
         scene.shift = phase(i);
-        const auto [a, b] = compare();
+        const auto [a, b, c] = compare();
         lowA = min(lowA, a.darkening);
         lowB = min(lowB, b.darkening);
         highA = max(highA, a.darkening);
         highB = max(highB, b.darkening);
+        lowC = min(lowC, c.darkening);
+        highC = max(highC, c.darkening);
     }
     check(highB > .04f && highB - lowB < .8f * (highA - lowA), "reduce slat flicker without erasing it");
     std::printf("slat, eight jitter phases, peak-to-peak %.6f -> %.6f\n", highA - lowA, highB - lowB);
+    std::printf("B/C slat, peak-to-peak %.6f -> %.6f\n", highB - lowB, highC - lowC);
     scene.shift = 0;
     scene.width = 60;
     scene.start = 1.5;
@@ -199,7 +262,7 @@ void checkMovingSilhouettes() {
         for (int i = 0; i < 64; ++i) {
             scene.start = .75 + i / 18.;
             scene.shift = phase(i % 8);
-            const auto [a, b] = compare();
+            const auto [a, b, c] = compare();
             if (i > 0) {
                 variationA += abs(a.darkening - previousA);
                 variationB += abs(b.darkening - previousB);
@@ -231,7 +294,7 @@ void checkPrecision() {
                             scene.tilt = tilt;
                             for (int phaseIndex = 0; phaseIndex < 8; ++phaseIndex) {
                                 scene.shift = phase(phaseIndex);
-                                const auto [a, b] = compare();
+                                const auto [a, b, c] = compare();
                                 worstA = max(worstA, a.darkening);
                                 worstB = max(worstB, b.darkening);
                                 ++count;
@@ -251,18 +314,21 @@ void checkRange() {
     settings.farPlane = 4.08f;
     for (float direction : {-1.f, 1.f}) {
         scene.tilt = {2.f * direction, 0};
-        const auto [a, b] = compare();
+        const auto [a, b, c] = compare();
         check(a.darkening > .001f && b.darkening < .001f, "far clip does not close an inclined plane");
         std::printf("far clip %+.0f false darkening %.6f -> %.6f\n", direction, a.darkening, b.darkening);
     }
     reset(321, 241, 1.f);
     scene.z = .95 * extent.y / 9.; // 4.5 pixels of projected reach.
     scene.height = .30;
-    const auto [a, b] = compare();
+    const auto [a, b, c] = compare();
     check(a.repeats == 6 && a.fetchCount == 18 && b.fetchCount == 12, "one distinct inner tap on each side");
+    check(c.fetchCount == 8, "four short-reach taps were already gathered");
     check(b.darkening > 0 && b.darkening < a.darkening, "a repeated thin blocker cannot become a solid wall");
     std::printf("short reach, samples %d -> %d, darkening %.6f -> %.6f\n",
                 a.fetchCount, b.fetchCount, a.darkening, b.darkening);
+    std::printf("B/C short reach, samples %d -> %d, darkening %.6f -> %.6f\n",
+                b.fetchCount, c.fetchCount, b.darkening, c.darkening);
 
     reset();
     scene.width = 80;
@@ -288,6 +354,81 @@ void checkRange() {
             check(!sample.gatherCount && !sample.fetchCount, "border before gather");
     }
 }
+
+void checkOpenTaps() {
+    reset();
+    const auto flat = compare();
+    check(flat.b.fetchCount == 18 && flat.c.fetchCount == 18, "full reach has no gathered taps");
+    check(flat.b.dotCount - flat.c.dotCount == 36, "skip distance and height on eighteen level taps");
+    scene.tilt = {0, .4f};
+    const auto pitched = compare();
+    check(pitched.b.dotCount - pitched.c.dotCount == 12, "skip exactly the six level taps on a pitched plane");
+    std::printf("full reach, B -> C explicit vec3 dot calls, flat %d -> %d, pitched %d -> %d\n",
+                flat.b.dotCount, flat.c.dotCount, pitched.b.dotCount, pitched.c.dotCount);
+
+    // At +2 px move a strip forward exactly far enough to match center
+    // depth. It still rises above a tilted receiver. A raw equality check
+    // without the normal guard would delete the blocker in either case.
+    for (bool horizontal : {false, true}) {
+        reset();
+        scene.axis = scene.tilt = horizontal ? vec2{1, 0} : vec2{0, 1};
+        scene.start = 1.5;
+        const double pixel = horizontal ? double(settings.rayScale.x) / extent.x
+                                        : double(settings.rayScale.y) / extent.y;
+        scene.height = scene.z * 4. * pixel;
+        const ivec2 offset = horizontal ? ivec2{2, 0} : ivec2{1, 2};
+        check(sampleDepth(receiver + offset) == sampleDepth(receiver), "tilted equal-depth fixture");
+        check(compare().c.darkening > .01f, "equal raw depth can occlude on an incline");
+    }
+}
+
+void checkGatherTransitions() {
+    // At 29 px only the positive-slope diagonal fits. At 20 px both
+    // it and the horizontal axis fit. The other diagonal never fits.
+    reset(321, 241, 1.f);
+    for (double reach : {29., 20.}) {
+        scene.z = .95 * extent.y / (2. * reach);
+        const auto result = compare();
+        check(result.b.fetchCount == 18 && result.c.fetchCount == (reach == 29. ? 16 : 14),
+              "intermediate reach reads exactly the missing texels");
+    }
+
+    // Cross both transitions of each major axis. The first is where
+    // tap 1 splits from tap 0, the second leaves the gather footprint.
+    int receivers = 0, saved = 0;
+    for (auto format : {Depth::D24, Depth::D32}) {
+        for (double major : {1., std::sqrt(.75)}) {
+            for (double tap : {.28, .055}) {
+                for (double scale : {.999, 1., 1.001}) {
+                    reset(321, 241, 1.f);
+                    scene.format = format;
+                    scene.z = .95 * extent.y * major * tap * scale / (3. * settings.rayScale.y);
+                    scene.height = .12;
+                    // Opposite signs on X,Y are not covered by either gather.
+                    for (vec2 axis : {vec2{1, 0}, vec2{-1, 0}, vec2{1, 1}, vec2{-1, -1},
+                                      vec2{1, -1}, vec2{-1, 1}}) {
+                        scene.axis = axis;
+                        scene.start = axis.y == 0 ? .5 : 1.5;
+                        for (int i = 0; i < 8; ++i) {
+                            scene.shift = phase(i);
+                            // Break sign symmetry so swapped gather lanes
+                            // cannot hide behind equal opposing integrals.
+                            scene.tilt = i < 2 ? vec2{0, 0} : vec2{.31f, -.17f};
+                            scene.clear = i == 5;
+                            receiver = i < 6 ? extent / 3 : (i == 6 ? ivec2{1, 1} : extent - 2);
+                            settings.encoded = float(i % 2);
+                            const auto result = compare();
+                            ++receivers;
+                            saved += result.b.fetchCount - result.c.fetchCount;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    check(saved > 0, "transition sweep must exercise gathered values");
+    std::printf("B/C gather transitions, %d receivers, %d fewer texelFetch calls\n", receivers, saved);
+}
 } // namespace probe
 } // namespace
 
@@ -302,5 +443,7 @@ int main() {
     probe::checkMovingSilhouettes();
     probe::checkPrecision();
     probe::checkRange();
+    probe::checkOpenTaps();
+    probe::checkGatherTransitions();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
