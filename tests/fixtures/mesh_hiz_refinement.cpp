@@ -243,13 +243,13 @@ void checkGuards() {
     }
     bindPacket();
     for (float sign : {-1.F, 1.F}) {
-        visible({}, {sign*(1-1.F/1921),0,.75F,1}, {});
-        visible({}, {0,sign*(1-1.F/1079),.75F,1}, {});
+        visible({}, vec4{sign*(1-1.F/1921),0,.75F,1}, vec4{});
+        visible({}, vec4{0,sign*(1-1.F/1079),.75F,1}, vec4{});
     }
-    visible({}, {0,0,.01F,1}, {0,0,.01F,0});
-    visible({}, {0,0,.99F,1}, {0,0,.01F,0});
-    visible({}, {0,0,.75F,0}, extent);
-    visible({}, center, {-.01F,0,0,0});
+    visible({}, vec4{0,0,.01F,1}, vec4{0,0,.01F,0});
+    visible({}, vec4{0,0,.99F,1}, vec4{0,0,.01F,0});
+    visible({}, vec4{0,0,.75F,0}, extent);
+    visible({}, center, vec4{-.01F,0,0,0});
     mat4 eye{};
     eye.matrix.at(3,3) = 0;
     visible(eye,center,extent);
@@ -257,8 +257,8 @@ void checkGuards() {
         mat4 m{};
         m.matrix.at(0,2) = bad;
         visible(m,center,extent);
-        visible({}, {0,bad,.75F,1}, extent);
-        visible({}, center, {bad,0,0,0});
+        visible({}, vec4{0,bad,.75F,1}, extent);
+        visible({}, center, vec4{bad,0,0,0});
     }
 }
 
