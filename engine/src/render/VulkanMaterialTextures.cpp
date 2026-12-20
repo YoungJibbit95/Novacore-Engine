@@ -12,6 +12,7 @@
 #include "SkyEnvironment.hpp"
 #include "vulkan/materials/MaterialBlockCompression.hpp"
 #include "vulkan/materials/MaterialFrame.hpp"
+#include "vulkan/materials/MaterialImageUploader.hpp"
 #include "vulkan/materials/MaterialStreaming.hpp"
 #include "novacore/core/Log.hpp"
 #include <bit>
@@ -23,54 +24,9 @@
 
 namespace novacore::render {
 namespace {
-struct TextureBuffer final {
-    VkDevice device{};
-    VkBuffer buffer{};
-    VkDeviceMemory memory{};
-    void* mapped = nullptr;
-    ~TextureBuffer() {
-        if (mapped) {
-            vkUnmapMemory(device, memory);
-        }
-        if (buffer) {
-            vkDestroyBuffer(device, buffer, nullptr);
-        }
-        if (memory) {
-            vkFreeMemory(device, memory, nullptr);
-        }
-    }
-};
-struct TextureImage final {
-    VkDevice device{};
-    VkImage image{};
-    VkDeviceMemory memory{};
-    VkImageView view{};
-    // Cache by channel contract, not the physical format of a compact backing image.
-    VkFormat sourceFormat{};
-    std::uint32_t mipLevels = 1;
-    bool completeMipChain = false;
-    std::uint64_t hash = 0;
-    detail::MaterialImageAllocation allocation;
-    std::shared_ptr<const std::vector<std::uint8_t>> source;
-    ~TextureImage() {
-        if (view) {
-            vkDestroyImageView(device, view, nullptr);
-        }
-        if (image) {
-            vkDestroyImage(device, image, nullptr);
-        }
-        if (memory) {
-            vkFreeMemory(device, memory, nullptr);
-        }
-    }
-};
-struct PendingTextureUpload final {
-    VkCommandPool pool{};
-    VkQueue queue{};
-    VkCommandBuffer command{};
-    std::unique_ptr<TextureBuffer> staging;
-    std::shared_ptr<TextureImage> image;
-};
+using detail::TextureBuffer;
+using detail::TextureImage;
+
 VkSamplerAddressMode addressMode(int value) {
     return value == 33071   ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
            : value == 33648 ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
@@ -151,7 +107,6 @@ struct VulkanMaterialTextures::Stream final {
 struct VulkanMaterialTextures::Impl final {
     detail::MaterialStreamBudget streamBudget;
     bool blockCompression = false;
-    VkPhysicalDevice physical{};
     VkDevice device{};
     VkDescriptorSetLayout layout{};
     VkDescriptorSetLayout emptyLayout{};
@@ -174,10 +129,7 @@ struct VulkanMaterialTextures::Impl final {
     bool attemptedCore = false;
     bool ready = false;
     bool loggedOutputFormat = false;
-    std::shared_ptr<detail::MaterialImageBudget> budget;
-    // Inline storage already exists before submission: retaining a failed-wait
-    // upload performs no host allocation while the device may still use it.
-    std::optional<PendingTextureUpload> pendingUpload;
+    detail::MaterialImageUploader imageUploader;
     VkDescriptorSetLayout environmentLayout{};
     VkDescriptorPool environmentPool{};
     VkDescriptorSet environmentSet{};
@@ -193,237 +145,6 @@ struct VulkanMaterialTextures::Impl final {
     detail::SkyRadianceSnapshot jobSource{};
     bool environmentPrepared = false;
     bool loggedEnvironmentFallback = false;
-
-    bool retirePendingUpload() {
-        if (!pendingUpload) {
-            return true;
-        }
-        const auto completion = vkQueueWaitIdle(pendingUpload->queue);
-        if (completion != VK_SUCCESS && completion != VK_ERROR_DEVICE_LOST) {
-            return false;
-        }
-        vkFreeCommandBuffers(device, pendingUpload->pool, 1, &pendingUpload->command);
-        pendingUpload.reset();
-        return true;
-    }
-
-    std::optional<std::uint32_t> memoryType(std::uint32_t mask, VkMemoryPropertyFlags flags) const {
-        VkPhysicalDeviceMemoryProperties properties{};
-        vkGetPhysicalDeviceMemoryProperties(physical, &properties);
-        for (std::uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
-            if ((mask & (1U << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) {
-                return i;
-            }
-        }
-        return std::nullopt;
-    }
-    bool allocate(const VkMemoryRequirements& requirements, VkMemoryPropertyFlags flags, VkDeviceMemory& result) {
-        const auto type = memoryType(requirements.memoryTypeBits, flags);
-        if (!type) {
-            return false;
-        }
-        VkMemoryAllocateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        info.allocationSize = requirements.size;
-        info.memoryTypeIndex = *type;
-        return vkAllocateMemory(device, &info, nullptr, &result) == VK_SUCCESS;
-    }
-    std::unique_ptr<TextureBuffer> buffer(VkDeviceSize size, VkBufferUsageFlags usage) {
-        auto result = std::make_unique<TextureBuffer>();
-        result->device = device;
-        VkBufferCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.size = size;
-        info.usage = usage;
-        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (vkCreateBuffer(device, &info, nullptr, &result->buffer) != VK_SUCCESS) {
-            return {};
-        }
-        VkMemoryRequirements requirements{};
-        vkGetBufferMemoryRequirements(device, result->buffer, &requirements);
-        if (!allocate(requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                      result->memory) ||
-            vkBindBufferMemory(device, result->buffer, result->memory, 0) != VK_SUCCESS ||
-            vkMapMemory(device, result->memory, 0, VK_WHOLE_SIZE, 0, &result->mapped) != VK_SUCCESS) {
-            return {};
-        }
-        return result;
-    }
-
-    bool supportsFilteredTexture(VkFormat format, bool generateMips) const {
-        VkFormatProperties properties{};
-        vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
-        auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        if (generateMips) {
-            required |= VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
-        }
-        return (properties.optimalTilingFeatures & required) == static_cast<VkFormatFeatureFlags>(required);
-    }
-
-    std::shared_ptr<TextureImage> uploadPixels(std::uint32_t width, std::uint32_t height,
-                                               std::span<const std::uint8_t> pixels, VkFormat format, bool generateMips,
-                                               VkCommandPool pool, VkQueue queue, VkComponentMapping components = {},
-                                               std::uint32_t layers = 1, std::uint32_t suppliedMipLevels = 0,
-                                               std::span<const VkBufferImageCopy> suppliedCopies = {}) {
-        if (pendingUpload || !supportsFilteredTexture(format, generateMips)) {
-            return {};
-        }
-        auto result = std::make_shared<TextureImage>();
-        result->device = device;
-        result->sourceFormat = format;
-        result->mipLevels =
-            suppliedMipLevels
-                ? suppliedMipLevels
-                : (generateMips ? static_cast<std::uint32_t>(std::bit_width(std::max(width, height))) : 1);
-        result->completeMipChain = generateMips || (width == 1 && height == 1);
-        VkImageCreateInfo image{};
-        image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        image.imageType = VK_IMAGE_TYPE_2D;
-        image.flags = layers == 6 ? VkImageCreateFlags{VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT} : VkImageCreateFlags{0};
-        image.format = format;
-        image.extent = {width, height, 1};
-        image.mipLevels = result->mipLevels;
-        image.arrayLayers = layers;
-        image.samples = VK_SAMPLE_COUNT_1_BIT;
-        image.tiling = VK_IMAGE_TILING_OPTIMAL;
-        image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                      (generateMips ? VkImageUsageFlags{VK_IMAGE_USAGE_TRANSFER_SRC_BIT} : VkImageUsageFlags{0});
-        image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (vkCreateImage(device, &image, nullptr, &result->image) != VK_SUCCESS) {
-            return {};
-        }
-        VkMemoryRequirements requirements{};
-        vkGetImageMemoryRequirements(device, result->image, &requirements);
-        if (!result->allocation.reserve(budget, requirements.size)) {
-            core::logWarning("render", "Material image budget rejected " + std::to_string(requirements.size) +
-                                           " bytes (used " + std::to_string(budget ? budget->used : 0) + ", limit " +
-                                           std::to_string(budget ? budget->limit : 0) + "); explicit texture fallback");
-            return {};
-        }
-        if (!allocate(requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, result->memory) ||
-            vkBindImageMemory(device, result->image, result->memory, 0) != VK_SUCCESS) {
-            return {};
-        }
-        auto staging = buffer(pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        if (!staging) {
-            return {};
-        }
-        std::memcpy(staging->mapped, pixels.data(), pixels.size());
-        VkCommandBufferAllocateInfo allocation{};
-        allocation.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocation.commandPool = pool;
-        allocation.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocation.commandBufferCount = 1;
-        VkCommandBuffer command{};
-        if (vkAllocateCommandBuffers(device, &allocation, &command) != VK_SUCCESS) {
-            return {};
-        }
-        VkCommandBufferBeginInfo begin{};
-        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        bool success = vkBeginCommandBuffer(command, &begin) == VK_SUCCESS;
-        const auto transition = [&](std::uint32_t first, std::uint32_t count, VkImageLayout before, VkImageLayout after,
-                                    VkAccessFlags sourceAccess, VkAccessFlags targetAccess,
-                                    VkPipelineStageFlags sourceStage, VkPipelineStageFlags targetStage) {
-            VkImageMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.srcAccessMask = sourceAccess;
-            barrier.dstAccessMask = targetAccess;
-            barrier.oldLayout = before;
-            barrier.newLayout = after;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = result->image;
-            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, layers};
-            vkCmdPipelineBarrier(command, sourceStage, targetStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-        };
-        if (success) {
-            transition(0, result->mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
-                       VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-            VkBufferImageCopy copy{};
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.imageExtent = {width, height, 1};
-            vkCmdCopyBufferToImage(command, staging->buffer, result->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                   suppliedCopies.empty() ? 1U : static_cast<std::uint32_t>(suppliedCopies.size()),
-                                   suppliedCopies.empty() ? &copy : suppliedCopies.data());
-            auto previousWidth = static_cast<std::int32_t>(width);
-            auto previousHeight = static_cast<std::int32_t>(height);
-            for (std::uint32_t level = 1; generateMips && level < result->mipLevels; ++level) {
-                transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                           VK_PIPELINE_STAGE_TRANSFER_BIT);
-                const auto nextWidth = std::max(1, previousWidth / 2);
-                const auto nextHeight = std::max(1, previousHeight / 2);
-                VkImageBlit blit{};
-                blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
-                blit.srcOffsets[1] = {previousWidth, previousHeight, 1};
-                blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
-                blit.dstOffsets[1] = {nextWidth, nextHeight, 1};
-                vkCmdBlitImage(command, result->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, result->image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-                transition(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-                previousWidth = nextWidth;
-                previousHeight = nextHeight;
-            }
-            transition(generateMips ? result->mipLevels - 1 : 0, generateMips ? 1 : result->mipLevels,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                       VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-            success = vkEndCommandBuffer(command) == VK_SUCCESS;
-            if (success) {
-                VkSubmitInfo submit{};
-                submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-                submit.commandBufferCount = 1;
-                submit.pCommandBuffers = &command;
-                success = vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-                if (success) {
-                    const auto completion = vkQueueWaitIdle(queue);
-                    success = completion == VK_SUCCESS;
-                    if (!success && completion != VK_ERROR_DEVICE_LOST) {
-                        pendingUpload.emplace(PendingTextureUpload{pool, queue, command, std::move(staging), result});
-                        core::logWarning("render", "Material upload completion unconfirmed; retaining "
-                                                   "command/staging/image until queue completion");
-                        return {};
-                    }
-                }
-            }
-        }
-        vkFreeCommandBuffers(device, pool, 1, &command);
-        if (!success) {
-            return {};
-        }
-        VkImageViewCreateInfo view{};
-        view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        view.image = result->image;
-        view.viewType = layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
-        view.format = format;
-        view.components = components;
-        view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, result->mipLevels, 0, layers};
-        if (vkCreateImageView(device, &view, nullptr, &result->view) != VK_SUCCESS) {
-            return {};
-        }
-        return result;
-    }
-
-    bool supportsSampledImage(VkFormat format, std::uint32_t size, std::uint32_t levels, bool cube) const {
-        VkFormatProperties properties{};
-        vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
-        constexpr auto required =
-            VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        if ((properties.optimalTilingFeatures & required) != required) {
-            return false;
-        }
-        VkImageFormatProperties image{};
-        return vkGetPhysicalDeviceImageFormatProperties(physical, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
-                                                        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                                                        cube ? VkImageCreateFlags{VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT}
-                                                             : VkImageCreateFlags{0},
-                                                        &image) == VK_SUCCESS &&
-               image.maxExtent.width >= size && image.maxExtent.height >= size && image.maxMipLevels >= levels &&
-               image.maxArrayLayers >= (cube ? 6U : 1U);
-    }
 
     bool createEnvironmentDescriptors() {
         if (!environmentLayout) {
@@ -507,9 +228,9 @@ struct VulkanMaterialTextures::Impl final {
         GeneratedSky result;
         try {
             if (generate) {
-                if (!supportsSampledImage(VK_FORMAT_R32G32B32A32_SFLOAT, detail::skyCubeSize,
-                                              detail::skyCubeMipLevels, true) ||
-                    !supportsSampledImage(VK_FORMAT_R32G32_SFLOAT, detail::skyBrdfSize, 1, false)) {
+                if (!imageUploader.supportsSampledImage(VK_FORMAT_R32G32B32A32_SFLOAT, detail::skyCubeSize,
+                                                        detail::skyCubeMipLevels, true) ||
+                    !imageUploader.supportsSampledImage(VK_FORMAT_R32G32_SFLOAT, detail::skyBrdfSize, 1, false)) {
                     fallback();
                     return;
                 }
@@ -539,8 +260,8 @@ struct VulkanMaterialTextures::Impl final {
                                                  values.size() * sizeof(float));
         };
         if (!brdfImage) {
-            brdfImage = uploadPixels(detail::skyBrdfSize, detail::skyBrdfSize, bytes(pixels.brdf),
-                                     VK_FORMAT_R32G32_SFLOAT, false, pool, queue);
+            brdfImage = imageUploader.uploadPixels(detail::skyBrdfSize, detail::skyBrdfSize, bytes(pixels.brdf),
+                                                  VK_FORMAT_R32G32_SFLOAT, false, pool, queue);
             if (!brdfImage) {
                 fallback();
                 return;
@@ -555,9 +276,9 @@ struct VulkanMaterialTextures::Impl final {
             copies[level].imageExtent = {size, size, 1};
             offset += static_cast<VkDeviceSize>(size) * size * 6 * 4 * sizeof(float);
         }
-        const auto image =
-            uploadPixels(detail::skyCubeSize, detail::skyCubeSize, bytes(pixels.cube), VK_FORMAT_R32G32B32A32_SFLOAT,
-                         false, pool, queue, {}, 6, detail::skyCubeMipLevels, copies);
+        const auto image = imageUploader.uploadPixels(
+            detail::skyCubeSize, detail::skyCubeSize, bytes(pixels.cube), VK_FORMAT_R32G32B32A32_SFLOAT, false,
+            pool, queue, {}, 6, detail::skyCubeMipLevels, copies);
         if (!image || !createEnvironmentDescriptors()) {
             fallback();
             return;
@@ -587,7 +308,7 @@ struct VulkanMaterialTextures::Impl final {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         core::logInfo("render", "Sky specular IBL worker_ms=" + std::to_string(result.generationMs) +
                                     " render_upload_ms=" + std::to_string(elapsed) +
-                                    " shared_image_bytes=" + std::to_string(budget->used));
+                                    " shared_image_bytes=" + std::to_string(imageUploader.imageBudget()->used));
     }
 
     MaterialSampler sampler(const assets::GltfSamplerData& source, std::uint32_t levels) {
@@ -628,7 +349,7 @@ struct VulkanMaterialTextures::Impl final {
         if (!blockCompression || (!scalar && format != VK_FORMAT_R8G8_UNORM)) return {};
         const auto bc = scalar ? VK_FORMAT_BC4_UNORM_BLOCK : VK_FORMAT_BC5_UNORM_BLOCK;
         const auto size = std::max(decoded.width, decoded.height);
-        if (!supportsSampledImage(bc, size, mips ? std::bit_width(size) : 1U, false)) return {};
+        if (!imageUploader.supportsSampledImage(bc, size, mips ? std::bit_width(size) : 1U, false)) return {};
         const auto blocks = detail::compressMaterialBlocks(decoded.pixels, decoded.width, decoded.height,
                                                            scalar ? 1U : 2U, mips);
         if (!blocks) return {};
@@ -639,8 +360,9 @@ struct VulkanMaterialTextures::Impl final {
             copies[i].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1};
             copies[i].imageExtent = {width, height, 1};
         }
-        auto result = uploadPixels(decoded.width, decoded.height, blocks->bytes, bc, false, pool, queue, components,
-                                   1, blocks->count, std::span{copies}.first(blocks->count));
+        auto result = imageUploader.uploadPixels(decoded.width, decoded.height, blocks->bytes, bc, false, pool,
+                                                 queue, components, 1, blocks->count,
+                                                 std::span{copies}.first(blocks->count));
         if (result) result->completeMipChain = mips;
         return result;
     }
@@ -648,11 +370,11 @@ struct VulkanMaterialTextures::Impl final {
     std::shared_ptr<TextureImage> image(const assets::GltfImageData& source, VkFormat format,
                                         detail::MaterialMipRequest request,
                                         VkCommandPool pool, VkQueue queue) {
-        if (pendingUpload || !source.encodedBytes || source.encodedBytes->empty()) {
+        if (imageUploader.hasPendingUpload() || !source.encodedBytes || source.encodedBytes->empty()) {
             return {};
         }
         const bool mips = request.generateChain;
-        if (format == VK_FORMAT_R8G8_UNORM && !supportsFilteredTexture(format, mips)) {
+        if (format == VK_FORMAT_R8G8_UNORM && !imageUploader.supportsFilteredTexture(format, mips)) {
             format = VK_FORMAT_R8G8B8A8_UNORM;
         }
         const auto hash = detail::imageContentHash(*source.encodedBytes);
@@ -678,12 +400,14 @@ struct VulkanMaterialTextures::Impl final {
             decoded.width = decoded.height = 1;
             decoded.pixels.resize(4);
         }
+        const auto* budget = imageUploader.imageBudget();
         const bool reduced = budget && budget->preferLowerBaseMip(decoded.width, decoded.height, request.allowReduction) &&
             detail::reduceMaterialBaseMip(decoded.pixels, decoded.width, decoded.height, format == VK_FORMAT_R8G8B8A8_SRGB);
         VkComponentMapping components{};
         const auto sourceFormat = format;
         const bool mr = format == VK_FORMAT_R8G8_UNORM;
-        if ((mr || format == VK_FORMAT_R8G8B8A8_UNORM) && supportsFilteredTexture(VK_FORMAT_R8_UNORM, mips)) {
+        if ((mr || format == VK_FORMAT_R8G8B8A8_UNORM) &&
+            imageUploader.supportsFilteredTexture(VK_FORMAT_R8_UNORM, mips)) {
             const auto channels = mr ? detail::MaterialChannels::GreenBlue : detail::MaterialChannels::Rgba;
             if (const auto channelMap = detail::packScalarMaterial(decoded.pixels, channels)) {
                 const auto swizzle = [](detail::ScalarChannel channel) {
@@ -700,7 +424,8 @@ struct VulkanMaterialTextures::Impl final {
             // Preserve glTF G/B sampling for every mip using a view of the RG image.
             components = {VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_R,
                           VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_ONE};
-        } else if (format == VK_FORMAT_R8G8B8A8_UNORM && supportsFilteredTexture(VK_FORMAT_R8G8_UNORM, mips)) {
+        } else if (format == VK_FORMAT_R8G8B8A8_UNORM &&
+                   imageUploader.supportsFilteredTexture(VK_FORMAT_R8G8_UNORM, mips)) {
             if (const auto endpoints = detail::packLinearMaterialRg(decoded.pixels)) {
                 components = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,
                               endpoints->blueOne ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_ZERO,
@@ -710,8 +435,9 @@ struct VulkanMaterialTextures::Impl final {
         }
         auto result = uploadLinearBlocks(decoded, format, mips, pool, queue, components);
         const bool compressed = result != nullptr;
-        if (!compressed && !pendingUpload) {
-            result = uploadPixels(decoded.width, decoded.height, decoded.pixels, format, mips, pool, queue, components);
+        if (!compressed && !imageUploader.hasPendingUpload()) {
+            result = imageUploader.uploadPixels(decoded.width, decoded.height, decoded.pixels, format, mips, pool,
+                                                queue, components);
         }
         if (result) {
             result->sourceFormat = sourceFormat;
@@ -748,7 +474,8 @@ struct VulkanMaterialTextures::Impl final {
             return false;
         }
         for (std::uint32_t slot = 0; slot < slotCount; ++slot) {
-            auto frame = buffer(detail::materialFrameLayerCount * VkDeviceSize{cameraStride}, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            auto frame = imageUploader.buffer(detail::materialFrameLayerCount * VkDeviceSize{cameraStride},
+                                              VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
             if (!frame) {
                 return false;
             }
@@ -794,9 +521,9 @@ struct VulkanMaterialTextures::Impl final {
             {{255, 255, 255, 255}, {255, 255, 255, 255}, {128, 128, 255, 255}, {0, 0, 0, 255}}};
         decltype(defaults) pendingDefaults{};
         for (std::size_t i = 0; i < pendingDefaults.size(); ++i) {
-            pendingDefaults[i] =
-                uploadPixels(1, 1, pixels[i], i == 0 || i == 3 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
-                             false, pool, queue);
+            pendingDefaults[i] = imageUploader.uploadPixels(
+                1, 1, pixels[i], i == 0 || i == 3 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
+                false, pool, queue);
             if (!pendingDefaults[i]) return false;
         }
         defaults = std::move(pendingDefaults);
@@ -811,7 +538,6 @@ bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, 
                                     const RendererCreateInfo& info) {
     impl_->blockCompression = info.materialBlockCompression && blockCompressionEnabled;
     impl_->streamBudget.limit = info.materialStreamImagesPerFrame;
-    impl_->physical = physical;
     impl_->device = device;
     impl_->slotCount = slots;
     VkPhysicalDeviceProperties properties{};
@@ -829,8 +555,8 @@ bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, 
             largestLocalHeap = std::max(largestLocalHeap, memory.memoryHeaps[i].size);
         }
     }
-    impl_->budget = std::make_shared<detail::MaterialImageBudget>();
-    impl_->budget->limit = detail::materialImageLimit(largestLocalHeap, info.materialImageBudgetBytes);
+    impl_->imageUploader.initialize(physical, device,
+                                   detail::materialImageLimit(largestLocalHeap, info.materialImageBudgetBytes));
     if (!impl_->createFrames()) {
         shutdown();
         return false;
@@ -841,7 +567,7 @@ bool VulkanMaterialTextures::create(VkPhysicalDevice physical, VkDevice device, 
 }
 void VulkanMaterialTextures::finishPendingUpload() {
     for (int attempt = 0; attempt < 3; ++attempt) {
-        if (impl_->retirePendingUpload()) {
+        if (impl_->imageUploader.retirePendingUpload()) {
             return;
         }
     }
@@ -901,7 +627,7 @@ bool VulkanMaterialTextures::prepare(const RenderFrameInfo& frame, VkFormat outp
     if (!frame.materialTexturesEnabled || !frame.skyEnvironmentReflectionsEnabled || !frame.sky.enabled) {
         impl_->environmentGate.deactivate();
     }
-    if (!impl_->retirePendingUpload()) {
+    if (!impl_->imageUploader.retirePendingUpload()) {
         impl_->environmentGate.suspend();
         return false;
     }
@@ -937,7 +663,7 @@ bool VulkanMaterialTextures::prepare(const RenderFrameInfo& frame, VkFormat outp
         impl_->environmentGate.suspend();
     }
     // A pending sky upload defers the asset preparation loop.
-    return !impl_->pendingUpload;
+    return !impl_->imageUploader.hasPendingUpload();
 }
 
 void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent,
@@ -958,7 +684,7 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(
         stream = std::move(*progress);
         progress.reset();
     }
-    if (!impl_->ready || impl_->pendingUpload || mesh.materials.size() > 4096 || mesh.images.size() > 4096) {
+    if (!impl_->ready || impl_->imageUploader.hasPendingUpload() || mesh.materials.size() > 4096 || mesh.images.size() > 4096) {
         return {};
     }
     const auto count = mesh.materials.size() + 1;
@@ -969,7 +695,7 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(
         result->device = impl_->device;
         result->sets.resize(count);
         result->usage.resize(count);
-        result->uniforms = impl_->buffer(impl_->materialStride * count, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        result->uniforms = impl_->imageUploader.buffer(impl_->materialStride * count, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         if (!result->uniforms) {
             return {};
         }
@@ -1070,7 +796,7 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(
                         progress = std::make_shared<Stream>(std::move(stream));
                         return {};
                     }
-                    if (impl_->pendingUpload) {
+                    if (impl_->imageUploader.hasPendingUpload()) {
                         return {}; // Roll back descriptors; keep the submitted upload alive in Impl.
                     }
                     const auto sampler = image ? impl_->sampler(texture->sampler, image->mipLevels) : Impl::MaterialSampler{};
@@ -1141,7 +867,8 @@ std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(
 bool VulkanMaterialTextures::streamDeferred() const { return impl_->streamBudget.deferred; }
 std::uint64_t VulkanMaterialTextures::streamDeferralCount() const { return impl_->streamBudget.deferrals; }
 std::size_t VulkanMaterialTextures::residentBlockCompressedImageCount() const {
-    return impl_->budget ? impl_->budget->compressedImages : 0;
+    const auto* budget = impl_->imageUploader.imageBudget();
+    return budget ? budget->compressedImages : 0;
 }
 
 VkDescriptorSetLayout VulkanMaterialTextures::layout() const { return impl_->layout; }
@@ -1170,15 +897,24 @@ VulkanMaterialTextures::MapUsage VulkanMaterialTextures::mapUsage(const Asset& a
 float VulkanMaterialTextures::anisotropySupported() const { return impl_->anisotropy.supported; }
 float VulkanMaterialTextures::anisotropyEnabled() const { return impl_->anisotropy.enabled; }
 std::size_t VulkanMaterialTextures::residentImageCount() const {
-    return impl_->budget ? impl_->budget->cachedImages : 0;
+    const auto* budget = impl_->imageUploader.imageBudget();
+    return budget ? budget->cachedImages : 0;
 }
 std::size_t VulkanMaterialTextures::residentReducedImageCount() const {
-    return impl_->budget ? impl_->budget->reducedImages : 0;
+    const auto* budget = impl_->imageUploader.imageBudget();
+    return budget ? budget->reducedImages : 0;
 }
-std::uint64_t VulkanMaterialTextures::residentImageBytes() const { return impl_->budget ? impl_->budget->used : 0; }
-std::uint64_t VulkanMaterialTextures::imageBudgetBytes() const { return impl_->budget ? impl_->budget->limit : 0; }
+std::uint64_t VulkanMaterialTextures::residentImageBytes() const {
+    const auto* budget = impl_->imageUploader.imageBudget();
+    return budget ? budget->used : 0;
+}
+std::uint64_t VulkanMaterialTextures::imageBudgetBytes() const {
+    const auto* budget = impl_->imageUploader.imageBudget();
+    return budget ? budget->limit : 0;
+}
 std::uint64_t VulkanMaterialTextures::imageBudgetRejectCount() const {
-    return impl_->budget ? impl_->budget->rejected : 0;
+    const auto* budget = impl_->imageUploader.imageBudget();
+    return budget ? budget->rejected : 0;
 }
 
 } // namespace novacore::render
