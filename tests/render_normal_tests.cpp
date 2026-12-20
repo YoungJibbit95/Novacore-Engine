@@ -1,4 +1,5 @@
 #include "../engine/src/render/lighting/MeshLighting.hpp"
+#include "../engine/src/render/vulkan/passes/mesh/MeshDrawConstants.hpp"
 #include "../engine/src/render/vulkan/passes/mesh/MeshDrawMath.hpp"
 
 #include <bit>
@@ -7,6 +8,7 @@
 #include <array>
 #include <cfenv>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -195,6 +197,69 @@ void testSurfaceRipplePacking() {
     }
 }
 
+void testMeshDrawConstants() {
+    using namespace novacore::render;
+    using namespace novacore::render::detail;
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    RenderMesh3D mesh{};
+    for (float angle : {0.0F, -0.0F, 13.0F, inf, nan}) {
+        for (float scale : {-2.0F, 0.0F, 1.0F, std::numeric_limits<float>::denorm_min(), inf, nan}) {
+            mesh.scale = {scale, 0.5F, 3.0F};
+            for (int axis = 0; axis < 3; ++axis) {
+                mesh.yawDegrees = axis == 0 ? angle : 0.0F;
+                mesh.pitchDegrees = axis == 1 ? angle : 0.0F;
+                mesh.rollDegrees = axis == 2 ? angle : 0.0F;
+                const auto ref = meshNormalTransform(mesh);
+                const auto got = mesh_draw::drawNormalTransform(mesh);
+                expect(ref.has_value() == got.has_value(), "normal fast path retains transform admission");
+                if (ref && got) {
+                    expect(std::memcmp(ref->rotation.data(), got->rotation.data(), sizeof(ref->rotation)) == 0 &&
+                           ref->inverseScale == got->inverseScale, "normal fast path preserves quaternion bits and scale");
+                }
+            }
+        }
+    }
+
+    mesh = {};
+    mesh.scale = {-2.0F, 4.0F, 8.0F};
+    mesh.material.rimScale = 9.0F;
+    mesh.material.specularScale = -1.0F;
+    const auto normal = meshNormalTransform(mesh).value();
+    RenderWorldLighting lighting{};
+    lighting.rimIntensity = 0.125F;
+    lighting.specularIntensity = 0.5F;
+    const auto layer = packMeshLayerLighting(lighting);
+    auto clip = identity();
+    clip.at(0, 3) = -12.0F;
+    novacore::assets::GltfMaterialData material{};
+    const auto check = [&](const novacore::assets::GltfMaterialData* source, bool textured) {
+        const auto actual = mesh_draw::pushConstantsForMesh(clip, mesh, normal, lighting, layer,
+                                                            mesh.color, source, textured);
+        const auto response = packMeshSurfaceResponse(mesh, textured, 0.375F, 0.0F);
+        const auto factors = packUnitPair(source ? std::clamp(source->metallicFactor, 0.0F, 1.0F) : 0.08F,
+                                          source ? std::clamp(source->roughnessFactor, 0.04F, 1.0F) : 0.72F);
+        const WorldMeshPushConstants expected{clip.value, mesh.color, normal.rotation, normal.inverseScale,
+            layer.sunDirection, {layer.fillDirection, layer.ambientFill, response, factors}};
+        expect(std::memcmp(&actual, &expected, sizeof(expected)) == 0,
+               "instance and push payloads match general packing byte for byte");
+    };
+    for (float roughness : {1.0F, 0.0F, 0.04F, 0.72F, std::nextafter(1.0F, 0.0F), -inf, inf, nan}) {
+        material.roughnessFactor = roughness;
+        for (float metallic : {0.0F, -0.0F, 1.0F, 0.4F, 0.999F, -inf, inf, nan}) {
+            material.metallicFactor = metallic;
+            mesh.surfaceRippleSeconds = -1.0F;
+            check(&material, true);
+            mesh.surfaceRippleSeconds = 40.0F;
+            check(&material, true);
+            check(&material, false);
+        }
+    }
+    mesh.layer = RenderMeshLayer::ViewModel;
+    check(nullptr, true);
+    check(nullptr, false);
+}
+
 void testMeshLayerLighting() {
     using namespace novacore::render;
     RenderWorldLighting lighting{};
@@ -266,6 +331,7 @@ int main() {
     testRotationLightingAndBakedVertices();
     testBoundedPushPacking();
     testMeshLayerLighting();
+    testMeshDrawConstants();
     testSurfaceRipplePacking();
     std::cout << "maximum packed direction error: " << maximumDirectionErrorDegrees
               << " degrees; scalar error: " << maximumScalarError << '\n';

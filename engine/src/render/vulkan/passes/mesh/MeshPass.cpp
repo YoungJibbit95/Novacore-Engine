@@ -1,18 +1,17 @@
 #include "MeshPass.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "MeshDrawConstants.hpp"
 #include "MeshDrawMath.hpp"
 #include "MeshInstanceBatch.hpp"
 #include "MeshInstanceStream.hpp"
 #include "MeshHiZ.hpp"
 #include "../environment/EnvironmentPass.hpp"
-#include "../../VulkanShaderInterfaces.hpp"
 #include "../../device/VulkanDeviceContext.hpp"
 #include "../../../lighting/MeshLighting.hpp"
 #include "VulkanMeshBindings.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 
 namespace novacore::render::detail {
@@ -32,44 +31,6 @@ const MeshPassPipeline& meshPipeline(const MeshPassPipelines& pipelines, bool en
     if (environment) return shadowed ? pipelines.environmentShadowed : pipelines.environment;
     if (textured) return shadowed ? pipelines.texturedShadowed : pipelines.textured;
     return shadowed ? pipelines.shadowed : pipelines.base;
-}
-
-[[nodiscard]] std::array<float, 4> packedMaterialResponse(
-    const RenderWorldLighting& lighting,
-    const RenderMaterialFallback& material,
-    const assets::GltfMaterialData* gltfMaterial) {
-    const auto safeMaterial = sanitizeRenderMaterialFallback(material);
-    return {
-        std::clamp(lighting.rimIntensity * safeMaterial.rimScale, 0.0F, 1.0F),
-        std::clamp(lighting.specularIntensity * safeMaterial.specularScale, 0.0F, 1.0F),
-        gltfMaterial == nullptr ? 0.08F : std::clamp(gltfMaterial->metallicFactor, 0.0F, 1.0F),
-        gltfMaterial == nullptr ? 0.72F : std::clamp(gltfMaterial->roughnessFactor, 0.04F, 1.0F),
-    };
-}
-
-[[nodiscard]] WorldMeshPushConstants pushConstantsForMesh(
-    const Mat4& worldViewProjection,
-    const RenderMesh3D& mesh,
-    const detail::MeshNormalTransform& normalTransform,
-    const RenderWorldLighting& lighting,
-    const PackedMeshLayerLighting& layerLighting,
-    std::array<float, 4> color,
-    const assets::GltfMaterialData* gltfMaterial,
-    bool textured) {
-    const auto response = packedMaterialResponse(lighting, mesh.material, gltfMaterial);
-    return WorldMeshPushConstants{
-        worldViewProjection.value,
-        color,
-        normalTransform.rotation,
-        normalTransform.inverseScale,
-        layerLighting.sunDirection,
-        {
-            layerLighting.fillDirection,
-            layerLighting.ambientFill,
-            detail::packMeshSurfaceResponse(mesh, textured, response[0], response[1]),
-            detail::packUnitPair(response[2], response[3]),
-        },
-    };
 }
 
 } // namespace
@@ -95,7 +56,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         if (mesh.layer != layer || !mesh.mesh.isValid()) {
             continue;
         }
-        const auto normalTransform = detail::meshNormalTransform(mesh);
+        const auto normalTransform = mesh_draw::drawNormalTransform(mesh);
         if (!normalTransform) {
             if (!diagnostics.loggedInvalidTransform) {
                 core::logWarning(
@@ -219,7 +180,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                         std::clamp(primitiveColor[2] + gltfMaterial->emissiveFactor.z * 0.35F, 0.0F, 1.0F);
                 }
             }
-            const auto constants = pushConstantsForMesh(
+            const auto constants = mesh_draw::pushConstantsForMesh(
                 clip,
                 mesh,
                 *normalTransform,
