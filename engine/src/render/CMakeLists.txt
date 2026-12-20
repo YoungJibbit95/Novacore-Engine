@@ -8,6 +8,7 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/VulkanUiRenderer.cpp
     engine/src/render/VulkanDirectionalShadowMap.cpp
     engine/src/render/VulkanMaterialTextures.cpp
+    engine/src/render/vulkan/materials/MaterialImageUploader.cpp
     engine/src/render/vulkan/materials/MaterialFrame.cpp
     engine/src/render/SkyEnvironment.cpp
     engine/src/render/Renderer.cpp

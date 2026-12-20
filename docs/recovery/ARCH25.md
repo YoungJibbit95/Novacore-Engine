@@ -1,0 +1,23 @@
+# ARCH25 · Private Vulkan material image uploads
+
+Base `0f672bf7ffe1d6932c260fea772936720a23185e`. The split supports the [Nexus B4 resource boundary](../development/nexus/engine/tasks/BASE.md#eng-3b345e40) and the [private renderer layout](../architecture/MODULAR_ARCHITECTURE.md#responsibility-owned-directories).
+
+`VulkanMaterialTextures.cpp` goes from 1,185 to 921 lines. The material owner still coordinates descriptors, sampler and image caches, streaming policy and the sky worker. `engine/src/render/vulkan/materials/MaterialImageUploader.cpp` owns Vulkan buffer and image allocation, format checks, mip transfers, the byte budget and retention after an unconfirmed queue wait. The uploader borrows the device, pool and queue. `finishPendingUpload()` still enforces the teardown contract before those handles are destroyed. Pixel and copy-region inputs remain spans. The subsystem CMake list adds one source to `Novacore::Engine` under the same Vulkan/SDL feature guards. The public SDK and output shaders need no migrations.
+
+The structural check compares seven moved method bodies and both resource destructors with the base, and verifies source registration and private header placement. MSVC compiled both translation units with Vulkan and SDL enabled and with both disabled. The existing material streaming, BC4/BC5 and material frame checks passed. The independent review found no code or lifetime issues. The full engine and linked Nemisis builds, GPU validation and CI are integration gates. The lead should verify material residency and sky reflections during map load, resize and teardown on the exact candidate before changing either consumer pin.
+
+## Proposed follow-up boundaries
+
+Treat each row as a separate review package. Prioritize a verified ARCH25 integration before taking the next renderer split.
+
+| Area | Source boundary | Acceptance |
+| --- | --- | --- |
+| Renderer | Move swapchain creation, destruction and rebuild orchestration from `VulkanBackend.cpp` toward `vulkan/presentation/`. Keep submit, frame-slot advance and command recording with the backend until presentation ownership is verified. | `novacore_studio_swapchain_probe`, backend lifetime and presentation suites, and real Vulkan resize and shutdown. |
+| Assets | Move node parsing, local transforms and hierarchy validation from `GltfDocument.cpp` into `assets/import/gltf/GltfNodes.*`. Keep mesh decoding and the `GltfAccessors` boundary in place. | Matched GLTF_TRACE replay and Nemisis skeletal import on the exact candidate. |
+| ECS | Keep `ecs/World.cpp` and `novacore/ecs/World.hpp` as the facade. Characterize entity lifecycle and typed component mutations before separating slot/generation internals from storage/query internals. | Deterministic stale-ID, ordering and mutation tests with the existing smoke suite. |
+| Physics | Extract `resolveBounds` and side depenetration with their private helpers from `CharacterController.cpp` into `physics/character/CharacterDepenetration.*`. Preserve contact accumulation and the sweep boundary. | Matched KCC traces, contact order and game movement replay. |
+| Animation | Move `sampleRootTransform` and `sampleValidatedPlayback` from `AnimationRuntime.cpp` into `animation/playback/`. Keep track interpolation with `AnimationClip.cpp`, and retain blend publication, runtime state and the Ozz boundary. | `novacore_animation_runtime_tests`, Ozz parity when enabled and Nemisis first-person pose checks. |
+| Networking | Split `encodeSnapshot`, `decodeSnapshot` and their delta counterparts from `SnapshotReplication.cpp` into `net/replication/SnapshotCodec.cpp`. Keep delta application and baseline storage separate from transport. | `novacore_netcode_tests` and byte-for-byte codec traces with loss and reordering replay. |
+| World | Split the private JSON reader in `WorldJson.cpp` from `serializeWorldJson`. Keep `WorldDocument.cpp` in charge of document validation and identity. | JSON and document suites and a round trip on an authored Nemisis map. |
+| IO | Keep `FileSystem.cpp` with synchronous path and file helpers. Put `FileChangeTracker` and snapshot polling in a private `io/watch/` source when adding file-change coverage. | Exercise create, replace, delete and path normalization through existing public entry points. |
+| Shaders and tests | Pilot grouping `world_mesh*` shader sources under `shaders/vulkan/mesh/` and move the matching compile inputs in `cmake/Shaders.cmake`. Group `material_frame_tests.cpp` and `material_streaming_tests.cpp` under `tests/render/materials/` in a separate package, with registration in `cmake/Tests.cmake`. | Preserve shader binary basenames and verify exact shader outputs and CTest names before widening either move. |
