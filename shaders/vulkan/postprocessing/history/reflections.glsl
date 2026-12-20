@@ -32,6 +32,7 @@ vec3 localReflection(vec2 uv, vec2 texel, vec3 p, vec3 normal, float roughness, 
     // sample in front of geometry before considering a crossing.
     const float reach = 20.0;
     float front = 0.0;
+    float frontDepth = 0.0;
     for (int i = 1; i <= 12; ++i) {
         float t = float(i) / 12.0;
         float back = reach * t * t;
@@ -42,6 +43,7 @@ vec3 localReflection(vec2 uv, vec2 texel, vec3 p, vec3 normal, float roughness, 
         float z = viewDepth(raw);
         if (raw >= 1.0 || samplePoint.z < z) {
             front = back;
+            frontDepth = raw < 1.0 ? z : 0.0;
             continue;
         }
         if (front == 0.0) break;
@@ -54,6 +56,7 @@ vec3 localReflection(vec2 uv, vec2 texel, vec3 p, vec3 normal, float roughness, 
             float sceneZ = viewDepth(d);
             if (d >= 1.0 || q.z < sceneZ) {
                 front = mid;
+                frontDepth = d < 1.0 ? sceneZ : 0.0;
             } else {
                 back = mid;
                 hit = coord;
@@ -61,14 +64,18 @@ vec3 localReflection(vec2 uv, vec2 texel, vec3 p, vec3 normal, float roughness, 
             }
         }
 
-        // A silhouette can flip the depth test without an intersection.
-        // Fade those depth jumps and reject hits within the origin footprint.
+        // A narrow ray interval can straddle a silhouette even when its
+        // back endpoint lies within thickness. Require scene depth on both
+        // sides and fade as the sampled depth layers diverge.
         float gap = p.z + ray.z * back - z;
         float thickness = 0.075 + 0.006 * z;
+        float depthJump = abs(frontDepth - z);
+        if (frontDepth == 0.0 || depthJump >= 2.0 * thickness || gap >= thickness) break;
         vec2 edge = min(hit, 1.0 - hit);
         float pixels = length((hit - uv) / texel);
-        if (gap >= thickness || pixels <= 2.0 || any(lessThan(edge, 4.0 * texel))) break;
+        if (pixels <= 2.0 || any(lessThan(edge, 4.0 * texel))) break;
         float confidence = 1.0 - smoothstep(0.3 * thickness, thickness, gap);
+        confidence *= 1.0 - smoothstep(thickness, 2.0 * thickness, depthJump);
         confidence *= smoothstep(2.0, 7.0, pixels) * smoothstep(0.0, 0.075, min(edge.x, edge.y));
         confidence *= (1.0 - smoothstep(0.7 * reach, reach, back)) * (1.0 - smoothstep(45.0, 65.0, p.z));
         confidence *= smoothstep(0.04, 0.2, ray.z) * smoothstep(0.025, 0.1, facing);
