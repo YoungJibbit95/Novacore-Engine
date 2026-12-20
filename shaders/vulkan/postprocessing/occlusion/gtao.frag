@@ -15,6 +15,18 @@ layout(push_constant) uniform Settings {
 
 const float radius = 0.95;
 
+// Keep the current pipeline as the control until the matched Vulkan run.
+// Both variants use the same depth image, push constants and tap budget.
+#ifndef NOVACORE_GTAO_EDGE_CONTACTS
+#define NOVACORE_GTAO_EDGE_CONTACTS 0
+#endif
+
+#if NOVACORE_GTAO_EDGE_CONTACTS
+// One D24 step also bounds the D32F spacing immediately below clear depth.
+const float rawDepthStep = 1.0 / 16777215.0;
+const float contactRangeSquared = 0.04;
+#endif
+
 // Depth reconstruction. The ray is the view position at unit depth.
 struct Receiver {
     ivec2 pixel;
@@ -25,6 +37,9 @@ struct Receiver {
     vec3 eye;
     vec3 normal;
     float reach;
+#if NOVACORE_GTAO_EDGE_CONTACTS
+    float depthStepScale;
+#endif
 };
 
 float viewDepth(float raw) {
@@ -42,9 +57,54 @@ vec3 receiverNormal(vec4 upperLeft, vec4 lowerRight, float z, vec2 pixelSlope, v
     // one side can still belong to a continuous tilted receiver.
     vec2 largest = max(abs(forward), abs(backward));
     gradient = mix(gradient, vec2(0.0), lessThan(forward * backward, -0.25 * largest * largest));
+#if NOVACORE_GTAO_EDGE_CONTACTS
+    // On a plane the second difference vanishes up to depth quantization.
+    // Center the derivative only there: choosing the smaller slope on a
+    // staircase consistently tilts the normal toward the camera.
+    gradient = mix(gradient, 0.5 * (backward + forward),
+                   lessThan(abs(backward - forward), vec2(2.5 * rawDepthStep)));
+#endif
     gradient *= z * (1.0 / settings.nearPlane - 1.0 / settings.farPlane) / pixelSlope;
     return normalize(vec3(gradient, -1.0 - dot(gradient, ray)));
 }
+
+#if NOVACORE_GTAO_EDGE_CONTACTS
+// A raw-depth difference maps to normal height through both endpoints'
+// view depths. A centered derivative adds up to half a step of uncertainty
+// per pixel of extrapolation on each axis. Keep the 2 mm floor nearby.
+float heightBias(Receiver surface, float z, vec2 offset) {
+    float steps = 1.0 + 0.5 * (abs(offset.x) + abs(offset.y));
+    return max(0.002, surface.depthStepScale * z * steps);
+}
+
+// At full reach the inner ring visits (2,0), (1,2) and their mirrors.
+// A horizontal strip one pixel from the receiver can fall through all
+// six directions. The normal gathers already contain this missing ring.
+float adjacentContact(Receiver surface, float center, float before, float after, vec2 axis) {
+    // A convex silhouette, a clear neighbor or a continuous slope supplies
+    // no evidence for a crease. Never interpolate two depth layers.
+    float curvature = (center - before) + (center - after);
+    if (curvature <= 2.5 * rawDepthStep || max(before, after) >= 1.0) return 0.0;
+    float z = viewDepth(min(before, after));
+    vec3 delta = surface.ray * (z - surface.z);
+    delta.xy += (after < before ? axis : -axis) * surface.pixelSlope * z;
+    float d2 = dot(delta, delta);
+    float height = max(0.0, dot(surface.normal, delta) - heightBias(surface, z, axis));
+    // Unit hemisphere integral to elevation e is sin(e)^2 per azimuth.
+    float proximity = 1.0 - smoothstep(0.0016, contactRangeSquared, d2);
+    return proximity * height * height / max(d2, 1e-10);
+}
+
+float resolveContacts(Receiver surface, vec4 upperLeft, vec4 lowerRight, float occlusion) {
+    // One adjacent texel spans about 53 degrees at its center. Credit at
+    // most 45 degrees and never add it to an already occluded sector.
+    const float fraction = 0.125;
+    if (occlusion >= fraction) return occlusion;
+    float x = adjacentContact(surface, upperLeft.y, upperLeft.x, lowerRight.z, vec2(1.0, 0.0));
+    float y = adjacentContact(surface, upperLeft.y, upperLeft.z, lowerRight.x, vec2(0.0, 1.0));
+    return max(occlusion, fraction * max(x, y));
+}
+#endif
 
 // Horizon search. Return the horizon cosine and the short-range contact.
 vec2 horizon(Receiver surface, vec2 dir, float openCos) {
@@ -53,27 +113,58 @@ vec2 horizon(Receiver surface, vec2 dir, float openCos) {
     float contact = 0.0;
     // Keep the outer reach and move the middle tap closer to small creases.
     const float taps[3] = float[3](0.055, 0.28, 0.85);
-    for (int j = 0; j < 3; ++j) {
+#if NOVACORE_GTAO_EDGE_CONTACTS
+    int first = 0;
+    float detached = 0.0;
+    // With these three slice directions both inner taps round to the same
+    // texel below this threshold. Read it once, never as its own support.
+    float major = max(abs(dir.x), abs(dir.y));
+    if (major * (surface.reach * taps[1]) < 1.5) first = 1;
+#else
+    const int first = 0;
+#endif
+    for (int j = first; j < 3; ++j) {
         // Integer conversion truncates toward zero. Resolve half-pixel
         // ties outward on both sides, including the shortest diagonal tap.
         ivec2 offset = ivec2(dir * max(1.0, surface.reach * taps[j]) + 0.5 * sign(dir));
         ivec2 q = surface.pixel + offset;
         if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, surface.extent))) break;
+#if NOVACORE_GTAO_EDGE_CONTACTS
+        float raw = texelFetch(worldDepth, q, 0).r;
+        float z = viewDepth(raw);
+#else
         float z = viewDepth(texelFetch(worldDepth, q, 0).r);
+#endif
         vec3 delta = surface.ray * (z - surface.z);
         delta.xy += vec2(offset) * surface.pixelSlope * z;
         float d2 = dot(delta, delta);
+        // A rounded diagonal tap can leave its ideal slice. Test its actual
+        // height above the tangent plane before extending that slice.
+#if NOVACORE_GTAO_EDGE_CONTACTS
+        float height = dot(surface.normal, delta);
+        // A clear texel is not a wall, even when a slanted surface reaches
+        // the far clip inside the radius. Open terrain also needs no angle
+        // or falloff evaluation. Continue searching beyond a missing tap.
+        float bias = heightBias(surface, z, vec2(offset));
+        if (!(raw < 1.0 && d2 < radius * radius && height > bias)) continue;
+        height -= bias - 0.002;
+#endif
         float weight = 1.0 - smoothstep(0.06, 1.0, d2 / (radius * radius));
         float inverseDistance = inversesqrt(max(d2, 1e-10));
         float cosine = dot(surface.eye, delta) * inverseDistance;
-        // A rounded diagonal tap can leave its ideal slice. Test its actual
-        // height above the tangent plane before extending that slice.
+#if !NOVACORE_GTAO_EDGE_CONTACTS
         float height = dot(surface.normal, delta);
+#endif
         float rise = max(0.0, cosine - 0.025 - openCos) * weight * smoothstep(0.002, 0.005, height);
         // Keep the second highest rise as evidence of a continuous blocker.
         supported = max(supported, min(peak, rise));
         peak = max(peak, rise);
         if (j < 2) {
+#if NOVACORE_GTAO_EDGE_CONTACTS
+            // Only a tall, isolated interior sample is a likely detached
+            // silhouette. The last tap has no evidence beyond it.
+            detached = max(detached, rise * smoothstep(0.20, 0.30, height));
+#endif
             float elevation = (height - 0.002) * inverseDistance;
             float proximity = 1.0 - smoothstep(0.0016, 0.04, d2);
             // A close seam can legitimately be visible to only one tap.
@@ -84,6 +175,10 @@ vec2 horizon(Receiver surface, vec2 dir, float openCos) {
     // A second rise at least half as high supports the whole peak. The
     // outer tap on a solid wall naturally sits lower in the falloff.
     float horizonCos = openCos + mix(peak, min(peak, 2.0 * supported), 0.30);
+#if NOVACORE_GTAO_EDGE_CONTACTS
+    // Preserve a sustained horizon and the entire 20 cm contact region.
+    horizonCos -= 0.12 * max(0.0, detached - 2.0 * supported);
+#endif
     return vec2(clamp(horizonCos, -1.0, 1.0), contact);
 }
 
@@ -105,7 +200,14 @@ float sliceOcclusion(Receiver surface, vec2 dir) {
     float sine = projected.y / length(projected);
     vec2 a = horizon(surface, dir, -sine);
     vec2 b = horizon(surface, -dir, sine);
+#if NOVACORE_GTAO_EDGE_CONTACTS
+    // The integral is exactly zero for two open half slices. Avoid two
+    // acos and an atan on open ground, retaining the contact term below.
+    float arc = 0.0;
+    if (a.x > -sine || b.x > sine) arc = integrateSlice(projected, vec2(a.x, b.x));
+#else
     float arc = integrateSlice(projected, vec2(a.x, b.x));
+#endif
     // At a concave corner both half slices already contain a blocker. Limit
     // the contact boost by their overlap without weakening a one-sided seam.
     float contact = max(a.y, b.y) * (1.0 - 0.5 * min(a.y, b.y));
@@ -128,11 +230,20 @@ void main() {
     surface.ray = vec3((vec2(surface.pixel) + 0.5) * surface.pixelSlope - settings.rayScale, 1.0);
     surface.eye = normalize(-surface.ray);
     surface.normal = receiverNormal(upperLeft, lowerRight, surface.z, surface.pixelSlope, surface.ray.xy);
+#if NOVACORE_GTAO_EDGE_CONTACTS
+    surface.depthStepScale = rawDepthStep * surface.z * (1.0 / settings.nearPlane - 1.0 / settings.farPlane)
+                           * -dot(surface.normal, surface.ray);
+#endif
     float ao = sliceOcclusion(surface, vec2(1.0, 0.0))
              + sliceOcclusion(surface, vec2(0.5, 0.8660254))
              + sliceOcclusion(surface, vec2(-0.5, 0.8660254));
     float fade = (1.0 - smoothstep(24.0, 44.0, surface.z)) * smoothstep(3.0, 8.0, surface.reach);
+#if NOVACORE_GTAO_EDGE_CONTACTS
+    float occlusion = resolveContacts(surface, upperLeft, lowerRight, ao / 3.0);
+    float visibility = 1.0 - settings.strength * fade * clamp(occlusion, 0.0, 0.78);
+#else
     float visibility = 1.0 - settings.strength * fade * clamp(ao / 3.0, 0.0, 0.78);
+#endif
     // UNORM contains already-encoded world color. SRGB attachments blend linearly.
     if (settings.encoded > 0.5) visibility = pow(visibility, 1.0 / 2.2);
     factor = vec4(vec3(visibility), 1.0);
