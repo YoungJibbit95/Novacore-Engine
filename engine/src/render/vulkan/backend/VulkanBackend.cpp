@@ -28,7 +28,6 @@
 #include "../device/VulkanDeviceContext.hpp"
 #include "../../camera/CameraMath.hpp"
 #include "../../lighting/DirectionalShadowMath.hpp"
-#include "../resources/mesh/GpuMeshResidency.hpp"
 #include "../resources/mesh/GpuSkinningData.hpp"
 #include "../../geometry/MeshBounds.hpp"
 #include "../resources/mesh/DynamicMeshUpdates.hpp"
@@ -36,6 +35,7 @@
 #include "../../visibility/SpatialIndexRanges.hpp"
 #include "../presentation/SwapchainPresentSemaphores.hpp"
 #include "../passes/shadows/VulkanDirectionalShadowMap.hpp"
+#include "../materials/MeshMaterialPreparation.hpp"
 #include "../materials/VulkanMaterialTextures.hpp"
 #include "../passes/ui/VulkanUiRenderer.hpp"
 
@@ -139,9 +139,6 @@ using detail::VulkanMeshVertex;
 }
 
 using detail::GpuBuffer;
-
-using detail::GpuMeshState;
-using detail::resourceKey;
 
 #endif
 
@@ -462,32 +459,20 @@ struct VulkanBackend::Impl final {
             skyEnvironmentPrepared = worldMeshEnvironmentPipeline != VK_NULL_HANDLE &&
                 (!directionalShadowsPrepared || worldMeshEnvironmentShadowedPipeline != VK_NULL_HANDLE);
         }
-        for (const auto& mesh : frame.worldMeshes) {
-            if (!mesh.mesh.isValid()) {
-                continue;
-            }
-            const auto found = meshStore.resources().find(resourceKey(mesh.mesh));
-            if (found == meshStore.resources().end() || found->second.state != GpuMeshState::Resident) {
-                continue;
-            }
-            auto& asset = found->second;
-            if (!asset.attemptedMaterialUpload && asset.textureSource) {
-                asset.attemptedMaterialUpload = true;
+        detail::prepareMeshMaterials(frame.worldMeshes, meshStore.resources(), detail::resourceKey,
+            [this](detail::GpuMeshAsset& asset) {
                 asset.materialTextures = materialTextureOwner.upload(*asset.textureSource, asset.materialStream,
                                                                       commandPool, deviceContext.graphicsQueue());
                 if (materialTextureOwner.streamDeferred()) {
-                    asset.attemptedMaterialUpload = false;
-                    break;
+                    return detail::MeshMaterialUpload::Deferred;
                 }
                 if (!asset.materialTextures) {
                     core::logWarning("render",
                                      "Mesh material upload failed; retaining factor rendering for " + asset.assetId);
-                    // A pending upload may have suspended all new image work.
-                    // Leave later assets unattempted for the next safe prepare.
-                    break;
+                    return detail::MeshMaterialUpload::Failed;
                 }
-            }
-        }
+                return detail::MeshMaterialUpload::Complete;
+            });
     }
 
     void recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, const RenderFrameInfo& frame) {
