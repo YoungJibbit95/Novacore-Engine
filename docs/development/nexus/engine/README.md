@@ -43,4 +43,4 @@ Die Nummern in den Titeln stammen aus dem Fachplan. Die Spalte P0 zählt Aufgabe
 
 Die Engine liefert öffentliche Header, wiederverwendbare Targets, Tests und eine konkrete Revision. Das Spiel prüft seine Konfiguration gegen diese Revision. 51 direkte Verweise auf Nemisis und sechs auf Studio bezeichnen fachliche Voraussetzungen im Plan. Die Engine baut weiterhin eigenständig.
 
-[Modulgrenzen](../../../architecture/MODULAR_ARCHITECTURE.md) · [Technische Roadmap](../../ENGINE_EXECUTION_ROADMAP.md) · [Prüfprotokoll](../../../recovery/TEST_AUDIT.md)
+[Modulgrenzen](../../../architecture/MODULAR_ARCHITECTURE.md) · [Aktuelle Quellstruktur](../../../architecture/ENGINE_SOURCE_MAP.md) · [Technische Roadmap](../../ENGINE_EXECUTION_ROADMAP.md) · [Prüfprotokoll](../../../recovery/TEST_AUDIT.md)

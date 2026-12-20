@@ -1,0 +1,15 @@
+# ARCH26 · Engine source layout by responsibility
+
+Base `0f672bf7ffe1d6932c260fea772936720a23185e` plus the reviewed ARCH25 material upload split. The [source map](../architecture/ENGINE_SOURCE_MAP.md) lists the actual private files in all eleven `engine/src` subsystems and tells contributors where to extend them. Headless CI regenerates the expected map in memory and checks every C++ source against its reachable CMake source list.
+
+- The renderer facade stays at `render/Renderer.cpp`. Vulkan device and frame coordination, diagnostics, materials, resources and presentation now have explicit owners. Postprocessing keeps pass coordination together and gives GTAO, temporal history, HDR resolve and scene-color copies their own folders under `render/postprocessing`.
+- Core separates runtime, configuration and diagnostics. ECS keeps entity lifetime with `ecs/world`. Animation separates runtime, playback, skeleton, rig and math. Assets distinguish the catalog, CPU import, load scheduling and world resources. Physics groups character mechanics, rigid bodies, simulation, authoring and replay.
+- Networking separates protocol encoding, transport, peer sessions and snapshot replication. Platform separates window, input and audio. World separates document, serialization and terrain. IO file watching and sandbox reporting each have their own implementation source. Their public functions and bodies were retained.
+
+The structural check compares 91 relocations and 56 include-only edits against the exact base and verifies both IO and sandbox source splits. Headless configuration generated 100 distinct engine translation units. Focused MSVC syntax checks and the file watcher, sandbox report, history and HDR CPU checks passed. The public SDK headers, shader sources and shader binary names are outside this migration. Historical links still resolve at their pinned revisions. Nemisis remains a consumer of the same public package and CMake target.
+
+The sole portability edit in a moved body casts the selected WorldHistory image aspect to `VkImageAspectFlags`, the destination field type. Strict MSVC reproduced C2397 on the base function. The full candidate unit now passes MSVC and MinGW syntax checking, with compile-time assertions confirming the unchanged color and depth values of 1 and 2. The parity check allows that exact replacement on one line.
+
+The source-map checker rejected a real unregistered `.cpp` in an isolated fixture and passed after registration. The headless Nemisis configure resolved the same 100 engine sources and generated the `nemisis_game` link rule using the public engine include root. The [GTAO navigation guide](../architecture/MODULAR_ARCHITECTURE.md#follow-gtao-from-a-frame-to-the-shader) follows the editor and game entries through the pass to the shader.
+
+The integration gates are the full NovaCore link, SDK consumer, matching Nemisis build and native Vulkan runs for postprocessing and resize or teardown. Review glTF parity against the same fixtures, then check the Engine source map in headless CI before moving either consumer pin.

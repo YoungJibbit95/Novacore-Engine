@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../RenderMath.hpp"
+#include "../../../camera/RenderMath.hpp"
 #include "novacore/render/Renderer.hpp"
 
 #include <array>

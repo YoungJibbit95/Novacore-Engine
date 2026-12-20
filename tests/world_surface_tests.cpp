@@ -1,5 +1,5 @@
 #include "novacore/assets/WorldSurface.hpp"
-#include "../engine/src/render/MaterialTextureMath.hpp"
+#include "../engine/src/render/materials/MaterialTextureMath.hpp"
 
 #include <cmath>
 #include <cstdlib>

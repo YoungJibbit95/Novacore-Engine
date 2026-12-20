@@ -5,8 +5,8 @@
 #include "../device/VulkanDeviceCapabilities.hpp"
 #include "../resources/CreateDeviceObject.hpp"
 #include "../VulkanObjectHandle.hpp"
-#include "../../VulkanPresentTiming.hpp"
-#include "../../VulkanDiagnostics.hpp"
+#include "VulkanPresentTiming.hpp"
+#include "../diagnostics/VulkanDiagnostics.hpp"
 #include "novacore/core/Log.hpp"
 #include "novacore/platform/Window.hpp"
 #include <SDL3/SDL.h>

@@ -1,7 +1,7 @@
 #include "../engine/src/render/vulkan/materials/MaterialFrame.hpp"
-#include "../engine/src/render/SkyEnvironment.hpp"
+#include "../engine/src/render/environment/SkyEnvironment.hpp"
 #include "../engine/src/render/lighting/HemisphereAmbient.hpp"
-#include "../engine/src/render/DirectionalShadowMath.hpp"
+#include "../engine/src/render/lighting/DirectionalShadowMath.hpp"
 #include "../engine/src/render/vulkan/passes/environment/SkyParameters.hpp"
 #include <algorithm>
 #include <cmath>

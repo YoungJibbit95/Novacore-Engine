@@ -1,4 +1,4 @@
-#include "../engine/src/render/MaterialTextureMath.hpp"
+#include "../engine/src/render/materials/MaterialTextureMath.hpp"
 #include "../engine/src/render/vulkan/materials/MaterialBlockCompression.hpp"
 #include "../engine/src/render/vulkan/materials/MaterialStreaming.hpp"
 

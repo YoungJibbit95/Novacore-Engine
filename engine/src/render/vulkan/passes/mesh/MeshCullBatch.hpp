@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../SpatialIndexRanges.hpp"
+#include "../../../visibility/SpatialIndexRanges.hpp"
 
 #include <array>
 #include <algorithm>

@@ -3,7 +3,7 @@
 #include "../../resources/VulkanBufferOperations.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
 #include "MeshCullBatch.hpp"
-#include "../../../DynamicMeshUpdates.hpp"
+#include "../../resources/mesh/DynamicMeshUpdates.hpp"
 
 namespace novacore::render::detail {
 

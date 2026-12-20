@@ -1,11 +1,11 @@
 #include "VulkanRenderTargets.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../../postprocessing/HdrResolvePlan.hpp"
+#include "../../postprocessing/resolve/HdrResolvePlan.hpp"
 #include "../VulkanObjectHandle.hpp"
 #include "../resources/VulkanMemoryType.hpp"
 #include "../resources/CreateDeviceObject.hpp"
-#include "../../VulkanDiagnostics.hpp"
+#include "../diagnostics/VulkanDiagnostics.hpp"
 #include "novacore/core/Log.hpp"
 #include <array>
 #include <string>

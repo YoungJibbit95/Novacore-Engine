@@ -1,12 +1,12 @@
 #pragma once
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../VulkanBufferOperations.hpp"
-#include "../../../CameraCulling.hpp"
-#include "../../../DynamicMeshUpdates.hpp"
+#include "../../../visibility/CameraCulling.hpp"
+#include "DynamicMeshUpdates.hpp"
 #include "../../../visibility/GeometryLod.hpp"
-#include "../../../GpuMeshResidency.hpp"
-#include "../../../SpatialIndexRanges.hpp"
-#include "../../../VulkanMaterialTextures.hpp"
+#include "GpuMeshResidency.hpp"
+#include "../../../visibility/SpatialIndexRanges.hpp"
+#include "../../materials/VulkanMaterialTextures.hpp"
 
 #include <array>
 #include <cstddef>

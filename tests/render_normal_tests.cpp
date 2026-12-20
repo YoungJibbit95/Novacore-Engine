@@ -1,4 +1,4 @@
-#include "../engine/src/render/MeshLighting.hpp"
+#include "../engine/src/render/lighting/MeshLighting.hpp"
 #include "../engine/src/render/vulkan/passes/mesh/MeshDrawMath.hpp"
 
 #include <bit>

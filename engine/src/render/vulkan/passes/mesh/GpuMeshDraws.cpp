@@ -4,7 +4,7 @@
 #include "MeshHiZ.hpp"
 #include "../../resources/CreateDeviceObject.hpp"
 #include "../../resources/VulkanTransferResult.hpp"
-#include "../../../ShaderModule.hpp"
+#include "../../pipelines/ShaderModule.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <cstring>

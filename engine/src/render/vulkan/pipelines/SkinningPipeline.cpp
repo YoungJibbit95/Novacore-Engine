@@ -1,8 +1,8 @@
 #include "SkinningPipeline.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../../GpuSkinningData.hpp"
-#include "../../ShaderModule.hpp"
-#include "../../VulkanDiagnostics.hpp"
+#include "../resources/mesh/GpuSkinningData.hpp"
+#include "ShaderModule.hpp"
+#include "../diagnostics/VulkanDiagnostics.hpp"
 #include <algorithm>
 #include <array>
 #include <filesystem>

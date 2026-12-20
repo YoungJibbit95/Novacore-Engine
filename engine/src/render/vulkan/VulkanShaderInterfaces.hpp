@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../GpuSkinningData.hpp"
+#include "resources/mesh/GpuSkinningData.hpp"
 
 #include <array>
 #include <cstddef>

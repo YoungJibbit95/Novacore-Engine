@@ -1,15 +1,12 @@
 # NovaCore Assets subsystem sources
+include("${CMAKE_CURRENT_LIST_DIR}/import/gltf/CMakeLists.txt")
+
 target_sources(novacore_engine PRIVATE
-    engine/src/assets/GltfAnimationBridge.cpp
-    engine/src/assets/GltfDocument.cpp
-    engine/src/assets/import/gltf/GltfAccessors.cpp
-    engine/src/assets/import/gltf/GltfSource.cpp
-    engine/src/assets/GltfMetadata.cpp
-    engine/src/assets/ImageDecoder.cpp
-    engine/src/assets/AssetManifest.cpp
-    engine/src/assets/AssetRegistry.cpp
-    engine/src/assets/AssetStreamer.cpp
-    engine/src/assets/AssetTypes.cpp
-    engine/src/assets/StaticWorldMesh.cpp
-    engine/src/assets/WorldSurface.cpp
+    engine/src/assets/import/image/ImageDecoder.cpp
+    engine/src/assets/catalog/AssetManifest.cpp
+    engine/src/assets/catalog/AssetRegistry.cpp
+    engine/src/assets/streaming/AssetStreamer.cpp
+    engine/src/assets/catalog/AssetTypes.cpp
+    engine/src/assets/world/StaticWorldMesh.cpp
+    engine/src/assets/world/WorldSurface.cpp
 )

@@ -2,10 +2,10 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
-#include "../../../CameraCulling.hpp"
-#include "../../../CameraMath.hpp"
-#include "../../../ShaderModule.hpp"
-#include "../../../VulkanDiagnostics.hpp"
+#include "../../../visibility/CameraCulling.hpp"
+#include "../../../camera/CameraMath.hpp"
+#include "../../pipelines/ShaderModule.hpp"
+#include "../../diagnostics/VulkanDiagnostics.hpp"
 #include "../../VulkanObjectHandle.hpp"
 #include "../../pipelines/VulkanPipelineBuilders.hpp"
 #include "../../resources/VulkanTransferResult.hpp"

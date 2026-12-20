@@ -1,6 +1,6 @@
 # NovaCore World subsystem sources
 target_sources(novacore_engine PRIVATE
-    engine/src/world/RadialTerrain.cpp
-    engine/src/world/WorldDocument.cpp
-    engine/src/world/WorldJson.cpp
+    engine/src/world/terrain/RadialTerrain.cpp
+    engine/src/world/document/WorldDocument.cpp
+    engine/src/world/serialization/WorldJson.cpp
 )

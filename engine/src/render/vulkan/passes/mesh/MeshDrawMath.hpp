@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../CameraMath.hpp"
+#include "../../../camera/CameraMath.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../../visibility/GeometryLod.hpp"
 #include "../../resources/mesh/GpuMeshResources.hpp"

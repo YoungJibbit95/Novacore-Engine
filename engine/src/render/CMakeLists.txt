@@ -1,20 +1,21 @@
 # NovaCore Render subsystem sources
+include("${CMAKE_CURRENT_LIST_DIR}/postprocessing/CMakeLists.txt")
+
 target_sources(novacore_engine PRIVATE
-    engine/src/render/vulkan/passes/postprocessing/SceneColorCopy.cpp
-    engine/src/render/Mesh.cpp
-    engine/src/render/UiDrawData.cpp
-    engine/src/render/VulkanDiagnostics.cpp
-    engine/src/render/ShaderModule.cpp
-    engine/src/render/VulkanUiRenderer.cpp
-    engine/src/render/VulkanDirectionalShadowMap.cpp
-    engine/src/render/VulkanMaterialTextures.cpp
+    engine/src/render/geometry/Mesh.cpp
+    engine/src/render/ui/UiDrawData.cpp
+    engine/src/render/vulkan/diagnostics/VulkanDiagnostics.cpp
+    engine/src/render/vulkan/pipelines/ShaderModule.cpp
+    engine/src/render/vulkan/passes/ui/VulkanUiRenderer.cpp
+    engine/src/render/vulkan/passes/shadows/VulkanDirectionalShadowMap.cpp
+    engine/src/render/vulkan/materials/VulkanMaterialTextures.cpp
     engine/src/render/vulkan/materials/MaterialImageUploader.cpp
     engine/src/render/vulkan/materials/MaterialFrame.cpp
-    engine/src/render/SkyEnvironment.cpp
+    engine/src/render/environment/SkyEnvironment.cpp
     engine/src/render/Renderer.cpp
     engine/src/render/effects/AtmosphericParticles.cpp
     engine/src/render/vulkan/passes/effects/AtmosphericParticlePass.cpp
-    engine/src/render/VulkanBackend.cpp
+    engine/src/render/vulkan/backend/VulkanBackend.cpp
     engine/src/render/vulkan/passes/DebugOverlayPass.cpp
     engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
     engine/src/render/vulkan/passes/mesh/MeshPass.cpp
@@ -22,10 +23,6 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/passes/mesh/MeshInstanceStream.cpp
     engine/src/render/vulkan/passes/mesh/MeshHiZ.cpp
     engine/src/render/vulkan/passes/world/WorldBoxPass.cpp
-    engine/src/render/vulkan/passes/postprocessing/PostProcessPass.cpp
-    engine/src/render/vulkan/passes/postprocessing/GtaoPass.cpp
-    engine/src/render/vulkan/passes/postprocessing/HdrResolvePass.cpp
-    engine/src/render/vulkan/passes/postprocessing/WorldHistoryPass.cpp
     engine/src/render/vulkan/passes/world/GpuWorldBoxes.cpp
     engine/src/render/vulkan/materials/MaterialBlockCompression.cpp
     engine/src/render/vulkan/passes/compute/SkinningPass.cpp
@@ -46,5 +43,5 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/pipelines/WorldGeometryPipelines.cpp
     engine/src/render/vulkan/pipelines/MeshPipelines.cpp
     engine/src/render/vulkan/pipelines/UiPipelines.cpp
-    engine/src/render/VulkanRuntime.cpp
+    engine/src/render/vulkan/device/VulkanRuntime.cpp
 )

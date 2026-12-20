@@ -1,8 +1,8 @@
 #include "GpuMeshStore.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../../../VulkanDiagnostics.hpp"
-#include "../../../GpuSkinningData.hpp"
-#include "../../../RenderMath.hpp"
+#include "../../diagnostics/VulkanDiagnostics.hpp"
+#include "GpuSkinningData.hpp"
+#include "../../../camera/RenderMath.hpp"
 #include "../../passes/mesh/MeshHiZ.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
 #include "novacore/core/Log.hpp"

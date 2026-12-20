@@ -4,7 +4,7 @@
 #include "../mesh/MeshDrawMath.hpp"
 #include "../mesh/MeshInstanceStream.hpp"
 #include "../mesh/MeshInstanceBatch.hpp"
-#include "../../../MeshLighting.hpp"
+#include "../../../lighting/MeshLighting.hpp"
 #include "../../../visibility/ShadowReceiverVolume.hpp"
 namespace novacore::render::detail {
 using mesh_draw::modelMatrixForMesh;

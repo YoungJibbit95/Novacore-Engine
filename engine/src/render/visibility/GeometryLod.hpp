@@ -1,7 +1,7 @@
 #pragma once
 
 #include "novacore/math/Types.hpp"
-#include "../CameraCulling.hpp"
+#include "CameraCulling.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -2,7 +2,7 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
-#include "../../MaterialTextureMath.hpp"
+#include "../../materials/MaterialTextureMath.hpp"
 
 #include <vulkan/vulkan.h>
 

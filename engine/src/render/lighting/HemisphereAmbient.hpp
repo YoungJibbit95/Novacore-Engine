@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../SkyEnvironment.hpp"
+#include "../environment/SkyEnvironment.hpp"
 
 namespace novacore::render::detail {
 

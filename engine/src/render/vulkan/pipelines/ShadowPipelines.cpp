@@ -2,8 +2,8 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../VulkanShaderInterfaces.hpp"
 #include "../VulkanObjectHandle.hpp"
-#include "../../ShaderModule.hpp"
-#include "../../VulkanDiagnostics.hpp"
+#include "ShaderModule.hpp"
+#include "../diagnostics/VulkanDiagnostics.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <array>

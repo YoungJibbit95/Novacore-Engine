@@ -1,6 +1,6 @@
-#include "../engine/src/render/DirectionalShadowMath.hpp"
+#include "../engine/src/render/lighting/DirectionalShadowMath.hpp"
 #include "../engine/src/render/visibility/ShadowReceiverVolume.hpp"
-#include "../engine/src/render/SpatialIndexRanges.hpp"
+#include "../engine/src/render/visibility/SpatialIndexRanges.hpp"
 #include "../engine/src/render/vulkan/passes/shadows/ShadowCasterBindings.hpp"
 
 #include <algorithm>

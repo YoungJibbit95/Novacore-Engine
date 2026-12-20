@@ -2,7 +2,7 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../device/VulkanDeviceContext.hpp"
-#include "../../SwapchainPresentSemaphores.hpp"
+#include "SwapchainPresentSemaphores.hpp"
 
 #include <cstdint>
 #include <optional>

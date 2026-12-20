@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../CameraCulling.hpp"
-#include "../DirectionalShadowMath.hpp"
+#include "CameraCulling.hpp"
+#include "../lighting/DirectionalShadowMath.hpp"
 
 namespace novacore::render::detail {
 

@@ -1,7 +1,7 @@
 #include "SkinningPass.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../device/VulkanDeviceContext.hpp"
-#include "../../../GpuSkinningData.hpp"
+#include "../../resources/mesh/GpuSkinningData.hpp"
 #include <algorithm>
 #include <cstring>
 namespace novacore::render::detail {

@@ -4,8 +4,8 @@
 
 #include "VulkanDeviceCapabilities.hpp"
 #include "VulkanDeviceCreation.hpp"
-#include "../../VulkanDiagnostics.hpp"
-#include "../../VulkanPresentTiming.hpp"
+#include "../diagnostics/VulkanDiagnostics.hpp"
+#include "../presentation/VulkanPresentTiming.hpp"
 #include "novacore/core/Log.hpp"
 #include "novacore/platform/Window.hpp"
 

@@ -1,7 +1,7 @@
 #include "AtmosphericParticles.hpp"
 
-#include "../CameraCulling.hpp"
-#include "../RenderMath.hpp"
+#include "../visibility/CameraCulling.hpp"
+#include "../camera/RenderMath.hpp"
 
 #include <algorithm>
 #include <cmath>

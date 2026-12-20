@@ -1,4 +1,4 @@
-#include "../engine/src/render/GpuSkinningData.hpp"
+#include "../engine/src/render/vulkan/resources/mesh/GpuSkinningData.hpp"
 
 #include <vulkan/vulkan.h>
 

@@ -1,10 +1,10 @@
 #include "novacore/Novacore.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
-#include "../engine/src/render/CameraMath.hpp"
-#include "../engine/src/render/DynamicMeshUpdates.hpp"
+#include "../engine/src/render/camera/CameraMath.hpp"
+#include "../engine/src/render/vulkan/resources/mesh/DynamicMeshUpdates.hpp"
 #include "../engine/src/render/visibility/GeometryLod.hpp"
-#include "../engine/src/render/GpuMeshResidency.hpp"
-#include "../engine/src/render/SwapchainPresentSemaphores.hpp"
+#include "../engine/src/render/vulkan/resources/mesh/GpuMeshResidency.hpp"
+#include "../engine/src/render/vulkan/presentation/SwapchainPresentSemaphores.hpp"
 
 #include <algorithm>
 #include <cstdlib>
