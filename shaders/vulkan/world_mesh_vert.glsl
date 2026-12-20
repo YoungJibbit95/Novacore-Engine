@@ -1,4 +1,10 @@
 
+// Compile-time comparison only. Both branches export the same full-precision
+// varyings, including the normalized light directions.
+#ifndef NOVACORE_MESH_VERTEX_LIGHTING
+#define NOVACORE_MESH_VERTEX_LIGHTING 0
+#endif
+
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_texcoord;
@@ -44,12 +50,28 @@ layout(location = 8) flat out uint v_dynamic;
 vec3 unpackDirection(uint packed) {
     vec2 oct = unpackUnorm2x16(packed) * 2.0 - 1.0;
     vec3 direction = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+#if NOVACORE_MESH_VERTEX_LIGHTING
+    // z lies in [-1,1]. Folding only occurs for z < 0, where neither
+    // coordinate can be zero. Preserve the subtraction order for z.
+    direction.xy += sign(oct) * min(direction.z, 0.0);
+#else
     float fold = clamp(-direction.z, 0.0, 1.0);
     direction.xy += mix(vec2(fold), vec2(-fold), greaterThanEqual(direction.xy, vec2(0.0)));
+#endif
     return normalize(direction);
 }
 
 vec3 rotateNormal(vec4 rotation, vec3 value) {
+#if NOVACORE_MESH_VERTEX_LIGHTING
+    // Per draw or instance. For yaw, both cross products have zero Y.
+    // Keep the original operation order on XZ and the full inverse scale.
+    if (rotation.x == 0.0 && rotation.z == 0.0) {
+        vec2 inner = rotation.y * vec2(value.z, -value.x) + rotation.w * value.xz;
+        vec3 rotated = value;
+        rotated.xz += 2.0 * (rotation.y * vec2(inner.y, -inner.x));
+        return rotated;
+    }
+#endif
     return value + 2.0 * cross(rotation.xyz, cross(rotation.xyz, value) + rotation.w * value);
 }
 

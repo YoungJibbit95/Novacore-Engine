@@ -1,4 +1,13 @@
 
+// Separate shader comparisons for direct work and diffuse material response.
+// The shipping path keeps its original interface and lighting equations.
+#ifndef NOVACORE_MESH_SHARED_GGX
+#define NOVACORE_MESH_SHARED_GGX 0
+#endif
+#ifndef NOVACORE_MESH_ROUGH_DIFFUSE
+#define NOVACORE_MESH_ROUGH_DIFFUSE 0
+#endif
+
 layout(location = 0) in vec4 v_color;
 layout(location = 8) flat in uint v_dynamic;
 layout(location = 1) in vec3 v_normal;
@@ -43,6 +52,55 @@ float cloudSunVisibility(vec3 position, vec3 sun) {
     float density = smoothstep(0.42, 0.68, field);
     return cloudShadowVisibility(density, atmosphere.y, sun.y, height);
 }
+
+#if NOVACORE_MESH_SHARED_GGX
+// Called after the normal, base and ORM samples. Early returns leave only
+// this helper. Indirect lighting, emissive sampling and fog stay in main.
+vec3 materialSceneDirect(vec3 position, vec3 geometricNormal, vec3 normal, vec3 view, float nv,
+                         vec3 albedo, float metallic, float alphaSquared,
+                         vec3 lightDir, vec3 fillDir, float ambient, float fill) {
+    if (!(nv > 0.0)) return vec3(0.0);
+    float keyCos = clamp(dot(normal, lightDir), 0.0, 1.0);
+    float fillCos = clamp(dot(normal, fillDir), 0.0, 1.0);
+    float keyVisibility = 0.0;
+    if (keyCos > 0.0) {
+#ifdef DIRECTIONAL_SHADOW_RECEIVER
+        keyVisibility = directionalVisibility(position, geometricNormal);
+#else
+        keyVisibility = 1.0;
+#endif
+    }
+    bool useFill = fillCos > 0.0 && fill > 0.0;
+    int count = int(material_frame.parameters.w);
+    if (!(keyVisibility > 0.0) && !useFill && count == 0) return vec3(0.0);
+
+    MaterialLightView prepared = materialLightView(normal, view, albedo, metallic, alphaSquared, nv);
+    vec3 radiance = vec3(0.0);
+    if (keyVisibility > 0.0) {
+        keyVisibility *= cloudSunVisibility(position, lightDir);
+        radiance = materialDirectLobe(prepared, lightDir, keyCos)
+                 * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+    }
+    if (useFill) {
+        radiance += materialDirectLobe(prepared, fillDir, fillCos) * fill * material_frame.fill_radiance.rgb;
+    }
+    for (int i = 0; i < count; ++i) {
+        vec3 toLight = material_frame.position_radius[i].xyz - position;
+        float r = material_frame.position_radius[i].w;
+        float d2 = dot(toLight, toLight);
+        if (d2 <= 0.000001 || d2 >= r * r) continue;
+        vec3 direction = toLight * inversesqrt(d2);
+        float nl = clamp(dot(normal, direction), 0.0, 1.0);
+        if (!(nl > 0.0)) continue;
+        float ratio2 = d2 / (r * r);
+        float window = 1.0 - ratio2 * ratio2;
+        float attenuation = window * window / max(d2, 0.04);
+        radiance += materialDirectLobe(prepared, direction, nl)
+                  * material_frame.point_radiance[i].rgb * attenuation;
+    }
+    return radiance;
+}
+#endif
 
 vec2 panoramaUv(vec2 uv) {
     float elevationMask = smoothstep(0.06, 0.32, 0.5 - uv.y);
@@ -141,6 +199,13 @@ void main() {
 
 #ifdef MATERIAL_TEXTURES
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
+#if NOVACORE_MESH_SHARED_GGX || NOVACORE_MESH_ROUGH_DIFFUSE
+    float normalView = clamp(dot(normal, view), 0.0, 1.0);
+#endif
+#if NOVACORE_MESH_SHARED_GGX
+    vec3 lit = materialSceneDirect(v_world_position, surfaceNormal, normal, view, normalView, albedo,
+                                   metallic, alphaSquared, lightDir, fillDir, ambient, fill);
+#else
     // The direct GGX lobe is zero outside either shading hemisphere. Skip
     // only its shadow gathers and cloud field. Fog and indirect light are
     // independent, and all material derivatives have already been evaluated.
@@ -171,10 +236,24 @@ void main() {
         lit += materialDirectLight(normal, view, to_light * inversesqrt(d2), albedo, metallic, alphaSquared)
             * material_frame.point_radiance[i].rgb * attenuation;
     }
-    vec3 indirect = materialDiffuseAmbient(albedo, metallic, ambient, normal);
+#endif
+    vec3 indirect = materialDiffuseAmbient(
+#if NOVACORE_MESH_ROUGH_DIFFUSE
+        albedo, metallic, ambient, normal, view.y, normalView, roughness);
+#else
+        albedo, metallic, ambient, normal);
+#endif
 #ifdef MATERIAL_ENVIRONMENT
+#if NOVACORE_MESH_SHARED_GGX
+    // Both the environment mip and the HDR history hint need this value.
+    float environmentRoughness = roughness;
+    if (linearHdr || material_frame.parameters.y > 0.5)
+        environmentRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
+#endif
     if (material_frame.parameters.y > 0.5) {
+#if !NOVACORE_MESH_SHARED_GGX
         float environmentRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
+#endif
         vec4 environment = materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic,
                                                    environmentRoughness, lightDir);
         indirect = indirect * environment.a + environment.rgb;
@@ -221,7 +300,11 @@ void main() {
         // effective perceptual roughness from alpha before translucent draws.
         float hint = roughness;
 #ifdef MATERIAL_TEXTURES
+#if NOVACORE_MESH_SHARED_GGX && defined(MATERIAL_ENVIRONMENT)
+        hint = environmentRoughness;
+#else
         hint = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
+#endif
 #endif
         if (material_frame.panorama.w > 0.5) hint = 1.0;
         // A negative alpha excludes deforming vertices from both sides of
