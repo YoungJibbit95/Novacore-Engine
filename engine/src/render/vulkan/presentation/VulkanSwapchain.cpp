@@ -156,10 +156,12 @@ void PresentStalls::writeAndReset() {
     std::printf("PRESENT_STALLS count=%llu stored=%zu\n", static_cast<unsigned long long>(count), stored);
     for (std::size_t i = 0; i < stored; ++i) {
         const auto& sample = samples[i];
-        std::printf("PRESENT_STALL submitted=%llu image=%u present_ms=%.4f graphics_fence=%s result=%d\n",
+        const auto label = [](VkResult status) {
+            return status == VK_SUCCESS ? "signaled" : status == VK_NOT_READY ? "pending" : "error";
+        };
+        std::printf("PRESENT_STALL submitted=%llu image=%u present_ms=%.4f graphics_fence=%s result=%d before=%s\n",
             static_cast<unsigned long long>(sample.submitted), static_cast<unsigned>(sample.image), sample.ms,
-            sample.fence == VK_SUCCESS ? "signaled" : sample.fence == VK_NOT_READY ? "pending" : "error",
-            static_cast<int>(sample.fence));
+            label(sample.fence), static_cast<int>(sample.fence), sample.before ? label(*sample.before) : "unmeasured");
     }
     count = stored = 0;
 }

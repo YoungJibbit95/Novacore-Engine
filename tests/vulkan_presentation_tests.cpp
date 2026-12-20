@@ -59,6 +59,7 @@ void checkStalls() {
     PresentStalls stalls;
     unsigned polls = 0;
     auto poll = [&] { ++polls; return VK_NOT_READY; };
+    expect(!stalls.beforePresent(true, poll) && !polls, "entry tracing must default to off");
     stalls.observe(1, 0.1, 0, poll);
     expect(!polls && !stalls.count, "normal presents must not query a fence");
     stalls.observe(2, 6.06, 3, poll);
@@ -66,11 +67,20 @@ void checkStalls() {
            stalls.samples[0].image == 3 && stalls.samples[0].fence == VK_NOT_READY,
            "stall must sample the graphics fence exactly once");
     for (unsigned i = 3; i <= 102; ++i) stalls.observe(i, 7.0, 0, poll);
-    stalls.observe(103, 322.1, 1, [] { return VK_SUCCESS; });
+    stalls.traceEntry = true;
+    expect(!stalls.beforePresent(false, poll) && polls == 101, "skip entry queries when timings are off");
+    const auto pending = stalls.beforePresent(true, poll);
+    expect(pending == VK_NOT_READY && polls == 102, "one entry poll per measured present");
+    stalls.observe(103, 322.1, 1, [] { return VK_SUCCESS; }, pending);
     expect(stalls.count == 102 && stalls.stored == stalls.samples.size() &&
            std::ranges::any_of(stalls.samples, [](const auto& s) {
-               return s.submitted == 103 && s.ms == 322.1 && s.fence == VK_SUCCESS;
+               return s.submitted == 103 && s.ms == 322.1 && s.before == VK_NOT_READY &&
+                      s.fence == VK_SUCCESS;
            }), "bounded stall history must preserve later worst cases");
+    expect(std::ranges::count_if(stalls.samples, [](const auto& s) { return s.before.has_value(); }) == 1,
+           "entry status must belong only to its own submission");
+    expect(stalls.beforePresent(true, [] { return VK_ERROR_DEVICE_LOST; }) == VK_ERROR_DEVICE_LOST,
+           "propagate device loss at entry");
 }
 } // namespace
 

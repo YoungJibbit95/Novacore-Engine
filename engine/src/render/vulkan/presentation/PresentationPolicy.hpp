@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string_view>
 
 namespace novacore::render::detail {
@@ -49,24 +50,34 @@ enum class SwapchainRetry { Stop, NormalImages, WithoutTiming };
     return SwapchainRetry::WithoutTiming;
 }
 
-// Keep only the longest CPU-side Present calls. The fence is sampled once
-// after return and describes graphics completion, never actual scan-out.
+// Retain the longest CPU-side Present calls. The same submission's graphics
+// fence can bracket the call in diagnostic runs. Neither poll proves scan-out.
 struct PresentStalls final {
     struct Sample {
         std::uint64_t submitted;
         double ms;
         std::uint32_t image;
         VkResult fence;
+        std::optional<VkResult> before;
     };
     std::array<Sample, 32> samples{};
     std::uint64_t count = 0;
     std::size_t stored = 0;
 
+    bool traceEntry = false;
+
     template<class GetStatus>
-    void observe(std::uint64_t submitted, double ms, std::uint32_t image, GetStatus getStatus) {
+    [[nodiscard]] std::optional<VkResult> beforePresent(bool measured, GetStatus getStatus) const {
+        if (!traceEntry || !measured) return std::nullopt;
+        return getStatus();
+    }
+
+    template<class GetStatus>
+    void observe(std::uint64_t submitted, double ms, std::uint32_t image, GetStatus getStatus,
+                 std::optional<VkResult> before = std::nullopt) {
         if (ms < 6.06) return;
         ++count;
-        const Sample sample{submitted, ms, image, getStatus()};
+        const Sample sample{submitted, ms, image, getStatus(), before};
         if (stored < samples.size()) {
             samples[stored++] = sample;
         } else {

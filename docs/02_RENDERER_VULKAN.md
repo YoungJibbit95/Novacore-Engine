@@ -226,6 +226,23 @@ For a presentation benchmark, `NOVACORE_PRESENT_MODE=immediate` requests
 Immediate when supported. The default preference is Mailbox with FIFO fallback.
 The swapchain creation log records both the request and the selected mode.
 
+### Diagnosing long presentation calls
+
+With CPU timings enabled, NovaCore keeps the 32 longest accepted calls
+to `vkQueuePresentKHR` lasting at least 6.06 ms. At shutdown, match
+`PRESENT_STALL` to a graphics submission by `submitted` and to its
+swapchain image by `image`. `graphics_fence` reports the status observed
+on return.
+
+Set `NOVACORE_TRACE_PRESENT_FENCES=1` before renderer creation for a separate
+diagnostic run. The optional `before` sample queries the same submission's
+fence just before each measured present. Both polls are outside `present_ms`.
+Leave tracing off for reference measurements, since the extra driver call
+can affect pacing. A `pending` to `signaled` transition places completion
+somewhere between polls. If both polls show `signaled`, graphics had already
+completed before the call. Neither observation establishes when the monitor
+displayed the image or why the driver waited.
+
 ## Swapchain Recreation
 
 Window resize triggers:
