@@ -23,10 +23,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 8
       - name: Install native dependencies and software Vulkan
         run: |
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev glslc mesa-vulkan-drivers vulkan-validationlayers xvfb xauth openbox libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libudev-dev libasound2-dev
+      - name: Check LIGHT33 against the archived production shader
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends spirv-cross spirv-tools
+          mkdir -p "$RUNNER_TEMP/previous"
+          git archive a160398038913229ce279746514e67ba94a91579 shaders/vulkan | tar -xf - -C "$RUNNER_TEMP/previous"
+          prior="$RUNNER_TEMP/previous/shaders/vulkan"
+          python3 - "$prior" "$RUNNER_TEMP/reference.json" <<'PY'
+          import hashlib, json, pathlib, subprocess, sys
+          root, output = map(pathlib.Path, sys.argv[1:])
+          checks = {}
+          for name in ("world_box_shadowed.frag", "world_mesh_shadowed.frag",
+                       "world_mesh_textured_shadowed.frag", "world_mesh_textured_shadowed_environment.frag"):
+              module = output.with_name(name + ".spv")
+              subprocess.run(["glslc", "-O", root/name, "-o", module], check=True)
+              checks[module.name] = hashlib.sha256(module.read_bytes()).hexdigest()
+          output.write_text(json.dumps({"shaders": checks}))
+          PY
+          python3 -B tests/check_sun_contacts.py --reference-manifest "$RUNNER_TEMP/reference.json" --variants-dir "$RUNNER_TEMP/sun"
       - name: Configure and build the preserved studio renderer
         run: |
           cmake --preset linux-clang-debug -DNOVACORE_ENABLE_SDL3=ON -DNOVACORE_ENABLE_VULKAN=ON -DNOVACORE_BUILD_TESTS=ON
