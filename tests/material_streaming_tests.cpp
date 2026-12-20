@@ -1,18 +1,26 @@
 #include "../engine/src/render/materials/MaterialTextureMath.hpp"
 #include "../engine/src/render/vulkan/materials/MaterialBlockCompression.hpp"
 #include "../engine/src/render/vulkan/materials/MaterialStreaming.hpp"
+#include "../engine/src/render/vulkan/materials/MeshMaterialPreparation.hpp"
+#include "fixtures/mesh_material_reference.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace {
 using namespace novacore::render::detail;
+using novacore::render::MeshResourceHandle;
+using novacore::render::RenderMesh3D;
+using novacore::render::RenderMeshLayer;
 
 void check(bool ok, const char* message) {
     if (!ok) {
@@ -137,6 +145,193 @@ void testCancellation() {
     check(!memory->used && !memory->cachedImages && !memory->compressedImages && !memory->reducedImages,
           "cancelled stream leaked residency");
 }
+
+struct TestMesh final {
+    MeshResourceHandle handle{};
+    GpuMeshState state = GpuMeshState::Resident;
+    bool textureSource = true;
+    bool attemptedMaterialUpload = false;
+    bool materialTextures = false;
+    bool fail = false;
+    unsigned imagesLeft = 1;
+
+    bool operator==(const TestMesh&) const = default;
+};
+
+using MeshTable = std::unordered_map<std::uint64_t, TestMesh>;
+
+std::uint64_t meshKey(MeshResourceHandle handle) {
+    return (std::uint64_t{handle.generation} << 32U) | handle.index;
+}
+
+TestMesh& registerMesh(MeshTable& table, MeshResourceHandle handle) {
+    return table.emplace(meshKey(handle), TestMesh{handle}).first->second;
+}
+
+struct MaterialTrace final {
+    std::vector<MeshResourceHandle> attempts;
+    std::vector<MeshMaterialUpload> results;
+    std::size_t lookups = 0;
+    std::size_t linearLookups = 0;
+};
+
+MaterialTrace comparePreparation(std::span<const RenderMesh3D> meshes, MeshTable& table,
+                                 std::uint32_t imageLimit = 0) {
+    auto expected = table;
+    const auto run = [&](MeshTable& assets, bool linear) {
+        MaterialStreamBudget budget{imageLimit};
+        MaterialTrace trace;
+        const auto key = [&](MeshResourceHandle handle) {
+            ++trace.lookups;
+            return meshKey(handle);
+        };
+        const auto upload = [&](TestMesh& asset) {
+            check(asset.attemptedMaterialUpload, "upload must observe the attempt flag");
+            trace.attempts.push_back(asset.handle);
+            while (asset.imagesLeft && budget.startImage()) --asset.imagesLeft;
+            asset.materialTextures = !budget.deferred && !asset.fail;
+            const auto result = budget.deferred ? MeshMaterialUpload::Deferred :
+                (asset.fail ? MeshMaterialUpload::Failed : MeshMaterialUpload::Complete);
+            trace.results.push_back(result);
+            return result;
+        };
+        if (linear) novacore::render::test::prepareMeshMaterialsLinear(meshes, assets, key, upload);
+        else prepareMeshMaterials(meshes, assets, key, upload);
+        return trace;
+    };
+    const auto before = run(expected, true);
+    auto after = run(table, false);
+    check(after.attempts == before.attempts && after.results == before.results, "material upload order changed");
+    check(expected == table, "material residency, progress or fallback changed");
+    check(after.lookups <= before.lookups, "extra mesh table lookups");
+    after.linearLookups = before.lookups;
+    return after;
+}
+
+void testRepeatedMeshMaterials() {
+    MeshTable table;
+    std::vector<RenderMesh3D> meshes(5964);
+    meshes.front().mesh = {0, 1};
+    check(comparePreparation(meshes, table).lookups == 0, "empty store was probed");
+    constexpr std::uint32_t count = 127;
+    for (std::uint32_t i = 0; i < count; ++i) registerMesh(table, {i, 1});
+    for (std::size_t i = 0; i < meshes.size(); ++i) {
+        meshes[i].mesh = {static_cast<std::uint32_t>(i % count), 1};
+    }
+    check(comparePreparation({}, table).attempts.empty(), "empty list uploaded resources");
+    const auto cold = comparePreparation(meshes, table);
+    check(cold.linearLookups == meshes.size() && cold.lookups == count && cold.attempts.size() == count,
+          "cold pass rechecked duplicate meshes");
+    const auto warm = comparePreparation(meshes, table);
+    check(warm.linearLookups == meshes.size() && warm.lookups == 0, "warm frame still probed the mesh table");
+    std::cout << "Repeated mesh fixture, lookups only (linear / filtered), cold " << cold.linearLookups
+              << " / " << cold.lookups << ", warm " << warm.linearLookups << " / " << warm.lookups << '\n';
+
+    // Keep an eligible asset outside the submission. A single newly resident
+    // handle should cost one lookup, even when it occurs throughout the frame.
+    const MeshResourceHandle unseen{200, 1};
+    registerMesh(table, unseen);
+    const MeshResourceHandle replaced{55, 1};
+    table.erase(meshKey(replaced));
+    registerMesh(table, replaced).state = GpuMeshState::PendingUpload;
+    check(comparePreparation(meshes, table).lookups == 0, "pending geometry entered material streaming");
+    table.at(meshKey(replaced)).state = GpuMeshState::Resident;
+    const auto resumed = comparePreparation(meshes, table);
+    check(resumed.lookups == 1 && resumed.attempts == std::vector{replaced}, "new resident missed or rechecked");
+    check(!table.at(meshKey(unseen)).attemptedMaterialUpload, "unsubmitted mesh consumed upload budget");
+
+    table.erase(meshKey(replaced));
+    const MeshResourceHandle next{replaced.index, 2};
+    registerMesh(table, next);
+    check(comparePreparation(meshes, table).attempts.empty(), "stale generation touched a replacement");
+    meshes.back().mesh = next;
+    check(comparePreparation(meshes, table).attempts == std::vector{next}, "recycled index never prepared");
+}
+
+void testMaterialUploadOrder(std::size_t repetitions) {
+    MeshTable table;
+    const MeshResourceHandle first{257, 1}, second{1, 1}, broken{1, 2}, last{UINT32_MAX - 1, 3};
+    const MeshResourceHandle pending{7, 1}, rejected{8, 1}, noSource{9, 1};
+    registerMesh(table, last);
+    registerMesh(table, broken).fail = true;
+    registerMesh(table, second);
+    registerMesh(table, first).imagesLeft = 2;
+    registerMesh(table, pending).state = GpuMeshState::PendingUpload;
+    registerMesh(table, rejected).state = GpuMeshState::Failed;
+    registerMesh(table, noSource).textureSource = false;
+    const MeshResourceHandle sequence[]{
+        {}, {1, 0}, {UINT32_MAX, 1}, {1, 3}, {513, 1}, pending, rejected, noSource,
+        first, first, second, broken, last,
+    };
+    std::vector<RenderMesh3D> meshes;
+    for (std::size_t i = 0; i < repetitions; ++i) {
+        for (auto handle : sequence) {
+            auto& mesh = meshes.emplace_back();
+            mesh.mesh = handle;
+            if (handle == first) mesh.layer = RenderMeshLayer::ViewModel;
+        }
+    }
+
+    const auto start = comparePreparation(meshes, table, 1);
+    check(start.attempts == std::vector{first} && start.results == std::vector{MeshMaterialUpload::Deferred},
+          "partial viewmodel upload did not stop the frame");
+    check(table.at(meshKey(first)).imagesLeft == 1 && !table.at(meshKey(first)).attemptedMaterialUpload,
+          "deferral lost partial work or blocked retry");
+    const auto resume = comparePreparation(meshes, table, 1);
+    check(resume.attempts == std::vector{first, second} && table.at(meshKey(first)).materialTextures &&
+          !table.at(meshKey(second)).attemptedMaterialUpload, "quota was not shared across layers");
+    const auto failure = comparePreparation(meshes, table);
+    check(failure.attempts == std::vector{second, broken} && table.at(meshKey(broken)).attemptedMaterialUpload &&
+          !table.at(meshKey(broken)).materialTextures && !table.at(meshKey(last)).attemptedMaterialUpload,
+          "collision or failure changed the stop point");
+    check(comparePreparation(meshes, table).attempts == std::vector{last}, "permanent material failure retried");
+    table.at(meshKey(rejected)).state = GpuMeshState::Resident;
+    table.at(meshKey(noSource)).textureSource = true;
+    check(comparePreparation(meshes, table).attempts == std::vector{rejected, noSource},
+          "changed eligibility failed to invalidate selection");
+}
+
+void testDeferredMeshRetirement() {
+    MeshTable table;
+    const MeshResourceHandle partial{17, 1}, other{273, 1}, replacement{17, 2};
+    registerMesh(table, partial).imagesLeft = 3;
+    registerMesh(table, other);
+    std::array<RenderMesh3D, 12> meshes{};
+    meshes.front().mesh = partial;
+    meshes.back().mesh = other;
+    check(comparePreparation(meshes, table, 1).results == std::vector{MeshMaterialUpload::Deferred},
+          "expected an interrupted stream before changing the draw list");
+
+    // A hidden partial stream must not reserve the next frame's quota.
+    meshes.front().mesh = other;
+    check(comparePreparation(meshes, table, 1).attempts == std::vector{other} &&
+          table.at(meshKey(partial)).imagesLeft == 2, "offscreen stream progressed");
+    table.erase(meshKey(partial));
+    registerMesh(table, replacement);
+    table.rehash(64);
+    meshes.front().mesh = partial;
+    meshes.back().mesh = replacement;
+    check(comparePreparation(meshes, table, 1).attempts == std::vector{replacement} &&
+          table.at(meshKey(replacement)).materialTextures, "retired stream affected a reused index");
+}
+
+void testMaterialFilterBoundary() {
+    // More than 256 candidates in a single slot. The final handle, including
+    // its generation, must remain reachable across the direct/filter boundary.
+    constexpr std::uint32_t count = 300;
+    MeshTable table;
+    std::vector<RenderMesh3D> meshes(count * 4);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const MeshResourceHandle handle{i * 256, UINT32_MAX - i};
+        registerMesh(table, handle);
+        meshes[i].mesh = handle;
+    }
+    for (std::size_t i = count; i < meshes.size(); ++i) meshes[i].mesh = meshes.front().mesh;
+    check(comparePreparation(meshes, table).attempts.size() == count, "shared slot dropped a candidate");
+    check(comparePreparation(meshes, table).lookups == 0, "filter omitted at exact threshold");
+    meshes.pop_back();
+    check(comparePreparation(meshes, table).lookups == meshes.size(), "sparse path unexpectedly scanned registry");
+}
 } // namespace
 
 int main() {
@@ -145,5 +340,10 @@ int main() {
     testFallbacks();
     testStreaming();
     testCancellation();
+    testRepeatedMeshMaterials();
+    testMaterialUploadOrder(1);
+    testMaterialUploadOrder(8);
+    testDeferredMeshRetirement();
+    testMaterialFilterBoundary();
     std::cout << "Material streaming and BC4/BC5 tests passed\n";
 }
