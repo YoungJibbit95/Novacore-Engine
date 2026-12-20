@@ -2,6 +2,7 @@
 #include "../engine/src/render/materials/MaterialBaseMip.hpp"
 #include "../engine/src/render/materials/MaterialTextureMath.hpp"
 #include "../engine/src/render/materials/MaterialScalarPacking.hpp"
+#include "fixtures/material_image_cache.hpp"
 #include "novacore/assets/GltfAnimationBridge.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 
@@ -775,6 +776,10 @@ int main() {
     }
     testDecode(png, jpeg);
     testMaterialUniformsAndBudget(png);
+    novacore::render::test::material_cache::checkFormats(expect, png);
+    novacore::render::test::material_cache::checkCollisionAndQuota(expect);
+    novacore::render::test::material_cache::checkProbeBoundaries(expect);
+    novacore::render::test::material_cache::checkGrowthAndRetirement(expect);
     testScalarStorage();
     testLinearRgStorage();
     testBaseMip();
