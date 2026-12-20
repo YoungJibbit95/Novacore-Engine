@@ -31,7 +31,6 @@ struct TextureImage final {
     VkFormat sourceFormat{};
     std::uint32_t mipLevels = 1;
     bool completeMipChain = false;
-    std::uint64_t hash = 0;
     MaterialImageAllocation allocation;
     std::shared_ptr<const std::vector<std::uint8_t>> source;
     ~TextureImage();

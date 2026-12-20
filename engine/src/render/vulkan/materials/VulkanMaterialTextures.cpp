@@ -12,6 +12,7 @@
 #include "../../environment/SkyEnvironment.hpp"
 #include "MaterialBlockCompression.hpp"
 #include "MaterialFrame.hpp"
+#include "MaterialImageCache.hpp"
 #include "MaterialImageUploader.hpp"
 #include "MaterialStreaming.hpp"
 #include "novacore/core/Log.hpp"
@@ -118,7 +119,7 @@ struct VulkanMaterialTextures::Impl final {
     std::uint32_t slotCount = 0;
     std::vector<std::unique_ptr<TextureBuffer>> frames;
     std::array<std::shared_ptr<TextureImage>, 4> defaults;
-    std::vector<std::weak_ptr<TextureImage>> cache;
+    detail::MaterialImageCache<TextureImage> cache;
     struct MaterialSampler {
         VkSampler handle{};
         bool anisotropic = false;
@@ -377,19 +378,11 @@ struct VulkanMaterialTextures::Impl final {
         if (format == VK_FORMAT_R8G8_UNORM && !imageUploader.supportsFilteredTexture(format, mips)) {
             format = VK_FORMAT_R8G8B8A8_UNORM;
         }
-        const auto hash = detail::imageContentHash(*source.encodedBytes);
-        std::erase_if(cache, [](const auto& entry) { return entry.expired(); });
-        for (const auto& entry : cache) {
-            const auto candidate = entry.lock();
-            const bool compatibleFormat = candidate && (candidate->sourceFormat == format ||
-                (format == VK_FORMAT_R8G8_UNORM && candidate->sourceFormat == VK_FORMAT_R8G8B8A8_UNORM));
-            // A non-mip sampler must still see the source at level zero.
-            if (compatibleFormat && request.accepts(candidate->completeMipChain, candidate->allocation.reduced()) &&
-                candidate->hash == hash && candidate->source &&
-                detail::sameImageContent(candidate->source, source.encodedBytes)) {
-                return candidate;
-            }
-        }
+        const auto* budget = imageUploader.imageBudget();
+        const auto compatible = [format](VkFormat stored) {
+            return stored == format || (format == VK_FORMAT_R8G8_UNORM && stored == VK_FORMAT_R8G8B8A8_UNORM);
+        };
+        if (auto cached = cache.find(source.encodedBytes, request, budget, compatible)) return cached;
         if (!streamBudget.startImage()) return {};
         auto decoded = assets::detail::decodeGltfImage(*source.encodedBytes, source.mimeType);
         if (!decoded.ok()) {
@@ -400,7 +393,6 @@ struct VulkanMaterialTextures::Impl final {
             decoded.width = decoded.height = 1;
             decoded.pixels.resize(4);
         }
-        const auto* budget = imageUploader.imageBudget();
         const bool reduced = budget && budget->preferLowerBaseMip(decoded.width, decoded.height, request.allowReduction) &&
             detail::reduceMaterialBaseMip(decoded.pixels, decoded.width, decoded.height, format == VK_FORMAT_R8G8B8A8_SRGB);
         VkComponentMapping components{};
@@ -441,10 +433,8 @@ struct VulkanMaterialTextures::Impl final {
         }
         if (result) {
             result->sourceFormat = sourceFormat;
-            result->hash = hash;
             result->source = source.encodedBytes;
-            cache.push_back(result);
-            result->allocation.markCached(reduced, compressed);
+            cache.publish(result, reduced, compressed);
         }
         return result;
     }
