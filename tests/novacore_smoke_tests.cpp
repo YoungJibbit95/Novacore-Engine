@@ -926,6 +926,34 @@ void testGpuMeshResidencyTransitions() {
            "renderer teardown clears every GPU inventory count");
 }
 
+void testWorldMeshDrawReuse() {
+    using namespace novacore;
+    const world::WorldObject placed{"arch", "Arch", {4, 5, 6}, world::WorldMeshInstance{
+        "long-stone-arcade-with-three-openings", {15, 75, 35}, {-2, 4, 1}}};
+    render::RenderMesh3D slot;
+    slot.mesh = {11, 12};
+    slot.assetId = "previous-camera-attachment-with-another-identifier";
+    slot.castsShadow = slot.receivesShadow = false;
+    slot.skyPanorama = true;
+    slot.surfaceRippleSeconds = 13;
+    slot.geometryLodHeightMeters = 47;
+    slot.materialBinding.descriptorReady = true;
+    slot.color = {0, 0, 0, 0};
+    expect(!render::writeWorldMeshDraw(slot, placed, {}) &&
+           !render::writeWorldMeshDraw(slot, world::WorldObject{}, {1, 1}) &&
+           slot.mesh.index == 11 && slot.skyPanorama && slot.surfaceRippleSeconds == 13,
+           "invalid input does not consume an existing draw slot");
+    expect(render::writeWorldMeshDraw(slot, placed, {0, 4}) && slot.mesh == render::MeshResourceHandle{0, 4}
+           && slot.assetId == "long-stone-arcade-with-three-openings" && slot.position.y == 5
+           && slot.scale.x == -2 && slot.scale.y == 4 && slot.pitchDegrees == 15
+           && slot.yawDegrees == 75 && slot.rollDegrees == 35 && slot.castsShadow && slot.receivesShadow
+           && !slot.skyPanorama && slot.surfaceRippleSeconds == -1 && slot.geometryLodHeightMeters == 0
+           && slot.geometryLodFromBounds && !slot.materialBinding.descriptorReady && slot.color[3] == 1,
+           "reusing a draw retains no previous handle, material, animation, LOD or shadow policy");
+    expect(render::writeWorldMeshDraw(slot, placed, {0, 5}) && slot.mesh.generation == 5,
+           "a changed resource generation is honored even with the same asset id");
+}
+
 void testProjectedMeshLod() {
     using enum novacore::render::detail::GeometryLod;
     using novacore::render::detail::geometryLodForCoverage;
@@ -1677,6 +1705,7 @@ int main() {
     testGltfMetadataAndMeshCatalog();
     testGpuMeshResidencyTransitions();
     testRendererMeshResourceRegistry();
+    testWorldMeshDrawReuse();
     testProjectedMeshLod();
     testSwapchainPresentSemaphores();
     testMappedDynamicVertexCopies();
