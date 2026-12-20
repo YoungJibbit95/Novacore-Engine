@@ -71,7 +71,7 @@ Rectangle interior(const std::array<Vertex, 8>& vertices, const std::array<unsig
 void addBox(MeshHiZPacket& packet, const Mat4& clip, math::Vec3 center, math::Vec3 extent) {
     // Bound useful work independently of the size of the scene. Later boxes
     // can simply remain absent: an uncovered tile always stores the far depth.
-    if (!packet.header[1] || !packet.header[2] || packet.header[3] >= 128) return;
+    if (!packet.header[1] || !packet.header[2] || packet.header[3] >= kMeshHiZMaxBoxes) return;
     // Enumerate the same eight shader vertices with three precomputed edge
     // increments per clip row. Bound shader roundoff once over the whole box.
     const std::array<double,3> lo{center.x-extent.x, center.y-extent.y, center.z-extent.z};
@@ -180,6 +180,9 @@ void addMeshHiZWorldBoxes(MeshHiZPacket& packet, const Mat4& viewProjection, std
 
 void finishMeshHiZ(MeshHiZPacket& packet) {
     if (!packet.header[3]) return;
+    // Keep every level until the slot retires. A partial query can descend
+    // one level without rebuilding any coverage or changing the upload.
+    // The maximum includes holes (1.0), even for a single missing child.
     unsigned offset = 0;
     for (unsigned w = width, h = height; w > 1; w /= 2, h = std::max(1U, h / 2)) {
         auto* src = packet.depth.data() + offset;

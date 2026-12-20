@@ -1,5 +1,8 @@
 #include "novacore/render/Renderer.hpp"
+#include "fixtures/mesh_hiz_scene.hpp"
 
+#include <array>
+#include <cstddef>
 #include <iostream>
 #include <string_view>
 
@@ -11,6 +14,61 @@ void addTriangle(novacore::assets::GltfMeshData& mesh, float x) {
     primitive.indices = {0, 1, 2};
     primitive.normals.assign(3, {0, 0, -1});
 }
+
+// Run with the matching compute module in each isolated shader directory.
+// The argument only selects expectations. It cannot change the active shader.
+int checkHiZ(novacore::render::Renderer& renderer, bool refined) {
+    using namespace mesh_hiz_fixture;
+    novacore::assets::GltfMeshData data;
+    addTriangle(data, 0);
+    const auto mesh = renderer.registerMeshResource("hiz-coverage", data);
+    const auto actor = renderer.registerMeshResource("hiz-actor", data, novacore::render::MeshResourceUsage::DynamicVertices);
+    data.primitives.front().materialIndex = 0;
+    data.materials.emplace_back().alphaMode = "MASK";
+    const auto mask = renderer.registerMeshResource("hiz-mask", data);
+    data.materials.front().alphaMode = "BLEND";
+    const auto blend = renderer.registerMeshResource("hiz-blend", data);
+    if (!mesh.isValid() || !actor.isValid() || !mask.isValid() || !blend.isValid()) return 20;
+    std::array<bool, sequence.size()> seen{};
+    for (std::size_t i = 0; i < sequence.size() + 4; ++i) {
+        const auto submitted = i < sequence.size() ? sequence[i] : Scene::Empty;
+        auto frame = makeFrame(submitted, mesh);
+        if (batch(submitted)) {
+            // One fully hidden group, one alternating group and a partial
+            // tail. Of 131 opaque meshes, 33 lie in front of the wall.
+            // The final three draws behind it must never use Hi-Z.
+            const auto target = frame.worldMeshes.front();
+            frame.worldMeshes.assign(131, target);
+            for (std::size_t j = 65; j < 131; j += 2) frame.worldMeshes[j].position.z = 4.F;
+            for (const auto excluded : {actor, mask, blend}) {
+                frame.worldMeshes.push_back(target);
+                frame.worldMeshes.back().mesh = excluded;
+            }
+        }
+        renderer.beginFrame(frame);
+        renderer.endFrame();
+        const auto stats = renderer.backendFrameStats();
+        if (stats.pipelineCreateFailureCount || stats.submittedFrames != i + 1 ||
+            stats.lastGpuDrivenMeshDrawCount != frame.worldMeshes.size() || stats.lastGpuDrivenShadowMeshDrawCount) return 21;
+        const auto completed = stats.completedGpuMeshFrame;
+        if (!completed || completed > sequence.size()) continue;
+        if (completed >= stats.submittedFrames || seen[completed - 1]) return 22;
+        seen[completed - 1] = true;
+        const auto scene = sequence[completed - 1];
+        const unsigned expected = hidden(scene, refined) ? (batch(scene) ? 98U : 1U) : 0U;
+        std::cout << "completed=" << completed << " expected=" << expected
+                  << " hidden=" << stats.completedGpuMeshOcclusionRejects
+                  << " indices=" << stats.completedGpuMeshRejectedIndices << '\n';
+        if (!stats.completedGpuMeshCalls || stats.completedGpuMeshCalls > (batch(scene) ? 134U : 1U) ||
+            stats.completedGpuMeshOcclusionRejects != expected ||
+            stats.completedGpuMeshRejectedDraws != expected || stats.completedGpuMeshRejectedIndices != 3 * expected ||
+            (stats.completedGpuMeshCompactedDraws && stats.completedGpuMeshCompactedDraws != expected) ||
+            ((scene == Scene::LowNoCount || scene == Scene::BatchLowNoCount) && stats.completedGpuMeshCompactedDraws))
+            return 23;
+    }
+    for (const bool retired : seen) if (!retired) return 24;
+    return 0;
+}
 } // namespace
 
 // Compare all frames on one Vulkan device with --reference and --gpu.
@@ -20,12 +78,14 @@ int main(int argc, char** argv) {
     if (argc != 2) return 1;
     const auto mode = std::string_view(argv[1]);
     const bool gpu = mode == "--gpu";
-    if (!gpu && mode != "--reference") return 1;
+    const bool hiZ = mode == "--hiz-control" || mode == "--hiz-refined";
+    if (!gpu && mode != "--reference" && !hiZ) return 1;
     platform::Window window;
     render::Renderer renderer;
     if (!window.create({"Mesh visibility", 640, 360, true}) || window.isHeadless() ||
         !renderer.create(window, {.preferVulkan = true, .requireVulkan = true}) ||
         renderer.backendName() != "vulkan-world") return 2;
+    if (hiZ) return checkHiZ(renderer, mode == "--hiz-refined");
 
     assets::GltfMeshData split, moving, repeated;
     addTriangle(split, 0);
