@@ -32,6 +32,10 @@ float fogShaftVisibility(vec3 direction, float start, float lengthInFog, float d
     // A small fixed screen-space offset breaks up regularly spaced bands.
     // No frame jitter or history buffer is needed.
     float offset = fract(dot(floor(gl_FragCoord.xy), vec2(0.75487766, 0.56984029))) * 0.5 + 0.25;
+    // Equally spaced samples have a constant exponential weight ratio.
+    // The common first weight cancels in blocked / total, including jitter.
+    float ratio = fogSampleWeightRatio(densityChange * coverage, depth * coverage);
+    float weight = 1.0;
     for (int i = 0; i < fogShadowSamples; ++i) {
         float t = (float(i) + offset) / float(fogShadowSamples);
         vec3 p = first + t * delta;
@@ -39,9 +43,9 @@ float fogShaftVisibility(vec3 direction, float start, float lengthInFog, float d
         vec4 visibility = step(vec4(p.z - shadow.parameters.x), depths);
         float occlusion = 1.0 - dot(visibility, vec4(0.25));
         float edge = 1.0 - smoothstep(0.8, 1.0, (start + t * covered) / radius);
-        float weight = fogSampleWeight(t, densityChange * coverage, depth * coverage);
         blocked += weight * edge * occlusion;
         total += weight;
+        weight *= ratio;
     }
     return fogSunVisibility(blocked, total, coverage);
 }
