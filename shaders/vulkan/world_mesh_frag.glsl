@@ -141,13 +141,19 @@ void main() {
 
 #ifdef MATERIAL_TEXTURES
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
-    float keyVisibility = 1.0;
+    // The direct GGX lobe is zero outside either shading hemisphere. Skip
+    // only its shadow gathers and cloud field. Fog and indirect light are
+    // independent, and all material derivatives have already been evaluated.
+    vec3 lit = vec3(0.0);
+    if (dot(normal, lightDir) > 0.0 && dot(normal, view) > 0.0) {
+        float keyVisibility = 1.0;
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
-    keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
+        keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
 #endif
-    keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
-    vec3 lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
-        * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+        keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
+        lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
+            * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+    }
     lit += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared)
         * fill * material_frame.fill_radiance.rgb;
     for (int i = 0; i < int(material_frame.parameters.w); ++i) {
