@@ -912,6 +912,8 @@ bool VulkanBackend::create(platform::Window& window, const RendererCreateInfo& i
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     impl_->createInfo = info;
+    const auto* trace = SDL_getenv("NOVACORE_TRACE_PRESENT_FENCES");
+    impl_->presentStalls.traceEntry = trace && std::strcmp(trace, "1") == 0;
     impl_->ownerWindow = &window;
     if (window.isHeadless()) {
         core::logWarning("render", "Vulkan backend skipped because the window is headless");
@@ -1114,28 +1116,38 @@ void VulkanBackend::endFrame() {
         impl_->presentTiming.prepare(impl_->deviceContext.device(), impl_->swapchainResources.handle(), submittedFrame, presentInfo, *timingRequest);
     }
 #endif
-    const VkResult presentResult = timeCpuCall(timings, &RenderCpuTimings::presentMs, [&] {
-        return vkQueuePresentKHR(impl_->deviceContext.presentQueue(), &presentInfo);
-    });
-#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
-    if (timingRequest) impl_->presentTiming.finish(*timingRequest, presentResult);
-#endif
+    const auto graphicsStatus = [&] {
+        const auto result = vkGetFenceStatus(impl_->deviceContext.device(), impl_->inFlight[impl_->currentFrame]);
+        if (result == VK_ERROR_DEVICE_LOST) impl_->deviceContext.markDeviceLost();
+        return result;
+    };
+    // Keep driver polling outside presentMs. A lost device follows the same
+    // terminal path as a failed present without issuing another queue call.
+    const auto before = impl_->presentStalls.beforePresent(timings.measured, graphicsStatus);
+    const VkResult presentResult = before == VK_ERROR_DEVICE_LOST ? VK_ERROR_DEVICE_LOST :
+        timeCpuCall(timings, &RenderCpuTimings::presentMs, [&] {
+            return vkQueuePresentKHR(impl_->deviceContext.presentQueue(), &presentInfo);
+        });
     if (timings.measured) {
         timings.presentAccepted = presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;
         if (timings.presentAccepted) {
-            impl_->presentStalls.observe(submittedFrame, timings.presentMs, impl_->acquiredImageIndex, [&] {
-                const auto result = vkGetFenceStatus(impl_->deviceContext.device(), impl_->inFlight[impl_->currentFrame]);
-                if (result == VK_ERROR_DEVICE_LOST) impl_->deviceContext.markDeviceLost();
-                return result;
-            });
+            impl_->presentStalls.observe(submittedFrame, timings.presentMs, impl_->acquiredImageIndex,
+                                         graphicsStatus, before);
         }
     }
+#if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
+    if (timingRequest) impl_->presentTiming.finish(*timingRequest, presentResult);
+#endif
     bool recreateSwapchain = impl_->rebuildAfterPresent;
     if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
         core::logWarning("render", "Vulkan present requested swapchain rebuild: " + vkResultName(presentResult));
         recreateSwapchain = true;
     } else if (presentResult != VK_SUCCESS) {
-        core::logWarning("render", "vkQueuePresentKHR failed: " + vkResultName(presentResult));
+        if (before == VK_ERROR_DEVICE_LOST) {
+            core::logWarning("render", "Device lost during vkGetFenceStatus before present, queue call skipped");
+        } else {
+            core::logWarning("render", "vkQueuePresentKHR failed: " + vkResultName(presentResult));
+        }
         // The wait may not have been queued. Do not recycle this semaphore
         // or the acquired image after an unexpected presentation failure.
         impl_->isReady = false;
