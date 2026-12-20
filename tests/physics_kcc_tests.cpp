@@ -279,6 +279,50 @@ void testStepClearanceAndTelemetry() {
         "rejected step cannot tunnel beneath low ceiling");
 }
 
+void testRampSnapDistance() {
+    using namespace novacore::physics;
+    for (const auto kind : {SurfaceKind::Ramp, SurfaceKind::Slide}) {
+        for (const auto direction : {RampDirection::PositiveZ, RampDirection::NegativeZ}) {
+            PhysicsWorld world;
+            world.setImplicitBoundaryCollision(false);
+            world.addStaticCollider({"slope", kind, {0, 0.45F, 0}, {3, 0.45F, 4}, true, direction});
+            CharacterSweepQuery query;
+            query.enableStepUp = false;
+            query.startPosition = {0, 1.59F, 0};
+            query.desiredDisplacement = {0, -0.07F, 0};
+            const auto flight = world.sweepCharacter(query);
+            expect(!flight.endedGrounded && !flight.hit && std::abs(flight.resolve.position.y - 1.52F) < 1.e-5F,
+                   "the height of the whole incline cannot pull an airborne capsule down to the local surface");
+            query.startPosition.y = .55F;
+            query.desiredDisplacement.y = -.2F;
+            const auto landing = world.sweepCharacter(query);
+            expect(landing.hit && landing.endedGrounded && landing.resolve.groundColliderId == "slope" &&
+                   landing.resolve.groundSnapDistance <= query.snapDownDistance,
+                   "a downward sweep still lands on the slope it crosses");
+
+            CharacterQuery contact;
+            contact.snapDownDistance = .04F;
+            contact.position = {0, .491F, 0};
+            expect(!world.resolveCharacter(contact).grounded, "a slope respects the configured snap distance");
+            contact.position.y = .489F;
+            expect(world.resolveCharacter(contact).grounded, "a nearby slope can still support the capsule");
+            const float downhill = direction == RampDirection::PositiveZ ? -1.F : 1.F;
+            query.enableStepUp = true;
+            query.startPosition = {0, .45F, 0};
+            query.desiredDisplacement = {0, 0, downhill * .16F};
+            const auto follow = world.sweepCharacter(query);
+            expect(follow.startedGrounded && follow.endedGrounded &&
+                   std::abs(follow.resolve.position.y - .432F) < 1.e-4F,
+                   "grounded downhill travel follows the local height");
+            query.startPosition = {0, .45F, -downhill * 3.8F};
+            query.startPosition.y += .1125F * 3.8F;
+            query.desiredDisplacement = {0, 0, -downhill};
+            const auto exit = world.sweepCharacter(query);
+            expect(exit.startedGrounded && !exit.endedGrounded, "leaving the upper edge releases ground support");
+        }
+    }
+}
+
 void testUnwalkableSlopeBlocksClimb() {
     using namespace novacore::physics;
     PhysicsWorld world;
@@ -593,6 +637,7 @@ void testSandboxReplayDuration() {
 } // namespace
 
 int main() {
+    testRampSnapDistance();
     testSandboxReplayDuration();
     testDeterministicCornerManifold();
     testNearSimultaneousSweepHits();

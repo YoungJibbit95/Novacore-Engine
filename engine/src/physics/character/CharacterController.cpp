@@ -29,18 +29,17 @@ using namespace detail::character;
 
     const float verticalDelta = groundHeight - result.position.y;
     const bool rampLike = collider.kind == SurfaceKind::Ramp || collider.kind == SurfaceKind::Slide;
-    const float rampRise = rampLike ? std::max(0.0F, maxY(collider) - minY(collider)) : 0.0F;
     float maxStepUp = query.enableStepUp
         ? std::max(query.maxStepHeight, collider.stepOverrideHeight)
         : 0.001F;
-    float maxSnapDown = query.enableGroundSnap
+    // groundHeight already samples the incline at the capsule. Its total
+    // rise must not extend the requested reach below the feet.
+    const float maxSnapDown = query.enableGroundSnap
         ? query.snapDownDistance
         : 0.001F;
     if (rampLike && query.enableStepUp) {
+        const float rampRise = std::max(0.0F, maxY(collider) - minY(collider));
         maxStepUp = std::max(maxStepUp, rampRise + 0.04F);
-    }
-    if (rampLike && query.enableGroundSnap) {
-        maxSnapDown = std::max(maxSnapDown, query.snapDownDistance + rampRise + 0.04F);
     }
     if (verticalDelta > maxStepUp) {
         return false;
