@@ -49,11 +49,13 @@ struct GpuSkinningAsset final {
 struct MeshIndexDraw final {
     VkBuffer buffer = VK_NULL_HANDLE;
     std::uint32_t count = 0;
+    VkIndexType type = VK_INDEX_TYPE_UINT32;
 };
 
 struct SharedGpuIndexLods final {
     std::array<GpuBuffer, 2> buffers{};
     std::array<std::uint32_t, 2> counts{};
+    std::array<VkIndexType, 2> types{VK_INDEX_TYPE_UINT32, VK_INDEX_TYPE_UINT32};
     std::size_t baseIndexCount = 0;
     std::size_t vertexCount = 0;
 };
@@ -63,6 +65,7 @@ struct GpuMeshPrimitive final {
     std::array<detail::MeshBounds, kDynamicMeshFrameCount> bounds{};
     std::vector<detail::BoundedMeshIndexRange> spatialIndexRanges;
     GpuBuffer indexBuffer{};
+    VkIndexType indexType = VK_INDEX_TYPE_UINT32;
     std::shared_ptr<const SharedGpuIndexLods> sharedIndexLods;
     std::size_t vertexCount = 0;
     std::uint32_t indexCount = 0;
@@ -76,9 +79,13 @@ struct GpuMeshPrimitive final {
         auto tier = static_cast<std::size_t>(requested);
         if (sharedIndexLods) {
             while (tier > 0 && !sharedIndexLods->counts[tier - 1]) --tier;
-            if (tier > 0) return {sharedIndexLods->buffers[tier - 1].buffer, sharedIndexLods->counts[tier - 1]};
+            if (tier > 0) {
+                const auto level = tier - 1;
+                return {sharedIndexLods->buffers[level].buffer, sharedIndexLods->counts[level],
+                        sharedIndexLods->types[level]};
+            }
         }
-        return {indexBuffer.buffer, indexCount};
+        return {indexBuffer.buffer, indexCount, indexType};
     }
 };
 

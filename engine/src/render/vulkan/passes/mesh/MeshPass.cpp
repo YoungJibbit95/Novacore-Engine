@@ -202,7 +202,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                     state.materialIndex, mesh);
                 const VkBuffer buffers[]{state.vertices, instanced ? resources.instances->buffer() : VK_NULL_HANDLE};
                 vkCmdBindVertexBuffers(commandBuffer, 0, instanced ? 2U : 1U, buffers, offsets);
-                vkCmdBindIndexBuffer(commandBuffer, state.indices, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdBindIndexBuffer(commandBuffer, state.indices, 0, indices.type);
                 if (instanced) {
                     pending = {state, indirect};
                 } else {

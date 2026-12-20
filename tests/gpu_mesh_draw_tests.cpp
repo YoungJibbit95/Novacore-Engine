@@ -1,5 +1,8 @@
 #include "../engine/src/render/vulkan/passes/mesh/MeshCullBatch.hpp"
 
+#include "../engine/src/render/vulkan/resources/mesh/MeshIndexPacking.hpp"
+
+#include <array>
 #include <iostream>
 #include <limits>
 
@@ -42,6 +45,17 @@ static_assert(meshDrawSlice(62, 17, 100, false) == 17);
 static_assert(meshDrawSlice(62, 17, 1, false) == 1);
 static_assert(meshDrawSlice(kMeshCommandCapacity - 1, 1, 100, true) == 1);
 
+bool indexStreams() {
+    constexpr std::array<std::uint32_t, 6> full{0, 1, 65536, 65535, 7, 8};
+    if (!compactMeshIndices(full).empty() || !compactMeshIndices({}).empty()) return false;
+    const auto lod = compactMeshIndices(std::span{full}.last<3>());
+    if (lod != std::vector<std::uint16_t>{65535, 7, 8, 0}) return false;
+    constexpr std::array<std::uint32_t, 6> twoTriangles{42, 0, 5, 5, 65535, 42};
+    const auto stream = compactMeshIndices(twoTriangles);
+    return std::ranges::equal(stream, twoTriangles) &&
+           std::ranges::equal(std::span{stream}.subspan(3, 3), std::span{twoTriangles}.last<3>());
+}
+
 bool packet() {
     auto clip = identity();
     clip.at(0, 0) = -0.5F;
@@ -77,5 +91,6 @@ bool conservativeDraws() {
 int main() {
     if (!packet()) return 1;
     if (!conservativeDraws()) return 2;
+    if (!indexStreams()) return 3;
     std::cout << "GPU mesh batch limits, local bounds, range and reactive instance packing passed\n";
 }

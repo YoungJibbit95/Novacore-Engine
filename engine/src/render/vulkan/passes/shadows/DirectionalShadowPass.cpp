@@ -93,12 +93,13 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
                 const std::pair state{vertices.buffer, indices.buffer};
                 if (!pending.extend(state, batch)) {
                     pending.flush(command, indirect);
-                    directionalShadowMap.bindMeshInstances(command, vertices.buffer, indices.buffer, instances->buffer());
+                    directionalShadowMap.bindMeshInstances(command, vertices.buffer, indices.buffer, indices.type,
+                                                           instances->buffer());
                     pending = {state, batch};
                 }
             } else {
                 pending.flush(command, indirect);
-                directionalShadowMap.bindMesh(command, lightFromLocal, vertices.buffer, indices.buffer);
+                directionalShadowMap.bindMesh(command, lightFromLocal, vertices.buffer, indices.buffer, indices.type);
                 if (batch) {
                     indirect->draw(command, batch);
                 } else {
