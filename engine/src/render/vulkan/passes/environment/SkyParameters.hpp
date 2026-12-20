@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../../VulkanShaderInterfaces.hpp"
-#include "../../../CameraMath.hpp"
-#include "../../../SkyEnvironment.hpp"
+#include "../../../camera/CameraMath.hpp"
+#include "../../../environment/SkyEnvironment.hpp"
 
 namespace novacore::render::detail {
 

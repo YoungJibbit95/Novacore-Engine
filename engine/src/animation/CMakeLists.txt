@@ -1,8 +1,8 @@
 # NovaCore Animation subsystem sources
 target_sources(novacore_engine PRIVATE
-    engine/src/animation/AnimationClip.cpp
-    engine/src/animation/AnimationRuntime.cpp
-    engine/src/animation/AnimationTypes.cpp
-    engine/src/animation/GripProfile.cpp
-    engine/src/animation/Skeleton.cpp
+    engine/src/animation/playback/AnimationClip.cpp
+    engine/src/animation/runtime/AnimationRuntime.cpp
+    engine/src/animation/math/AnimationTypes.cpp
+    engine/src/animation/rig/GripProfile.cpp
+    engine/src/animation/skeleton/Skeleton.cpp
 )

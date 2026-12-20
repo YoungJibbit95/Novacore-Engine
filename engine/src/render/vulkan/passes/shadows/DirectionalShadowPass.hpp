@@ -1,7 +1,7 @@
 #pragma once
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../resources/mesh/GpuMeshResources.hpp"
-#include "../../../VulkanDirectionalShadowMap.hpp"
+#include "VulkanDirectionalShadowMap.hpp"
 namespace novacore::render::detail {
 class VulkanDeviceContext;
 class GpuMeshDraws;

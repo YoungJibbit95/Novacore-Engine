@@ -3,7 +3,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "SkyParameters.hpp"
 #include "../../device/VulkanDeviceContext.hpp"
-#include "../../../CameraMath.hpp"
+#include "../../../camera/CameraMath.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <algorithm>

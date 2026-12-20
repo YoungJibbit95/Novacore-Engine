@@ -1,5 +1,5 @@
 #include "MeshHiZ.hpp"
-#include "../../../CameraCulling.hpp"
+#include "../../../visibility/CameraCulling.hpp"
 
 #include <algorithm>
 #include <bit>

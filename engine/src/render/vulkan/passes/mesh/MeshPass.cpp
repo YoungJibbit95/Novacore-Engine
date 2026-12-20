@@ -7,8 +7,8 @@
 #include "../environment/EnvironmentPass.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
 #include "../../device/VulkanDeviceContext.hpp"
-#include "../../../MeshLighting.hpp"
-#include "../../../VulkanMeshBindings.hpp"
+#include "../../../lighting/MeshLighting.hpp"
+#include "VulkanMeshBindings.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <algorithm>

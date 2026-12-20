@@ -60,7 +60,7 @@ This illustrates the public API, not a standalone compiled sample in this docume
 
 Keep behavior in systems, state in components and public APIs dependency-light. Don't retain component pointers through removal or destruction, don't rely on unordered container iteration for simulation ordering, and don't treat network IDs, authored IDs and ECS handles as interchangeable.
 
-**Source:** [World.cpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/src/ecs/World.cpp) · [ECS design notes](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/03_ECS_ENTITIES.md) · [smoke tests](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tests/novacore_smoke_tests.cpp).
+**Source:** [World.cpp](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/engine/src/ecs/world/World.cpp) · [ECS design notes](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/03_ECS_ENTITIES.md) · [smoke tests](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tests/novacore_smoke_tests.cpp).
 
 ---
 

@@ -5,9 +5,9 @@
 #include "../../VulkanShaderInterfaces.hpp"
 #include "../../pipelines/VulkanPipelineBuilders.hpp"
 #include "../../resources/VulkanTransferResult.hpp"
-#include "../../../ShaderModule.hpp"
-#include "../../../VulkanDirectionalShadowMap.hpp"
-#include "../../../VulkanMaterialTextures.hpp"
+#include "../../pipelines/ShaderModule.hpp"
+#include "../shadows/VulkanDirectionalShadowMap.hpp"
+#include "../../materials/VulkanMaterialTextures.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <algorithm>

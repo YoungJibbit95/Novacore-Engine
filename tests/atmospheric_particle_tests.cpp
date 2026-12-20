@@ -1,6 +1,6 @@
 #include "novacore/render/AtmosphericEffects.hpp"
-#include "../engine/src/render/CameraCulling.hpp"
-#include "../engine/src/render/CameraMath.hpp"
+#include "../engine/src/render/visibility/CameraCulling.hpp"
+#include "../engine/src/render/camera/CameraMath.hpp"
 #include "../engine/src/render/effects/AtmosphericParticles.hpp"
 
 #include <algorithm>

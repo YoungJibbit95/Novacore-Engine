@@ -3,7 +3,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "WorldBoxPass.hpp"
 #include "../../resources/VulkanBufferOperations.hpp"
-#include "../../../DynamicMeshUpdates.hpp"
+#include "../../resources/mesh/DynamicMeshUpdates.hpp"
 
 #include <array>
 

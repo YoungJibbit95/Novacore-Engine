@@ -1,7 +1,7 @@
 #pragma once
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../passes/postprocessing/HdrResolvePass.hpp"
+#include "../../postprocessing/resolve/HdrResolvePass.hpp"
 #include <span>
 #include <vector>
 

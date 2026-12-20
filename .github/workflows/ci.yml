@@ -32,6 +32,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the engine source map
+        if: runner.os == 'Linux'
+        run: python3 tools/check_engine_source_layout.py
       - name: Configure C++23 without SDL3 or Vulkan
         run: cmake --preset ${{ matrix.preset }} -DNOVACORE_BUILD_WORLD_EDITOR=ON
       - name: Build engine, server, sandbox and tests

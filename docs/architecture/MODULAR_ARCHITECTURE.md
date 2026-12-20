@@ -12,6 +12,7 @@ The [engine implementation plan](../development/nexus/engine/README.md) maps
 these module boundaries to concrete work packages and acceptance tests.
 The [integration register](../development/nexus/README.md#revisionen) records
 the versions used by the game and editor.
+The [source map](ENGINE_SOURCE_MAP.md) lists the current private folders, files and extension points.
 
 This document defines the permanent modular engine architecture workflow for NovaCore. It applies to all future engine feature development, not only the current modularization initiative. It supplements, and does not replace, the existing repository architecture, ownership, and contract rules in `docs/00_REPOSITORY_ARCHITECTURE.md`, `docs/01_ENGINE_ARCHITECTURE.md`, and `AGENTS.md`.
 
@@ -185,10 +186,18 @@ Test targets are organized by subsystem under `tests/`.
 | Assets | `engine/src/assets`, `engine/include/novacore/assets` | AssetTypes, AssetRegistry, AssetStreamer, AssetManifest, GltfDocument, GltfAnimationBridge, GltfMetadata | Asset*.cpp, Gltf*.cpp, ImageDecoder.cpp |
 | World | `engine/src/world`, `engine/include/novacore/world` | WorldDocument, WorldJson | WorldDocument.cpp, WorldJson.cpp |
 | Animation | `engine/src/animation`, `engine/include/novacore/animation` | AnimationClip, AnimationTypes, AnimationRuntime, Skeleton | AnimationClip.cpp, AnimationTypes.cpp, AnimationRuntime.cpp, Skeleton.cpp |
-| Render | `engine/src/render`, `engine/include/novacore/render` | Renderer, Mesh, UiDrawData, VulkanRuntime | Renderer.cpp, VulkanBackend.cpp, VulkanRuntime.cpp, Mesh.cpp, UiDrawData.cpp, VulkanUiRenderer.cpp, VulkanMaterialTextures.cpp, VulkanDirectionalShadowMap.cpp, SkyEnvironment.cpp, vulkan/passes/postprocessing (SceneColorCopy, PostProcessPass) |
+| Render | `engine/src/render`, `engine/include/novacore/render` | Renderer, Mesh, UiDrawData, VulkanRuntime | The facade composes `vulkan/backend`. Passes depend on camera, geometry, visibility, materials and lighting. `postprocessing` owns GTAO, temporal history, HDR resolve and scene-color copies. |
 | Physics | `engine/src/physics`, `engine/include/novacore/physics` | PhysicsSystem, RigidBodyWorld, CharacterController, MovementSimulation | `character/` handles sweeps, probes and contacts. `authoring/` converts authored collision. `replay/` runs fixed-tick motor commands and builds the sandbox scenario. |
 | Net | `engine/src/net`, `engine/include/novacore/net` | Client, Server, BitStream, Protocol, LocalDatagram, Loopback, SequenceBuffer, SnapshotReplication, Reconciliation, InterpolationBuffer, Types | Client.cpp, Server.cpp, BitStream.cpp, Protocol.cpp, LocalDatagram.cpp, Loopback.cpp, SnapshotReplication.cpp |
 | Sandbox | `engine/src/sandbox`, `engine/include/novacore/sandbox` | EngineSandbox | EngineSandbox.cpp |
+
+## Follow GTAO from a frame to the shader
+
+1. The World Editor builds `RenderFrameInfo` in `EditorApplication.cpp` and submits it through `Renderer::beginFrame`. Its current viewport leaves `gtaoStrength` at the default zero. Nemisis `game/src/render/ShowcaseAtmosphere.cpp` provides a positive Aurelia example, `game/src/render/RenderTuning.cpp` applies the video setting and `game/src/GameApp.cpp` submits the frame. [Editor frame submission](../../tools/world_editor/app/EditorApplication.cpp) · [Public frame contract](../../engine/include/novacore/render/Renderer.hpp)
+2. The renderer facade hands the frame to `VulkanBackend`. The backend prepares the pass per frame and calls `GtaoPass::record` during world command recording. `PostProcessPlan` gates the request, while `GtaoPass` owns the sampled-depth transition, descriptors and draw. [Renderer facade](../../engine/src/render/Renderer.cpp) · [Vulkan backend](../../engine/src/render/vulkan/backend/VulkanBackend.cpp) · [GTAO pass](../../engine/src/render/postprocessing/gtao/GtaoPass.cpp)
+3. `FullscreenPass::Gtao` selects `gtao.frag.spv`. The shader build maps the GLSL source basename to that binary in `NOVACORE_SHADER_BINARY_DIR`. [Pipeline builder](../../engine/src/render/vulkan/pipelines/FullscreenPipelines.cpp) · [Shader source](../../shaders/vulkan/postprocessing/occlusion/gtao.frag) · [Shader build](../../cmake/Shaders.cmake)
+
+Add new code beside the owner of its policy and resources. Register a new `.cpp` in the nearest subsystem CMake list and regenerate the [source map](ENGINE_SOURCE_MAP.md). A future frame pacing policy belongs in `vulkan/presentation` beside `PresentationPolicy` and `VulkanPresentTiming`. Keep frame-slot advancement and queue submission coordinated by `VulkanBackend` while that boundary is evaluated.
 
 ## Renderer capability boundary
 

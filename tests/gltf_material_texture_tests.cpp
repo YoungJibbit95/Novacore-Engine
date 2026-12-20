@@ -1,7 +1,7 @@
-#include "../engine/src/assets/ImageDecoder.hpp"
-#include "../engine/src/render/MaterialBaseMip.hpp"
-#include "../engine/src/render/MaterialTextureMath.hpp"
-#include "../engine/src/render/MaterialScalarPacking.hpp"
+#include "../engine/src/assets/import/image/ImageDecoder.hpp"
+#include "../engine/src/render/materials/MaterialBaseMip.hpp"
+#include "../engine/src/render/materials/MaterialTextureMath.hpp"
+#include "../engine/src/render/materials/MaterialScalarPacking.hpp"
 #include "novacore/assets/GltfAnimationBridge.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 

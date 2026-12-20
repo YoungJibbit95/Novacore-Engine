@@ -1,4 +1,4 @@
-#include "../engine/src/render/postprocessing/HdrResolvePlan.hpp"
+#include "../engine/src/render/postprocessing/resolve/HdrResolvePlan.hpp"
 #include <limits>
 
 using namespace novacore::render::detail;

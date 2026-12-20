@@ -3,7 +3,7 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
-#include "../../VulkanDiagnostics.hpp"
+#include "../diagnostics/VulkanDiagnostics.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <algorithm>

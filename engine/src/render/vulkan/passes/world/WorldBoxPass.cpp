@@ -1,9 +1,9 @@
 #include "WorldBoxPass.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../../../CameraCulling.hpp"
-#include "../../../VulkanDirectionalShadowMap.hpp"
-#include "../../../VulkanMaterialTextures.hpp"
+#include "../../../visibility/CameraCulling.hpp"
+#include "../shadows/VulkanDirectionalShadowMap.hpp"
+#include "../../materials/VulkanMaterialTextures.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
 #include <algorithm>
 #include <array>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../CameraCulling.hpp"
+#include "../../../visibility/CameraCulling.hpp"
 #include "novacore/render/Renderer.hpp"
 
 #include <array>

@@ -1,5 +1,5 @@
 #include "MaterialFrame.hpp"
-#include "../../CameraMath.hpp"
+#include "../../camera/CameraMath.hpp"
 #include "../../lighting/HemisphereAmbient.hpp"
 
 #include <algorithm>
