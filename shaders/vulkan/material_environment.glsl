@@ -1,15 +1,31 @@
 #include "environment/atmosphere/solar_atmosphere.glsl"
 
+#ifndef NOVACORE_REFERENCE_LOOK
+#define NOVACORE_REFERENCE_LOOK 1
+#endif
+
 // Khronos split-sum GGX specular IBL. Scene-global sky radiance only.
 layout(set = 2, binding = 0) uniform samplerCube sky_environment;
 layout(set = 2, binding = 1) uniform sampler2D sky_brdf;
+
+#if NOVACORE_REFERENCE_LOOK
+// Approximate the fraction of a reflected GGX slope distribution above
+// a tangent plane. Reflection doubles the angular spread of small slopes.
+float waterVisibleLobe(float elevation, float alpha) {
+    return 0.5 + 0.5 * elevation * inversesqrt(elevation * elevation + 4.0 * alpha * alpha);
+}
+#endif
 
 // Split-sum A and B integrate Schlick Fresnel for the first bounce. The
 // missing fraction of white GGX energy can scatter again. Approximate
 // successive bounces by the cosine-weighted mean Fresnel (1+20*F0)/21.
 // Evaluate the conductor and dielectric separately before mixing them.
 vec4 environmentReflectance(vec3 albedo, vec2 ab) {
+#if NOVACORE_REFERENCE_LOOK
+    vec4 f0 = vec4(albedo, surfaceDielectricF0);
+#else
     vec4 f0 = vec4(albedo, 0.04);
+#endif
     vec4 firstBounce = f0 * ab.x + ab.y;
     float missing = 1.0 - clamp(ab.x + ab.y, 0.0001, 1.0);
     vec4 averageFresnel = (1.0 + 20.0 * f0) * (1.0 / 21.0);
@@ -43,5 +59,16 @@ vec4 materialSkyEnvironment(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 alb
     vec4 reflectance = environmentReflectance(albedo, ab);
     vec3 specular = mix(vec3(reflectance.a), reflectance.rgb, metallic);
     float visibility = materialHorizonVisibility(dot(reflection, surfaceNormal));
+#if NOVACORE_REFERENCE_LOOK
+    if (v_material_response.x > 0.5 && surfaceNormal.y > 0.48) {
+        float water = smoothstep(0.48, 0.88, surfaceNormal.y);
+        // The LUT already accounts for the shading hemisphere. Only mask the
+        // extra part hidden by the geometric horizon when a crest tilts away.
+        // A flat sheet therefore retains its full grazing Fresnel response.
+        float aboveSurface = waterVisibleLobe(dot(reflection, surfaceNormal), alpha);
+        float aboveFacet = waterVisibleLobe(max(dot(reflection, normal), 0.0), alpha);
+        visibility = mix(visibility, min(aboveSurface / aboveFacet, 1.0), water);
+    }
+#endif
     return vec4(radiance * specular * visibility, 1.0 - reflectance.a);
 }

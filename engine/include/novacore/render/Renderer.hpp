@@ -423,6 +423,12 @@ struct RenderMesh3D final {
     // the normals of upward-facing opaque PBR world surfaces in world XZ.
     // Negative or nonfinite values disable it. Geometry and bounds are unchanged.
     float surfaceRippleSeconds = -1.0F;
+#define NOVACORE_RENDER_HAS_SURFACE_WEATHER 1
+    // Accumulated exposure of this outdoor draw, independent of the camera.
+    // 0..1. Leave sheltered, indoor, character and other dry draws at zero.
+    // Water takes precedence. Neither value changes gameplay or bounds.
+    float surfaceWetness = 0.0F;
+    float surfaceSnow = 0.0F;
 };
 
 struct RenderContactShadow3D final {

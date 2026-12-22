@@ -74,12 +74,19 @@ struct MeshNormalTransform final {
 }
 
 // The textured pipeline uses GGX and has no legacy rim/specular multipliers.
-// Reuse exactly those two lanes for the per-draw flag and normalized phase.
+// Reuse their two lanes. Water has low=1 and high=phase. Solids
+// reserve low=0..0.25 for exposure to rain and high=0..1 for snow.
+// The gap avoids classifying rounded full wetness as ripple-enabled.
 [[nodiscard]] inline std::uint32_t packMeshSurfaceResponse(
     const RenderMesh3D& mesh, bool textured, float rim, float specular) {
     if (!textured) return packUnitPair(rim, specular);
     const float clock = mesh.surfaceRippleSeconds;
-    if (mesh.layer != RenderMeshLayer::World || mesh.skyPanorama || clock < 0 || !std::isfinite(clock)) return 0;
+    if (mesh.layer != RenderMeshLayer::World || mesh.skyPanorama) return 0;
+    if (clock < 0 || !std::isfinite(clock)) {
+        if (mesh.surfaceWetness == 0 && mesh.surfaceSnow == 0) return 0;
+        const auto wet = std::isfinite(mesh.surfaceWetness) ? std::clamp(mesh.surfaceWetness, 0.F, 1.F) : 0.F;
+        return packUnitPair(0.25F * wet, mesh.surfaceSnow);
+    }
     constexpr float period = 32.0F;
     return packUnitPair(1.0F, std::fmod(clock, period) / period);
 }

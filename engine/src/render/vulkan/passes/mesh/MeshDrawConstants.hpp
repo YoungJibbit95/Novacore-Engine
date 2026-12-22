@@ -40,7 +40,7 @@ namespace novacore::render::detail::mesh_draw {
 
 [[nodiscard]] inline std::uint32_t packDrawSurface(
     const RenderMesh3D& mesh, const RenderWorldLighting& lighting, bool textured) {
-    // The textured shader uses these lanes solely for ripple enable and phase.
+    // The textured shader uses these lanes for either ripples or surface weather.
     if (textured) return packMeshSurfaceResponse(mesh, true, 0.0F, 0.0F);
     const auto safe = sanitizeRenderMaterialFallback(mesh.material);
     return packMeshSurfaceResponse(mesh, false,

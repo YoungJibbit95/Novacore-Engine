@@ -1,6 +1,10 @@
 #ifndef NOVACORE_SOLAR_ATMOSPHERE
 #define NOVACORE_SOLAR_ATMOSPHERE
 
+#ifndef NOVACORE_REFERENCE_LOOK
+#define NOVACORE_REFERENCE_LOOK 1
+#endif
+
 // World-space, tileable value noise. Four neighbouring lattice values in
 // parallel, with a 64-cell period on both axes and no sampled textures.
 float skyNoise(vec2 p) {
@@ -28,15 +32,32 @@ vec3 skyScatter(vec3 background, vec3 ray, vec3 sun, vec3 tint, vec4 atmosphere,
     float lowSky = 1.0 - smoothstep(0.0, 0.65, abs(ray.y));
     float forwardLobe = 1.0 / (1.0 + (1.0 - alignment) * 9.0 + roughness * roughness * 3.0);
     vec3 scatter = tint * atmosphere.z * forwardLobe * (0.32 + 1.2 * lowSky);
+#if NOVACORE_REFERENCE_LOOK
+    // Keep the horizon, zenith, ground and solar core anchored. The clear
+    // column between them is bluer away from the forward aerosol lobe.
+    // Apply this to both the exposed IBL source and the visible linear sky.
+    float day = smoothstep(0.0, 0.48, sun.y);
+    float column = 4.0 * max(ray.y, 0.0) * (1.0 - ray.y);
+    float clear = column * day * (1.0 - atmosphere.z) * (1.0 - forwardLobe);
+    vec3 color = background * (1.0 + vec3(-0.57, -0.035, 0.34) * clear) + scatter * atmosphere.w;
+#else
     vec3 color = background + scatter * atmosphere.w;
+#endif
     float cover = atmosphere.y * smoothstep(0.015, 0.20, ray.y);
     if (cover <= 0.0) return color;
 
     // At high roughness the projected wind field is below the reflection
     // footprint. Blend into its mean instead of tracing high frequencies.
     float detail = 1.0 - smoothstep(0.07, 0.33, roughness);
+#if NOVACORE_REFERENCE_LOOK
+    // Density and density-weighted direct transport. Broad reflections
+    // approach the layer means, without evaluating noise or a solar disc.
+    vec2 layer = vec2(0.385, 0.147);
+    float rim = 0.155;
+#else
     float density = 0.37;
     float light = 0.53;
+#endif
     if (detail > 0.0) {
         // A curved layer compresses toward the horizon. Integer octave
         // rotations keep the 2048-second wind cycle continuous at the seam.
@@ -48,13 +69,36 @@ vec3 skyScatter(vec3 background, vec3 ray, vec3 sun, vec3 tint, vec4 atmosphere,
         vec2 q = octave * p;
         float field = 0.52 * base + 0.26 * skyNoise(q);
         q = octave * q;
+#if NOVACORE_REFERENCE_LOOK
+        // The lower deck shares its large scales with cloudSunVisibility.
+        // Reuse the two finer octaves for erosion and a thin upper veil.
+        float wisps = 0.64 * skyNoise(q) + 0.36 * skyNoise(octave * q);
+        float body = smoothstep(0.43, 0.67, field + 0.22 * wisps);
+        float veil = 0.21 * smoothstep(0.53, 0.79, wisps) * (1.0 - body);
+        // One finite difference along the incident light approximates
+        // shelter by neighbouring cloud. Thick columns shade their bases.
+        float lit = clamp(0.90 + 1.65 * (base - towardLight) - 0.72 * body, 0.0, 1.0);
+        layer = mix(layer, vec2(body + veil, body * lit + veil * 0.86), detail);
+        rim = mix(rim, 4.0 * body * body * (1.0 - body) * (0.35 + lit), detail);
+#else
         field += 0.14 * skyNoise(q) + 0.08 * skyNoise(octave * q);
         density = mix(density, smoothstep(0.42, 0.68, field), detail);
         light = mix(light, clamp(0.70 + (base - towardLight) * 1.8 - density * 0.35, 0.0, 1.0), detail);
+#endif
     }
 
+#if NOVACORE_REFERENCE_LOOK
+    // Premultiplied scatter. Cool skylight survives in the shaded base.
+    // Thin sun-facing edges inherit key chromaticity and redden at low sun.
+    vec3 edgeTint = tint * mix(vec3(1.0, 0.68, 0.42), vec3(1.0, 1.06, 1.15), day);
+    vec3 cloud = vec3(0.18, 0.255, 0.37) * layer.x + tint * layer.y;
+    cloud += edgeTint * (rim * (0.35 + 1.35 * forwardLobe));
+    float opacity = cover * (1.6 - 0.6 * cover);
+    return color * (1.0 - opacity * layer.x) + cloud * (opacity * atmosphere.w);
+#else
     float rim = forwardLobe * (1.0 - density) * 1.35;
     vec3 cloud = background * 0.40 + (vec3(0.22, 0.26, 0.33) + tint * (light + rim)) * atmosphere.w;
     return mix(color, cloud, density * cover);
+#endif
 }
 #endif
