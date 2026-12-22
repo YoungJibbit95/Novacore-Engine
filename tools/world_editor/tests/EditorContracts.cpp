@@ -18,6 +18,7 @@ using namespace world;
 using math::Vec3;
 int selectionContracts(const std::filesystem::path& directory);
 int mapAssetContracts(const std::filesystem::path& directory);
+int meshReplacementContracts(const std::filesystem::path& directory);
 
 namespace {
 bool playerStartCameraContract() {
@@ -270,6 +271,7 @@ int selfTest() {
     } cleanup{temp};
     if (const int failure=selectionContracts(temp)) return failure;
     if (const int failure=mapAssetContracts(temp)) return failure;
+    if (const int failure=meshReplacementContracts(temp)) return failure;
     e.output=temp/"room.world.json";
     if (!e.save() || e.dirty) return 24;
     e.setValue(0,3.125F);

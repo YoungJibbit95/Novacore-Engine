@@ -72,6 +72,7 @@ struct EditorSession {
     // Exact geometry IDs, independent of catalog availability and surface variants.
     bool selectMeshInstances(std::string_view assetId);
     [[nodiscard]] const SelectionOrder& selectionOrder() const { return order_; }
+    [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }
     // One-based insertion order, zero for objects outside the selection.
     [[nodiscard]] std::size_t selectionRank(const std::string& id) const;
     void refreshDirty();
@@ -106,6 +107,7 @@ struct EditorSession {
     void reload();
 
 private:
+    std::uint64_t selectionVersion_{};
     SelectionOrder order_;
     std::unordered_map<std::string,std::size_t> ranks_;
     void restoreSelection(const SelectionOrder& order);

@@ -41,12 +41,16 @@ void sourceTexture(const assets::GltfMeshData& mesh,const char* channel,int slot
     else if (!data.uri.empty() && !data.uri.starts_with("data:")) ImGui::TextWrapped("%s",data.uri.c_str());
 }
 
-void sourceMaterials(const assets::GltfMeshData& mesh) {
+} // namespace
+
+void drawSourceMaterials(const assets::GltfMeshData& mesh) {
     ImGui::TextDisabled("%zu materials / %zu textures",mesh.materials.size(),mesh.textures.size());
     if (mesh.materials.empty()) ImGui::TextWrapped("No materials in the imported mesh.");
     for (const auto& m:mesh.materials) {
         ImGui::Separator();
         ImGui::TextWrapped("%zu  %s",m.materialIndex,m.name.empty()?"Unnamed material":m.name.c_str());
+        ImGui::TextWrapped("Roughness %.2f   /   Metal %.2f",m.roughnessFactor,m.metallicFactor);
+        ImGui::TextWrapped("%s%s",m.alphaMode.c_str(),m.doubleSided?"   /   Two-sided":"");
         sourceTexture(mesh,"Base color",m.baseColorTextureIndex);
         sourceTexture(mesh,"Normal",m.normalTextureIndex);
         sourceTexture(mesh,"Metal / roughness",m.metallicRoughnessTextureIndex);
@@ -54,7 +58,6 @@ void sourceMaterials(const assets::GltfMeshData& mesh) {
         sourceTexture(mesh,"Emissive",m.emissiveTextureIndex);
     }
 }
-} // namespace
 
 void drawAssetEstimate(std::uint64_t bytes) {
     if (!bytes) ImGui::TextDisabled("No catalog estimate");
@@ -127,7 +130,7 @@ void drawMeshAudit(EditorSession& editor,StudioPanelState& panels,const world::W
         }
         ImGui::SeparatorText("Source mesh");
         const auto* source=browser&&resources?resources->sourceMesh(*browser,id):nullptr;
-        if (source) sourceMaterials(*source);
+        if (source) drawSourceMaterials(*source);
         else ImGui::TextWrapped("Source material data unavailable in the map preview.");
         ImGui::TreePop();
     }

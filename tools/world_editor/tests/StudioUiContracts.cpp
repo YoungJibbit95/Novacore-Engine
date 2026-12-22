@@ -2,6 +2,7 @@
 #include "ui/studio/StudioDrawData.hpp"
 #include "ui/studio/StudioChrome.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
+#include "ui/studio/StudioReplacement.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "ui/studio/StudioTheme.hpp"
@@ -30,6 +31,8 @@ bool studioLightingPreviewContract();
 bool studioLightingButtonsContract();
 bool sceneHierarchyFilterContract();
 bool sceneHierarchyInteractionContract();
+void writeStudioTriangleFixture(const std::filesystem::path& file);
+void writeStudioSurfaceFixture(const std::filesystem::path& root);
 
 namespace {
 bool workspaceTabPressContract() {
@@ -229,7 +232,11 @@ bool assetInspectorContract() {
     if (ec||!fs::create_directory(root,ec)) return false;
     struct Fixture {
         fs::path root;
-        ~Fixture(){std::error_code e;fs::remove(root/"catalog.json",e);fs::remove(root,e);}
+        ~Fixture(){
+            std::error_code e;
+            for (const auto* file:{"catalog.json","spare.glb","surface.png"}) fs::remove(root/file,e);
+            fs::remove(root,e);
+        }
     } fixture{root};
     std::ofstream(root/"catalog.json")<<R"({"assets":[
         {"id":"crate","kind":"mesh","cooked":"crate.glb","dependencies":["paint"]},
@@ -259,14 +266,18 @@ bool assetInspectorContract() {
     auto drop=MeshPlacementGesture::Result::Idle;
     StudioFrame capture;
     ImVec2 dock{728,172};
-    bool catalogWorkspace=false,placed=false;
+    bool catalogWorkspace=false,placed=false,operation=false,closed=false;
     const auto frame=[&]() {
         ImGui::NewFrame();
         panels.probes.clear();
-        ImGui::SetNextWindowPos({0,0});
-        ImGui::SetNextWindowSize(dock);
         drag.reset();
-        placed=drawStudioAssets(browser,preview,resources,editor,state,panels,!gesture.active(),drag,catalogWorkspace);
+        if (operation) {
+            closed=drawMeshOperation(editor,browser,resources,panels,{0,0,dock.x,dock.y},true);
+        } else {
+            ImGui::SetNextWindowPos({0,0});
+            ImGui::SetNextWindowSize(dock);
+            placed=drawStudioAssets(browser,preview,resources,editor,state,panels,!gesture.active(),drag,catalogWorkspace);
+        }
         if (drag) gesture.begin(true);
         if (gesture.active()) drop=gesture.advance(io.MouseDown[0],true,ImGui::IsKeyPressed(ImGuiKey_Escape,false));
         capture.workspace=catalogWorkspace?Workspace::Content:Workspace::World;
@@ -359,7 +370,7 @@ bool assetInspectorContract() {
     std::ofstream(root/"catalog.json")<<R"({"assets":[
         {"id":"bench","kind":"mesh","dependencies":["wood"],"estimated_bytes":128},
         {"id":"wood","kind":"material","estimated_bytes":32},
-        {"id":"spare","kind":"mesh","estimated_bytes":64}
+        {"id":"spare","kind":"mesh","cooked":"spare.glb","estimated_bytes":64}
     ]})";
     if (browser.load("catalog.json",root)) return false;
     editor.doc={world::kWorldMeshSchemaVersion,"map",{
@@ -389,8 +400,68 @@ bool assetInspectorContract() {
         editor.selectionOrder()!=SelectionOrder{"b"}) return false;
     editor.undo();
     frame();
-    return !editor.dirty && editor.selectionOrder()==SelectionOrder{"b","a"} &&
-        panels.mapUsage.budget().knownBytes==160 && !editor.pendingMesh;
+    if (editor.dirty || editor.selectionOrder()!=SelectionOrder{"b","a"} ||
+        panels.mapUsage.budget().knownBytes!=160 || editor.pendingMesh) return false;
+
+    // At narrow widths the list and details each have a full row. An
+    // unavailable file cannot consume redo or enter comparison mode.
+    dock={260,470}; frame();frame();
+    if (!click("asset-list-tab") || !click("asset-in-map") || !click("asset.spare")) return false;
+    frame();frame();
+    if (!state.details || state.replaceable!=2 || !widget("asset-place") || !widget("asset-preview") ||
+        !click("asset-try-selection") || state.replacementError.empty() || resources.replacement() ||
+        editor.cursor || editor.dirty || editor.history.size()!=2) return false;
+    writeStudioTriangleFixture(root/"spare.glb");
+    if (!click("asset-preview") || !preview.active() || !click("asset-place") || !editor.pendingMesh ||
+        preview.active() || !placed) return false;
+    operation=true;
+    dock={540,400};frame();frame();frame();
+    if (!click("placement-support") || !editor.placement.surface || !click("placement-right") ||
+        editor.placement.yawDegrees!=editor.placement.angleStep || !click("placement-stop") || !closed ||
+        editor.pendingMesh || editor.dirty) return false;
+    operation=false;
+    catalogWorkspace=true;
+    dock={260,470};frame();frame();
+    if (!click("asset-try-selection") || !placed || !resources.showingReplacement() || preview.active()) return false;
+    operation=true;
+    catalogWorkspace=false;
+    dock={540,400};frame();frame();frame();
+    if (!click("replace-focus") || !panels.frameSelectionRequested ||
+        !click("replace-before") || resources.showingReplacement() || !click("replace-apply") ||
+        closed || editor.dirty || !click("replace-after") || !resources.showingReplacement()) return false;
+    io.AddKeyEvent(ImGuiKey_Escape,true);frame();
+    if (!closed || resources.replacement() || editor.cursor || editor.dirty) return false;
+    io.AddKeyEvent(ImGuiKey_Escape,false);frame();
+    operation=false;
+    dock={260,470};frame();frame();
+    if (!click("asset-try-selection") || placed || !resources.showingReplacement()) return false;
+    operation=true;
+    dock={540,400};frame();frame();frame();
+    if (!click("replace-apply") || !closed || resources.replacement() || !editor.dirty ||
+        editor.cursor!=1 || editor.history.size()!=1 || editor.history.front().changes.size()!=2 ||
+        std::get<world::WorldMeshInstance>(editor.object()->data).assetId!="spare") return false;
+    editor.undo();
+    operation=false;
+    dock={260,470};frame();frame();
+    if (editor.dirty || editor.selectionOrder()!=SelectionOrder{"b","a"} ||
+        state.replaceable!=2 || panels.mapUsage.budget().knownBytes!=160 ||
+        !click("asset-list-tab") || !widget("asset.spare") || !widget("asset-filters")) return false;
+    // Surface samples are real World boxes. Applying a texture remains a
+    // single active-object edit, even with multiple instances selected.
+    writeStudioSurfaceFixture(root);
+    std::ofstream(root/"catalog.json")<<R"({"assets":[
+        {"id":"bench","kind":"mesh","cooked":"spare.glb"},
+        {"id":"oak","kind":"texture","cooked":"surface.png"}
+    ]})";
+    if (browser.load("catalog.json",root)) return false;
+    frame();frame();
+    if (!click("asset.oak")) return false;
+    frame();frame();
+    if (!click("asset-preview") || !preview.surfaceSample() || editor.dirty ||
+        !click("asset-apply-texture") || preview.active() || editor.cursor!=1 ||
+        editor.doc.objects[0].textureAssetId!="oak" || !editor.doc.objects[1].textureAssetId.empty()) return false;
+    editor.undo();
+    return !editor.dirty && editor.selectionOrder()==SelectionOrder{"b","a"} && editor.object()->textureAssetId.empty();
 }
 }
 

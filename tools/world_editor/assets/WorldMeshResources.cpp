@@ -20,12 +20,14 @@ WorldMeshResources::~WorldMeshResources() {
 }
 
 void WorldMeshResources::resetForCatalog(const AssetBrowser& browser) {
-    if (catalogRevision_==browser.catalogRevision()) return;
+    if (catalog_==&browser && catalogRevision_==browser.catalogRevision()) return;
+    cancelReplacement();
     for (const auto& [id,entry]:entries_) renderer_.releaseMeshResource(entry.handle);
     texturedObjects_.clear();
     entries_.clear();
     sources_.clear();
     surfaces_.clear();
+    catalog_=&browser;
     catalogRevision_=browser.catalogRevision();
     generation_=~std::uint64_t{};
 }
@@ -70,6 +72,7 @@ bool WorldMeshResources::ensure(const AssetBrowser& browser,const std::string& g
 }
 
 bool WorldMeshResources::arm(const AssetBrowser& browser,EditorSession& e,std::string_view id) {
+    cancelReplacement();
     resetForCatalog(browser);
     error_.clear();
     const std::string geometry(id);
@@ -82,6 +85,7 @@ bool WorldMeshResources::arm(const AssetBrowser& browser,EditorSession& e,std::s
 }
 
 bool WorldMeshResources::applyTexture(const AssetBrowser& browser,EditorSession& editor,std::string_view id,float tiling) {
+    cancelReplacement();
     const auto* object=editor.object();
     if (!object||(!std::holds_alternative<world::WorldBox>(object->data)&&
         !std::holds_alternative<world::WorldMeshInstance>(object->data))) {
@@ -104,8 +108,11 @@ bool WorldMeshResources::applyTexture(const AssetBrowser& browser,EditorSession&
 
 void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
     resetForCatalog(browser);
+    if (trial_ && !trial_->current(e)) cancelReplacement();
     const auto pending=e.pendingMesh?e.pendingMesh->assetId:std::string{};
     if (generation_==e.documentGeneration&&revision_==e.revision&&pending_==pending) return;
+    // Drop borrowed entries before any resource can be evicted.
+    cancelReplacement();
     generation_=e.documentGeneration; revision_=e.revision; pending_=pending;
     error_.clear();
     texturedObjects_.clear();
@@ -144,7 +151,15 @@ const PreviewBounds* WorldMeshResources::localBounds(const world::WorldObject& o
     const auto* entry=findMesh(object);
     return entry?&entry->bounds:nullptr;
 }
-const WorldMeshResources::Entry* WorldMeshResources::findMesh(const world::WorldObject& object) const {
+const WorldMeshResources::Entry* WorldMeshResources::findMesh(const world::WorldObject& object,
+                                                            const world::WorldObject** displayed) const {
+    if (showingReplacement()) {
+        const auto it=trialDraws_.find(object.id);
+        if (it!=trialDraws_.end()) {
+            if (displayed) *displayed=&*trial_->changes()[it->second.change].after;
+            return it->second.entry;
+        }
+    }
     if (!object.textureAssetId.empty()) {
         if (auto found=texturedObjects_.find(object.id);found!=texturedObjects_.end()) return found->second;
     }
@@ -194,9 +209,10 @@ bool WorldMeshResources::appendTexturedBox(const world::WorldObject& object,rend
 void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& frame) const {
     for (const auto& o:e.doc.objects) {
         if (!std::holds_alternative<world::WorldMeshInstance>(o.data)) continue;
-        const auto* entry=findMesh(o);
+        const auto* visible=&o;
+        const auto* entry=findMesh(o,&visible);
         if (!entry) continue;
-        if (auto draw=render::worldMeshDraw(o,entry->handle)) {
+        if (auto draw=render::worldMeshDraw(*visible,entry->handle)) {
             frame.worldMeshes.push_back(std::move(*draw));
             if (o.id==e.selected) drawSelectionBounds(frame,o,entry->bounds.center,entry->bounds.halfExtents);
         }

@@ -3,6 +3,8 @@
 #include "ui/studio/StudioChrome.hpp"
 #include "assets/AssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
+#include "assets/WorldMeshResources.hpp"
+#include "ui/studio/StudioReplacement.hpp"
 #include "ui/studio/StudioDockLayout.hpp"
 #include "ui/studio/StudioDrawData.hpp"
 #include "ui/studio/StudioPanels.hpp"
@@ -128,7 +130,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     p.panels.help=help;
     p.panels.probes.clear();
     const auto previousWorkspace=p.workspace.active;
-    const bool mapEditing=accept&&!placingDrag&&!(preview&&preview->active());
+    const bool comparing=resources&&resources->replacement();
+    const bool mapEditing=accept&&!placingDrag&&!(preview&&preview->active())&&!comparing;
     const bool catalogAction=p.returnToWorld;
     p.returnToWorld=false;
     if (catalogAction) {
@@ -140,6 +143,11 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     frame.workspace=p.workspace.active;
     frame.workspaceChanged=previousWorkspace!=frame.workspace;
     if (frame.workspaceChanged) {
+        if (comparing&&!catalogAction) {
+            resources->cancelReplacement();
+            if (browser) resources->refresh(*browser,e);
+            e.status="Replacement cancelled";
+        }
         p.panels.lastPressedObject.clear();
         character.endJointDrag(true);
         p.poseMouseReady=false;
@@ -159,11 +167,15 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     drawStudioStatus(e,frame.workspace,renderer.backendName());
     const auto region=drawStudioDock(p.panels.resetLayout,browser!=nullptr,frame.workspace);
     p.panels.resetLayout=false;
+    bool operationClosed=false;
     if (frame.workspace==Workspace::World) {
         drawStudioPanels(e,keys,p.panels,mapEditing&&!frame.workspaceChanged,navigating,browser,resources,&p.assets);
         if (browser&&preview&&resources)
             drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
-                accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset);
+                accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged&&!comparing,frame.dragAsset);
+        if (browser&&resources&&!placingDrag&&!(preview&&preview->active()))
+            operationClosed=drawMeshOperation(e,*browser,*resources,p.panels,region,
+                accept&&!p.panels.help&&!frame.workspaceChanged);
     } else if (frame.workspace==Workspace::Content) {
         p.panels.help=false;
         if (browser&&preview&&resources) {
@@ -183,11 +195,11 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
                 ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoDocking|
                 ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav;
             if (ImGui::Begin("##catalog-preview-label",nullptr,flags)) {
-                ImGui::TextUnformatted("Mesh Preview");
+                ImGui::TextUnformatted(preview&&preview->surfaceSample()?"Surface Preview / 1 m cube":"Asset Preview");
                 if (preview&&preview->active()) {
                     auto id=preview->assetId();
                     ImGui::TextUnformatted(id.data(),id.data()+id.size());
-                } else ImGui::TextDisabled("Select a mesh for a 3D preview.");
+                } else ImGui::TextWrapped("Select a cooked mesh or surface texture for a 3D preview.");
             }
             ImGui::End();
         }
@@ -210,6 +222,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     frame.pointerBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
     frame.readKeyboardCapture(popup,navigating,e.drag.has_value());
+    if (operationClosed) frame.pointerBlocked=frame.keyboardBlocked=true;
     const float sx=native.width?static_cast<float>(native.pixelWidth)/native.width:0;
     const float sy=native.height?static_cast<float>(native.pixelHeight)/native.height:0;
     const float x=std::clamp(region.x*sx,0.0F,static_cast<float>(native.pixelWidth));

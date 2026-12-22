@@ -19,6 +19,8 @@ public:
     bool open(const AssetBrowser& browser,std::string_view id);
     void close();
     [[nodiscard]] bool active() const { return handle_.isValid(); }
+    [[nodiscard]] bool surfaceSample() const { return surface_; }
+    [[nodiscard]] auto sourceMesh() const { return renderer_.staticMeshData(handle_); }
     [[nodiscard]] std::string_view assetId() const { return id_; }
     [[nodiscard]] std::string_view error() const { return error_; }
     [[nodiscard]] const PreviewBounds& bounds() const { return bounds_; }
@@ -27,6 +29,7 @@ public:
 private:
     render::Renderer& renderer_;
     render::MeshResourceHandle handle_{};
+    bool surface_=false;
     PreviewBounds bounds_{};
     std::string id_,error_;
 };
