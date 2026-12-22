@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -68,6 +69,8 @@ struct EditorSession {
 
     WorldObject* object();
     void select(std::string id,SelectionMode mode=SelectionMode::Replace);
+    // Exact geometry IDs, independent of catalog availability and surface variants.
+    bool selectMeshInstances(std::string_view assetId);
     [[nodiscard]] const SelectionOrder& selectionOrder() const { return order_; }
     // One-based insertion order, zero for objects outside the selection.
     [[nodiscard]] std::size_t selectionRank(const std::string& id) const;

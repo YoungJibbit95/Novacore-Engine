@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "ui/EditorPanels.hpp"
+#include "assets/MapAssetUsage.hpp"
 #include "ui/studio/SceneHierarchyFilter.hpp"
 #include "ui/studio/StudioShading.hpp"
 namespace novacore::editor {
@@ -18,6 +19,8 @@ struct StudioWidgetProbe { std::string id; Rect logicalRect; };
 struct StudioPanelState {
     std::array<char,256> search{};
     SceneHierarchyFilter hierarchyFilter;
+    MapAssetUsage mapUsage;
+    bool revealActiveMesh=false;
     std::string lastPressedObject;
     SelectionMode pressedMode=SelectionMode::Replace;
     std::uint64_t lastPressedGeneration{};

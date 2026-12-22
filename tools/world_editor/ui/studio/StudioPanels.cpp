@@ -1,6 +1,7 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "ui/studio/StudioNumericField.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
+#include "ui/studio/StudioMeshAudit.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
@@ -60,6 +61,12 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
             ImGui::TableHeadersRow();
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(count));
+            if (state.revealActiveMesh && !state.search[0]) {
+                if (const auto* active=e.object()) {
+                    const auto row=static_cast<int>(active-e.doc.objects.data());
+                    clipper.IncludeItemByIndex(row);
+                }
+            }
             while (clipper.Step()) for (int i=clipper.DisplayStart;i<clipper.DisplayEnd;++i) {
                 const auto& o=e.doc.objects[state.hierarchyFilter.index(static_cast<std::size_t>(i))];
                 const char* type=std::holds_alternative<WorldBox>(o.data)?"Box":
@@ -77,6 +84,7 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
                 ImGuiSelectableFlags rowFlags=ImGuiSelectableFlags_SpanAllColumns;
                 if (mode==SelectionMode::Replace) rowFlags|=ImGuiSelectableFlags_AllowDoubleClick;
                 const bool activated=ImGui::Selectable(label.c_str(),rank!=0,rowFlags);
+                if (state.revealActiveMesh && o.id==e.selected) ImGui::SetScrollHereY(0.5F);
                 if (enabled && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
                     if (activated && mode==SelectionMode::Replace && state.pressedMode==mode &&
                         ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
@@ -100,6 +108,7 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
                 ImGui::TextDisabled("%s",type);
             }
             ImGui::EndTable();
+            state.revealActiveMesh=false;
         }
         ImGui::EndDisabled();
     }
@@ -142,6 +151,7 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
             probeStudioWidget(state,"inspector-name");
             labelValue("Persistent ID",object->id);
             probeStudioWidget(state,"inspector-id");
+            drawMeshAudit(e,state,*object,browser,browserState,resources);
             ImGui::Separator();
             std::string_view assetId;
             if (const auto* mesh=std::get_if<WorldMeshInstance>(&object->data)) assetId=mesh->assetId;
@@ -178,7 +188,6 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
                     ImGui::TextDisabled("Axis-aligned box");
                 }
             } else if (const auto* mesh=std::get_if<WorldMeshInstance>(&object->data)) {
-                labelValue("Mesh asset",mesh->assetId);
                 if (ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
                     const auto* record=browser?browser->find(mesh->assetId):nullptr;
                     const bool assetBlocks=record&&assets::hasWorldCollisionBox(*record);
