@@ -13,6 +13,31 @@ vec3 materialSafeDirection(vec3 direction) {
     return normalize(direction / scale);
 }
 
+#if NOVACORE_MESH_LIGHT_REUSE
+// One shaded point, one view direction. Build this only after testing
+// visibility. In particular a water surface can have a non-default F0.
+struct MaterialLightView {
+    float nv;
+    float smithRoot;
+    vec3 f0;
+};
+
+MaterialLightView materialLightView(float nv, vec3 albedo, float metallic, float alpha_squared) {
+    float root = sqrt(nv * nv * (1.0 - alpha_squared) + alpha_squared);
+#if NOVACORE_REFERENCE_LOOK
+    vec3 f0 = mix(vec3(surfaceDielectricF0), albedo, metallic);
+#else
+    vec3 f0 = mix(vec3(0.04), albedo, metallic);
+#endif
+    return MaterialLightView(nv, root, f0);
+}
+
+// The caller passes the clamped positive cosine of this light, including
+// for local lights. The shared GGX expression below still includes nl.
+vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
+                         float metallic, float alpha_squared, MaterialLightView prepared, float nl) {
+    float nv = prepared.nv;
+#else
 // Includes the incident cosine; caller supplies linear incoming radiance.
 vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
                          float metallic, float alpha_squared) {
@@ -21,6 +46,7 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
     if (!(nv > 0.0) || !(nl > 0.0)) {
         return vec3(0.0);
     }
+#endif
     // Both directions are bounded unit vectors. Keep the same scaling as
     // materialSafeDirection for grazing cancellation and narrow highlights,
     // without the general non-finite checks or a second length test.
@@ -38,7 +64,11 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
     const float pi = 3.14159265358979323846;
     float distribution = alpha_squared /
         (pi * distribution_denominator * distribution_denominator);
+#if NOVACORE_MESH_LIGHT_REUSE
+    float smith_v = nl * prepared.smithRoot;
+#else
     float smith_v = nl * sqrt(nv * nv * (1.0 - alpha_squared) + alpha_squared);
+#endif
     float smith_l = nv * sqrt(nl * nl * (1.0 - alpha_squared) + alpha_squared);
     float smith_sum = smith_v + smith_l;
     if (!(smith_sum > 0.0)) {
@@ -48,7 +78,9 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
     // intermediate overflow from V=0.5/smith_sum followed by nl*V.
     float visibility_cosine = (0.5 * nl) / smith_sum;
     float fresnel_weight = materialSchlickWeight(vh);
-#if NOVACORE_REFERENCE_LOOK
+#if NOVACORE_MESH_LIGHT_REUSE
+    vec3 f0 = prepared.f0;
+#elif NOVACORE_REFERENCE_LOOK
     vec3 f0 = mix(vec3(surfaceDielectricF0), albedo, metallic);
 #else
     vec3 f0 = mix(vec3(0.04), albedo, metallic);

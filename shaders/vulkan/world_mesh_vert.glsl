@@ -41,12 +41,24 @@ layout(location = 5) out vec4 v_material_response;
 layout(location = 6) out vec3 v_world_position;
 layout(location = 8) flat out uint v_dynamic;
 
+#ifndef NOVACORE_MESH_COMPACT_OCT
+#define NOVACORE_MESH_COMPACT_OCT 1
+#endif
+
 vec3 unpackDirection(uint packed) {
     vec2 oct = unpackUnorm2x16(packed) * 2.0 - 1.0;
+#if NOVACORE_MESH_COMPACT_OCT
+    // The UNORM input bounds z to [-1,1]. A negative z implies both
+    // coordinates are nonzero. Keep the original subtraction order and
+    // normalization so even the grazing-angle lighting inputs are preserved.
+    float z = 1.0 - abs(oct.x) - abs(oct.y);
+    return normalize(vec3(oct + sign(oct) * min(z, 0.0), z));
+#else
     vec3 direction = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
     float fold = clamp(-direction.z, 0.0, 1.0);
     direction.xy += mix(vec2(fold), vec2(-fold), greaterThanEqual(direction.xy, vec2(0.0)));
     return normalize(direction);
+#endif
 }
 
 vec3 rotateNormal(vec4 rotation, vec3 value) {
