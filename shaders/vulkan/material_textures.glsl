@@ -14,8 +14,9 @@ vec2 materialUv(uint selected, vec2 uv0, vec2 uv1) {
     return selected == 1u ? uv1 : uv0;
 }
 
+// Opt-in for matched GPU trials. Keep the measured shipping path by default.
 #ifndef NOVACORE_MESH_FRAME_CHECKS
-#define NOVACORE_MESH_FRAME_CHECKS 1
+#define NOVACORE_MESH_FRAME_CHECKS 0
 #endif
 
 // Set to 0 for the original mip-length-only material response.

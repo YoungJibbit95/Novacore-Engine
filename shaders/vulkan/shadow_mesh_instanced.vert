@@ -1,8 +1,9 @@
 #version 450
 layout(location = 0) in vec3 in_position;
 layout(location = 4) in mat4 instance_light_from_local;
+// Opt-in for matched GPU trials. Keep the measured shipping path by default.
 #ifndef NOVACORE_DIRECTIONAL_AFFINE
-#define NOVACORE_DIRECTIONAL_AFFINE 1
+#define NOVACORE_DIRECTIONAL_AFFINE 0
 #endif
 
 void main() {

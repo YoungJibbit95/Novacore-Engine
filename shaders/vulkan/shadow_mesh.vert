@@ -1,8 +1,9 @@
 #version 450
 layout(location = 0) in vec3 in_position;
 layout(push_constant) uniform ShadowPush { mat4 light_world; } pc;
+// Opt-in for matched GPU trials. Keep the measured shipping path by default.
 #ifndef NOVACORE_DIRECTIONAL_AFFINE
-#define NOVACORE_DIRECTIONAL_AFFINE 1
+#define NOVACORE_DIRECTIONAL_AFFINE 0
 #endif
 
 void main() {

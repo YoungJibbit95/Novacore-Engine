@@ -41,11 +41,12 @@ layout(location = 5) out vec4 v_material_response;
 layout(location = 6) out vec3 v_world_position;
 layout(location = 8) flat out uint v_dynamic;
 
+// Opt-in for matched GPU trials. Keep the measured shipping path by default.
 #ifndef NOVACORE_MESH_UPRIGHT_NORMAL
-#define NOVACORE_MESH_UPRIGHT_NORMAL 1
+#define NOVACORE_MESH_UPRIGHT_NORMAL 0
 #endif
 #ifndef NOVACORE_MESH_FRAGMENT_UNIT_LIGHT
-#define NOVACORE_MESH_FRAGMENT_UNIT_LIGHT 1
+#define NOVACORE_MESH_FRAGMENT_UNIT_LIGHT 0
 #endif
 #ifndef NOVACORE_MESH_COMPACT_OCT
 #define NOVACORE_MESH_COMPACT_OCT 1

@@ -140,7 +140,7 @@ def overlays(args, work):
             docs[mode]["modules"][name] = row
         default = work / ("default-" + name)
         subprocess.run(["glslc", "-O", shaders / entry, "-o", default], check=True)
-        require(hashlib.sha256(default.read_bytes()).hexdigest() == docs["all"]["modules"][name]["sha256"],
+        require(hashlib.sha256(default.read_bytes()).hexdigest() == docs["control"]["modules"][name]["sha256"],
                 name + " default flags")
         print(name, *(f"{k} {base[k]}->{row[k]}" for k in ("ops", "branches", "normalizations")), flush=True)
 
