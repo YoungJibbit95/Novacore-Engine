@@ -2,6 +2,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../../diagnostics/VulkanDiagnostics.hpp"
 #include "GpuSkinningData.hpp"
+#include "MeshIndexPacking.hpp"
 #include "../../../camera/RenderMath.hpp"
 #include "../../passes/mesh/MeshHiZ.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
@@ -16,6 +17,17 @@
 
 namespace novacore::render::detail {
 namespace { constexpr auto kMaxFramesInFlight = kDynamicMeshFrameCount; }
+
+bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuBuffer& buffer, VkIndexType& type) {
+    const auto compact = compactMeshIndices(source);
+    // upload() copies into staging before returning. Both streams keep the
+    // original index order, firstIndex and draw count (in elements).
+    const auto bytes = compact.empty() ? std::as_bytes(source) : std::as_bytes(std::span{compact});
+    if (!bufferUploader.upload(deviceContext, commandPool, bytes.data(), bytes.size(),
+                               VK_BUFFER_USAGE_INDEX_BUFFER_BIT, buffer)) return false;
+    type = compact.empty() ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+    return true;
+}
 
 [[nodiscard]] bool GpuMeshStore::initializeDynamicVertexBuffer(
     std::span<const VulkanMeshVertex> vertices, GpuBuffer& buffer) {
@@ -83,8 +95,7 @@ namespace { constexpr auto kMaxFramesInFlight = kDynamicMeshFrameCount; }
         if (indices.size() > std::numeric_limits<std::uint32_t>::max() ||
             indices.size() % 3 || indices.size() >= precedingCount ||
             std::ranges::any_of(indices, [&](auto index) { return index >= source.positions.size(); })) return {};
-        if (!bufferUploader.upload(deviceContext, commandPool, indices.data(), indices.size() * sizeof(indices.front()),
-                VK_BUFFER_USAGE_INDEX_BUFFER_BIT, shared->buffers[level])) return {};
+        if (!uploadMeshIndices(indices, shared->buffers[level], shared->types[level])) return {};
         shared->counts[level] = static_cast<std::uint32_t>(indices.size());
         precedingCount = indices.size();
     }
@@ -106,7 +117,6 @@ namespace { constexpr auto kMaxFramesInFlight = kDynamicMeshFrameCount; }
     const auto vertices = GpuMeshStore::buildVertices(source, bounds);
     outPrimitive.bounds.fill(bounds);
     const VkDeviceSize vertexBytes = sizeof(VulkanMeshVertex) * vertices.size();
-    const VkDeviceSize indexBytes = sizeof(std::uint32_t) * source.indices.size();
 
     outPrimitive.dynamicVertices = usage == MeshResourceUsage::DynamicVertices;
     if (!outPrimitive.dynamicVertices && opaque && source.skinIndex < 0) {
@@ -141,11 +151,7 @@ namespace { constexpr auto kMaxFramesInFlight = kDynamicMeshFrameCount; }
         return false;
     }
     outPrimitive.sharedIndexLods = GpuMeshStore::uploadSharedIndexLods(source);
-    if (!bufferUploader.upload(deviceContext, commandPool, 
-            source.indices.data(),
-            indexBytes,
-            VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-            outPrimitive.indexBuffer)) {
+    if (!uploadMeshIndices(source.indices, outPrimitive.indexBuffer, outPrimitive.indexType)) {
         for (auto& buffer : outPrimitive.vertexBuffers) {
             detail::destroyGpuBuffer(deviceContext, buffer);
         }

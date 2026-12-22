@@ -539,13 +539,13 @@ void VulkanDirectionalShadowMap::begin(VkCommandBuffer command, std::uint32_t sl
 }
 
 void VulkanDirectionalShadowMap::bindMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices,
-                                          VkBuffer indices) {
+                                          VkBuffer indices, VkIndexType type) {
     impl_->bindCasterPipeline(command, impl_->meshPipeline);
     vkCmdPushConstants(command, impl_->casterLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(lightFromLocal),
                        &lightFromLocal);
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(command, 0, 1, &vertices, &offset);
-    vkCmdBindIndexBuffer(command, indices, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(command, indices, 0, type);
 }
 
 bool VulkanDirectionalShadowMap::supportsMeshInstances() const {
@@ -553,12 +553,12 @@ bool VulkanDirectionalShadowMap::supportsMeshInstances() const {
 }
 
 void VulkanDirectionalShadowMap::bindMeshInstances(VkCommandBuffer command, VkBuffer vertices, VkBuffer indices,
-                                                    VkBuffer instances) {
+                                                    VkIndexType type, VkBuffer instances) {
     impl_->bindCasterPipeline(command, impl_->instancedMeshPipeline);
     const VkBuffer buffers[]{vertices, instances};
     const VkDeviceSize offsets[2]{};
     vkCmdBindVertexBuffers(command, 0, 2, buffers, offsets);
-    vkCmdBindIndexBuffer(command, indices, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(command, indices, 0, type);
 }
 
 void VulkanDirectionalShadowMap::drawBox(VkCommandBuffer command, const RenderBox3D& box) {

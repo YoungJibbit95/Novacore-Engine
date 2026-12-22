@@ -38,6 +38,7 @@ private:
     struct DeferredGpuMeshDestroy final { GpuMeshAsset asset; std::uint64_t retireAfterFrame = 0; };
     [[nodiscard]] bool initializeDynamicVertexBuffer(std::span<const VulkanMeshVertex>, GpuBuffer&);
     [[nodiscard]] std::vector<VulkanMeshVertex> buildVertices(const assets::GltfPrimitiveData&, MeshBounds&) const;
+    [[nodiscard]] bool uploadMeshIndices(std::span<const std::uint32_t>, GpuBuffer&, VkIndexType&);
     [[nodiscard]] std::shared_ptr<const SharedGpuIndexLods> uploadSharedIndexLods(const assets::GltfPrimitiveData&);
     [[nodiscard]] bool uploadMeshPrimitive(const assets::GltfPrimitiveData&, MeshResourceUsage, bool, GpuMeshPrimitive&);
     [[nodiscard]] bool uploadMeshResource(const PendingMeshUpload&, std::uint64_t frameSerial);
