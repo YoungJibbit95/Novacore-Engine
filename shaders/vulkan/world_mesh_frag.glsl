@@ -18,6 +18,16 @@ layout(location = 6) in vec3 v_world_position;
 #ifdef MATERIAL_TEXTURES
 #include "material_textures.glsl"
 #include "materials/surface_ripples.glsl"
+#ifndef NOVACORE_REFERENCE_LOOK
+#define NOVACORE_REFERENCE_LOOK 1
+#endif
+#if NOVACORE_REFERENCE_LOOK
+#include "materials/weather_response.glsl"
+#endif
+#if NOVACORE_REFERENCE_LOOK
+// Per-fragment value shared by all direct lights and the filtered environment.
+float surfaceDielectricF0;
+#endif
 #include "material_direct_light.glsl"
 #include "environment/atmosphere/solar_atmosphere.glsl"
 #include "environment/atmosphere/cloud_shadow_math.glsl"
@@ -112,6 +122,20 @@ void main() {
         sampledOcclusion = texture(occlusion_map, materialUv(uint(material.occlusion.z), v_uv, v_uv1)).r;
     }
     float ambientVisibility = mix(1.0, sampledOcclusion, material.occlusion.x);
+    // Evaluate texture gradients before entering the per-surface weather branch.
+    // Change the shared BRDF inputs once, before direct lights, sky IBL and
+    // the roughness hint consumed by reflections. Debug base color stays raw.
+#if NOVACORE_REFERENCE_LOOK
+    vec3 surfaceAlbedo = materialBaseColor(v_color.rgb, uv_base);
+    const float waterRatio = (1.333 - 1.0) / (1.333 + 1.0);
+    float waterMask = v_material_response.x > 0.5 ? smoothstep(0.48, 0.88, geometricY) : 0.0;
+    surfaceDielectricF0 = mix(0.04, waterRatio * waterRatio, waterMask);
+    vec2 weather = clamp(v_material_response.xy * vec2(4.0, 1.0), 0.0, 1.0);
+    if (v_material_response.x < 0.5 && any(greaterThan(weather, vec2(0.0)))) {
+        applySurfaceWeather(v_world_position, surfaceNormal, ambientVisibility, weather,
+                            surfaceAlbedo, normal, roughness, metallic);
+    }
+#endif
     float alphaSquared = materialGgxAlphaSquared(roughness, normalVariance);
 #endif
 
@@ -133,7 +157,11 @@ void main() {
 
     vec3 albedo = v_color.rgb;
 #ifdef MATERIAL_TEXTURES
+#if NOVACORE_REFERENCE_LOOK
+    albedo = surfaceAlbedo;
+#else
     albedo = materialBaseColor(albedo, uv_base);
+#endif
 #else
     albedo *= fallbackAlbedoVariation(v_uv, roughness);
 #endif

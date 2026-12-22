@@ -41,6 +41,17 @@ vec4 heightFog(vec3 position, vec3 toSun) {
     float phase = (1.0 - g*g) * phaseRoot * phaseRoot * phaseRoot;
     vec3 scatter = material_frame.fog_color_density.rgb *
                    (vec3(0.72) + 0.28 * phase * sunVisibility * material_frame.key_radiance.rgb);
+#if NOVACORE_REFERENCE_LOOK
+    // Let sky fill cool long paths across the lower atmosphere. Preserve
+    // the analytic transmission (and thus silhouette contrast), the clear
+    // foreground, and the warm forward lobe in directly illuminated air.
+    if (material_frame.inspection.y != 0u && material_frame.solar_atmosphere.x >= 0.0) {
+        float distanceWeight = smoothstep(0.015, 0.16, 1.0 - transmittance);
+        float sunward = max(sunAngle, 0.0) * sunVisibility;
+        float air = distanceWeight * (1.0 - direction.y * direction.y) * (1.0 - sunward * sunward);
+        scatter *= 1.0 + vec3(-0.15, -0.035, 0.115) * air;
+    }
+#endif
     return vec4(scatter, transmittance);
 }
 

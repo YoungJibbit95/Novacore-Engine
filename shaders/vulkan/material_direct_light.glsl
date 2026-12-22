@@ -48,9 +48,17 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
     // intermediate overflow from V=0.5/smith_sum followed by nl*V.
     float visibility_cosine = (0.5 * nl) / smith_sum;
     float fresnel_weight = materialSchlickWeight(vh);
+#if NOVACORE_REFERENCE_LOOK
+    vec3 f0 = mix(vec3(surfaceDielectricF0), albedo, metallic);
+#else
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
+#endif
     vec3 fresnel = f0 + (vec3(1.0) - f0) * fresnel_weight;
+#if NOVACORE_REFERENCE_LOOK
+    float dielectric_fresnel = mix(surfaceDielectricF0, 1.0, fresnel_weight);
+#else
     float dielectric_fresnel = 0.04 + 0.96 * fresnel_weight;
+#endif
     vec3 diffuse = (1.0 - metallic) * (1.0 - dielectric_fresnel) * albedo / pi;
     return diffuse * nl + fresnel * distribution * visibility_cosine;
 }
