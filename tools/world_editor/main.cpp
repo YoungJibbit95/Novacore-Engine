@@ -79,8 +79,15 @@ int main(int argc,char** argv) {
         studio.projectRoot=".";
     }
     if (studioSmoke) {
-        if (studio.workspace!=novacore::editor::Workspace::World) {
-            std::cerr<<"--studio-smoke requires the World workspace\n"; return 2;
+        // Unattended checks must never overwrite a developer's docking layout.
+        studio.layoutFile.clear();
+        if (studio.workspace==novacore::editor::Workspace::Content) {
+            if (studio.assetManifest.empty()) {
+                std::cerr<<"Content smoke requires --asset-manifest\n"; return 2;
+            }
+            studio.probe=true;
+        } else if (studio.workspace!=novacore::editor::Workspace::World) {
+            std::cerr<<"--studio-smoke requires the World or Content workspace\n"; return 2;
         }
         if (!editor.game.empty()) {
             std::error_code error;

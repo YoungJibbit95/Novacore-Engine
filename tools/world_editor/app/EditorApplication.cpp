@@ -305,9 +305,22 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             if (resources.failedResources!=0) {
                 std::cerr<<"Studio smoke failed to upload "<<resources.failedResources<<" mesh resources\n"; return 7;
             }
-            frameReady=frameReady&&resources.pendingUploadResources==0&&
-                resources.residentResources==mapMeshes.count()&&stats.lastWorldMeshCount==authoredMeshes&&
-                stats.worldMeshVisibility.residentInstances==authoredMeshes;
+            if (options.workspace==Workspace::Content) {
+                // Content does not submit the map. Wait for the actual searchable
+                // catalog, not the frame that creates the docking host.
+                if (assetBrowser.records().empty()) {
+                    std::cerr<<"Content smoke loaded an empty catalog\n"; return 7;
+                }
+                const auto searchVisible=std::ranges::any_of(studioFrame.probes,[](const auto& widget) {
+                    return widget.id=="asset-search" && widget.logicalRect.w>0 && widget.logicalRect.h>0;
+                });
+                frameReady=frameReady && studioFrame.workspace==Workspace::Content && searchVisible &&
+                    !editor.dirty && resources.pendingUploadResources==0;
+            } else {
+                frameReady=frameReady&&resources.pendingUploadResources==0&&
+                    resources.residentResources==mapMeshes.count()&&stats.lastWorldMeshCount==authoredMeshes&&
+                    stats.worldMeshVisibility.residentInstances==authoredMeshes;
+            }
         }
         if (frameReady&&assetPreview.active()) {
             const auto resources=renderer.meshResourceStats();
