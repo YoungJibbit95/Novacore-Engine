@@ -6,7 +6,31 @@ vec4 blockerGap(vec2 uv, vec4 receiver_depth) {
     return max(receiver_depth - textureGather(directional_shadow, uv, 0), vec4(0.0));
 }
 
-float filteredShadow(vec2 uv, float reference, vec2 gradient) {
+#if MESH_RECEIVER_COVER
+// Estimate the local part of the central PCF footprint. Classify each
+// corner independently: averaging depths first would turn a canopy hole
+// next to a distant roof into a fictitious blocker at an intermediate depth.
+float localSkyCover(vec4 gaps, vec2 f) {
+    // Light depth spans 4R, UV spans 2R (DirectionalShadowMath.hpp).
+    // Fade in over half a world texel beyond the biased receiver plane.
+    // The projected area of a nearby blocker falls off with separation.
+    // Limit this one-direction estimate to the first 1.5 metres.
+    vec4 texels = gaps * (2.0 / shadow.parameters.z);
+    vec4 support = min(2.0 * texels, vec4(1.0));
+    vec4 proximity = max(1.0 - texels * (shadow.camera_right.w / 1.5), vec4(0.0));
+    vec4 weight = support * proximity * proximity;
+    return mix(mix(weight.x, weight.y, f.x), mix(weight.z, weight.w, f.x), f.y);
+}
+#endif
+
+float filteredShadow(vec2 uv, float reference, vec2 gradient
+#if MESH_RECEIVER_COVER
+                     , out float skyCover
+#endif
+                     ) {
+#if MESH_RECEIVER_COVER
+    skyCover = 0.0;
+#endif
     float texel = shadow.parameters.z;
     vec2 p = uv / texel - 0.5;
     vec2 f = fract(p);
@@ -24,6 +48,11 @@ float filteredShadow(vec2 uv, float reference, vec2 gradient) {
     if (all(equal(g00 + g10 + g01 + g11, vec4(0.0)))) {
         return 1.0;
     }
+#if MESH_RECEIVER_COVER
+    // Fully shadowed receivers still need the separation, not a second
+    // set of texture reads. Use the same four center texels as contact.
+    skyCover = localSkyCover(vec4(g00.y, g10.x, g01.z, g11.w), f);
+#endif
     // Both normalized kernels are completely covered. Return an exact
     // zero so shaded receivers can skip work for the direct sun.
     if (all(greaterThan(min(min(g00, g10), min(g01, g11)), vec4(0.0)))) {
@@ -48,7 +77,14 @@ float filteredShadow(vec2 uv, float reference, vec2 gradient) {
     return 1.0 - mix(contact, broad, smoothstep(0.0, 1.5, radius));
 }
 
-float directionalVisibility(vec3 world_position, vec3 world_normal) {
+float directionalVisibility(vec3 world_position, vec3 world_normal
+#if MESH_RECEIVER_COVER
+                            , out float skyCover
+#endif
+                            ) {
+#if MESH_RECEIVER_COVER
+    skyCover = 0.0;
+#endif
     if (shadow.parameters.w < 0.5) {
         return 1.0;
     }
@@ -73,5 +109,13 @@ float directionalVisibility(vec3 world_position, vec3 world_normal) {
     vec2 gradient = (mat3(shadow.light_view_projection) * n).xy
         * (0.25 * shadow.camera_right.w / max(abs(incidence), 0.25))
         * (incidence < 0.0 ? -1.0 : 1.0);
+#if MESH_RECEIVER_COVER
+    float visibility = filteredShadow(uv, reference, gradient, skyCover);
+    // Both the depth-plane estimate and the importance of this patch
+    // of sky vanish at grazing incidence. Respect the receiver fade.
+    skyCover *= smoothstep(0.0, 0.50, incidence) * (1.0 - edge_fade);
+    return mix(visibility, 1.0, edge_fade);
+#else
     return mix(filteredShadow(uv, reference, gradient), 1.0, edge_fade);
+#endif
 }

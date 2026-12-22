@@ -7,6 +7,18 @@ layout(location = 3) in vec4 v_light_direction_ambient;
 layout(location = 4) in vec4 v_fill_direction_intensity;
 layout(location = 5) in vec4 v_material_response;
 layout(location = 0) out vec4 out_color;
+#ifndef NOVACORE_MESH_DIFFUSE_AZIMUTH
+#define NOVACORE_MESH_DIFFUSE_AZIMUTH 1
+#endif
+#ifndef NOVACORE_MESH_SKY_GRADIENT
+#define NOVACORE_MESH_SKY_GRADIENT 1
+#endif
+#ifndef NOVACORE_MESH_SKY_CONTACT
+#define NOVACORE_MESH_SKY_CONTACT 1
+#endif
+#if NOVACORE_MESH_SKY_CONTACT && defined(MATERIAL_TEXTURES) && defined(DIRECTIONAL_SHADOW_RECEIVER)
+#define MESH_RECEIVER_COVER 1
+#endif
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
 #include "shadow_data.glsl"
 #include "shadow_sampling.glsl"
@@ -63,7 +75,14 @@ float cloudSunVisibility(vec3 position, vec3 sun) {
 // Texture gradients, ambient, environment, emissive and fog stay outside.
 vec3 meshDirectLighting(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
                         float metallic, float alphaSquared, vec3 lightDir, vec3 fillDir,
-                        float ambient, float fill) {
+                        float ambient, float fill
+#if MESH_RECEIVER_COVER
+                        , out float skyCover
+#endif
+                        ) {
+#if MESH_RECEIVER_COVER
+    skyCover = 0.0;
+#endif
     float nv = clamp(dot(normal, view), 0.0, 1.0);
     if (!(nv > 0.0)) return vec3(0.0);
 
@@ -71,7 +90,11 @@ vec3 meshDirectLighting(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
     float keyVisibility = keyCosine > 0.0 ? 1.0 : 0.0;
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
     if (keyVisibility > 0.0)
+#if MESH_RECEIVER_COVER
+        keyVisibility = directionalVisibility(v_world_position, surfaceNormal, skyCover);
+#else
         keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
+#endif
 #endif
     float fillCosine = clamp(dot(normal, fillDir), 0.0, 1.0);
     bool hasFill = fillCosine > 0.0 && fill > 0.0;
@@ -222,9 +245,16 @@ void main() {
 
 #ifdef MATERIAL_TEXTURES
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
+#if MESH_RECEIVER_COVER
+    float skyCover = 0.0;
+#endif
 #if NOVACORE_MESH_LIGHT_REUSE
     vec3 lit = meshDirectLighting(normal, surfaceNormal, view, albedo, metallic,
-                                  alphaSquared, lightDir, fillDir, ambient, fill);
+                                  alphaSquared, lightDir, fillDir, ambient, fill
+#if MESH_RECEIVER_COVER
+                                  , skyCover
+#endif
+                                  );
 #else
     // The direct GGX lobe is zero outside either shading hemisphere. Skip
     // only its shadow gathers and cloud field. Fog and indirect light are
@@ -232,7 +262,9 @@ void main() {
     vec3 lit = vec3(0.0);
     if (dot(normal, lightDir) > 0.0 && dot(normal, view) > 0.0) {
         float keyVisibility = 1.0;
-#ifdef DIRECTIONAL_SHADOW_RECEIVER
+#if MESH_RECEIVER_COVER
+        keyVisibility = directionalVisibility(v_world_position, surfaceNormal, skyCover);
+#elif defined(DIRECTIONAL_SHADOW_RECEIVER)
         keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
 #endif
         // A completely blocked sun has no cloud or direct BRDF term.
@@ -264,6 +296,11 @@ void main() {
         filteredRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
 #endif
     vec3 indirect = materialDiffuseAmbient(albedo, metallic, ambient, normal);
+#if MESH_RECEIVER_COVER
+    // The local blocker only informs the diffuse sky term, never a mirror
+    // ray, the sun, local lights, emission or the air between eye and surface.
+    indirect *= diffuseSkyAccess(skyCover, ambientVisibility, dot(normal, lightDir), dot(normal, view));
+#endif
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
 #if NOVACORE_MESH_LIGHT_REUSE
