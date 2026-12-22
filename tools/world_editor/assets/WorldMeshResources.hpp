@@ -1,10 +1,12 @@
 #pragma once
 #include "assets/AssetBrowser.hpp"
+#include "document/MeshReplacement.hpp"
 #include "novacore/assets/WorldSurface.hpp"
 #include "viewport/MeshPicking.hpp"
 #include "novacore/render/Renderer.hpp"
 #include "novacore/world/WorldDocument.hpp"
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 
 namespace novacore::editor {
@@ -19,6 +21,12 @@ public:
     WorldMeshResources(const WorldMeshResources&)=delete;
     WorldMeshResources& operator=(const WorldMeshResources&)=delete;
     bool arm(const AssetBrowser& browser,EditorSession& editor,std::string_view id);
+    bool previewReplacement(const AssetBrowser& browser,EditorSession& editor,const std::string& id);
+    bool applyReplacement(const AssetBrowser& browser,EditorSession& editor);
+    void cancelReplacement();
+    [[nodiscard]] const MeshReplacement* replacement() const { return trial_?&*trial_:nullptr; }
+    [[nodiscard]] bool showingReplacement() const { return trial_.has_value() && showTrial_; }
+    void showReplacement(bool visible) { showTrial_=visible; }
     bool applyTexture(const AssetBrowser& browser,EditorSession& editor,std::string_view id,float tiling);
     void refresh(const AssetBrowser& browser,EditorSession& editor);
     void append(const EditorSession& editor,render::RenderFrameInfo& frame) const;
@@ -32,7 +40,7 @@ public:
     [[nodiscard]] std::size_t count() const { return entries_.size(); }
     // Borrow for this UI call only. Never load a mesh just to inspect it.
     [[nodiscard]] const assets::GltfMeshData* sourceMesh(const AssetBrowser& browser,const std::string& id) const {
-        if (catalogRevision_!=browser.catalogRevision()) return nullptr;
+        if (catalog_!=&browser || catalogRevision_!=browser.catalogRevision()) return nullptr;
         const auto it=sources_.find(id);
         return it==sources_.end()?nullptr:it->second.mesh.get();
     }
@@ -50,7 +58,15 @@ private:
     };
     void resetForCatalog(const AssetBrowser& browser);
     bool ensure(const AssetBrowser& browser,const std::string& geometry,const std::string& texture={},float tiling=1);
-    [[nodiscard]] const Entry* findMesh(const world::WorldObject& object) const;
+    [[nodiscard]] const Entry* findMesh(const world::WorldObject& object,const world::WorldObject** displayed=nullptr) const;
+    struct TrialDraw {
+        std::size_t change{};
+        const Entry* entry{};
+    };
+    std::optional<MeshReplacement> trial_;
+    std::unordered_map<std::string,TrialDraw> trialDraws_;
+    bool showTrial_=false;
+    const AssetBrowser* catalog_{};
     render::Renderer& renderer_;
     std::unordered_map<std::string,Entry> entries_;
     std::unordered_map<std::string,const Entry*> texturedObjects_;

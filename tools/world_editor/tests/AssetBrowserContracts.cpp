@@ -135,12 +135,85 @@ bool categoryContract(const std::filesystem::path& root) {
            browser.filter("",{},"","plants","Nature Kit").empty();
 }
 
-bool surfaceOverrideContract(const std::filesystem::path& root) {
+bool swapResourcesContract(const std::filesystem::path& root) {
+    std::ofstream(root/"variants.json")<<R"({"assets":[
+        {"id":"old","kind":"mesh","cooked":"triangle.glb"},
+        {"id":"replacement","kind":"mesh","cooked":"triangle.glb"},
+        {"id":"broken","kind":"mesh","cooked":"missing.glb"},
+        {"id":"paint","kind":"texture","cooked":"surface.png"}
+    ]})";
+    AssetBrowser browser;
+    if (browser.load("variants.json",root)) return false;
+    EditorSession e;
+    e.doc={world::kWorldMeshCollisionSchemaVersion,"variants",{
+        {"a","First",{},world::WorldMeshInstance{"old"}},
+        {"b","Second",{4,0,0},world::WorldMeshInstance{"old"},"paint",3},
+        {"c","Third",{8,0,0},world::WorldMeshInstance{"old"}}
+    }};
+    render::Renderer renderer; // CPU resource registry only
+    WorldMeshResources meshes(renderer);
+    if (!e.selectMeshInstances("old")) return false;
+    meshes.refresh(browser,e);
+    if (meshes.count()!=2 || meshes.previewReplacement(browser,e,"paint") ||
+        meshes.previewReplacement(browser,e,"broken") || meshes.count()!=2 || meshes.replacement()) return false;
+    const auto frame=[&]() {
+        render::RenderFrameInfo out;
+        meshes.refresh(browser,e);
+        meshes.append(e,out);
+        return out;
+    };
+    const auto before=frame();
+    if (before.worldMeshes.size()!=3 || !meshes.previewReplacement(browser,e,"replacement")) return false;
+    const auto trial=frame();
+    if (e.dirty || e.cursor || meshes.count()!=4 || trial.worldMeshes.size()!=3 ||
+        trial.worldMeshes[0].mesh!=trial.worldMeshes[2].mesh || trial.worldMeshes[0].mesh==trial.worldMeshes[1].mesh ||
+        trial.worldMeshes[0].mesh==before.worldMeshes[0].mesh || trial.worldMeshes[1].assetId!="replacement" ||
+        !meshes.localBounds(e.doc.objects.front()) || !meshes.pickMesh(e.doc,{0,1,-5},{0,0,1},10)) return false;
+    const auto texture=renderer.staticMeshData(trial.worldMeshes[1].mesh);
+    if (!texture || texture->images.empty()) return false;
+    meshes.showReplacement(false);
+    const auto original=frame();
+    if (original.worldMeshes.size()!=3 || original.worldMeshes[1].mesh!=before.worldMeshes[1].mesh ||
+        meshes.applyReplacement(browser,e)) return false;
+    meshes.cancelReplacement();
+    meshes.refresh(browser,e);
+    if (e.dirty || meshes.count()!=2 || renderer.staticMeshData(trial.worldMeshes[1].mesh)) return false;
+    if (!meshes.previewReplacement(browser,e,"replacement")) return false;
+    e.select("b");
+    meshes.refresh(browser,e);
+    if (meshes.replacement() || meshes.count()!=2 || !meshes.previewReplacement(browser,e,"replacement") ||
+        browser.load("variants.json",root) || meshes.applyReplacement(browser,e) || e.dirty) return false;
+    if (!e.selectMeshInstances("old") || !meshes.previewReplacement(browser,e,"replacement") ||
+        !meshes.applyReplacement(browser,e) || meshes.count()!=2 || e.cursor!=1) return false;
+    const auto committed=frame();
+    if (committed.worldMeshes.size()!=3 || committed.worldMeshes[0].assetId!="replacement") return false;
+    e.undo();
+    const auto undone=frame();
+    if (undone.worldMeshes.size()!=3 || undone.worldMeshes[0].assetId!="old" || e.dirty) return false;
+    e.redo();
+    const auto redone=frame();
+    if (redone.worldMeshes.size()!=3 || redone.worldMeshes[1].assetId!="replacement" || meshes.count()!=2) return false;
+    // A missing second variant must roll back a successfully staged first one.
+    e.doc.objects[1].textureAssetId="absent";
+    ++e.documentGeneration;
+    meshes.refresh(browser,e);
+    const auto count=meshes.count();
+    return !meshes.previewReplacement(browser,e,"old") && !meshes.replacement() &&
+        meshes.count()==count && renderer.meshResourceStats().registeredResources==count &&
+        e.cursor==1 && e.status.find("absent")!=std::string::npos;
+}
+
+void writeSurface(const std::filesystem::path& root) {
     // Opaque 1x1 PNG. The editor loads the same catalog record as the game.
     constexpr unsigned char png[]{
         137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,4,0,0,0,181,28,12,2,
         0,0,0,11,73,68,65,84,120,218,99,252,255,31,0,3,3,2,0,239,162,167,91,0,0,0,0,73,69,78,68,174,66,96,130};
     std::ofstream(root/"surface.png",std::ios::binary).write(reinterpret_cast<const char*>(png),sizeof(png));
+}
+
+bool surfaceOverrideContract(const std::filesystem::path& root) {
+    writeSurface(root);
+    if (!swapResourcesContract(root)) { std::cerr<<"Replacement draw/cache/rollback failed\n"; return false; }
     std::ofstream(root/"surfaces.json")
         <<R"({"assets":[{"id":"model","kind":"mesh","cooked":"triangle.glb"},{"id":"paint","kind":"texture","cooked":"surface.png"},{"id":"stone","kind":"texture","cooked":"surface.png","tags":["surface-pbr"]}]})";
     AssetBrowser browser;
@@ -155,9 +228,21 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
     editor.select("box");
     const auto originalRevision=editor.revision;
     std::filesystem::copy_file(root/"surface.png",root/"surface.normal.png");
+    AssetPreview sample(renderer);
+    if (!sample.open(browser,"model") || sample.surfaceSample() || sample.open(browser,"stone") ||
+        sample.assetId()!="model" || sample.error().find(".orm.png")==std::string::npos) return false;
     if (resources.applyTexture(browser,editor,"stone",3)||editor.revision!=originalRevision||
         resources.error().find(".orm.png")==std::string::npos) return false;
     std::filesystem::copy_file(root/"surface.png",root/"surface.orm.png");
+    if (!sample.open(browser,"stone") || !sample.surfaceSample() || !sample.error().empty() ||
+        sample.bounds().halfExtents.x!=0.5F || renderer.meshResourceStats().registeredResources!=1) return false;
+    const auto sampleFrame=sample.frame(720,480,{0,0,720,480});
+    const auto source=sample.sourceMesh();
+    if (!source || source->images.size()!=3 || source->materials.at(0).normalTextureIndex!=1 ||
+        sampleFrame.worldMeshes.size()!=1 || !sampleFrame.materialTexturesEnabled ||
+        source!=renderer.staticMeshData(sampleFrame.worldMeshes.front().mesh)) return false;
+    sample.close();
+    if (sample.surfaceSample() || sample.active() || renderer.meshResourceStats().registeredResources) return false;
     if (!resources.applyTexture(browser,editor,"stone",3)) return false;
     resources.refresh(browser,editor);
     auto preview=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
@@ -196,6 +281,10 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
            resources.count()==1&&renderer.meshResourceStats().registeredResources==1;
 }
 }
+// Shared by the headless Studio interaction and asset contracts.
+void writeStudioTriangleFixture(const std::filesystem::path& file) { fixture(file); }
+void writeStudioSurfaceFixture(const std::filesystem::path& root) { writeSurface(root); }
+
 int assetBrowserTest() {
     namespace fs=std::filesystem;
     std::error_code ec;
@@ -208,7 +297,7 @@ int assetBrowserTest() {
         std::cerr<<"Character preview visibility contract failed\n";
         return 38;
     }
-    fixture(root/"triangle.glb");
+    writeStudioTriangleFixture(root/"triangle.glb");
     if (!surfaceOverrideContract(root)) {
         std::cerr<<"World surface override draw/cache/fallback contract failed\n";
         return 42;

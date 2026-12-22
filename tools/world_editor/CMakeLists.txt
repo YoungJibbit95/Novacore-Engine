@@ -22,6 +22,7 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/ui/InputHints.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/EditorSession.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/Selection.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/document/MeshReplacement.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/TransformEdit.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/construction/WallTool.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/construction/RoomTool.cpp"
@@ -40,6 +41,8 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/assets/CatalogThumbnails.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/assets/AssetPreview.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/assets/WorldMeshResources.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/assets/MeshSwapPreview.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/tests/MeshReplacementContracts.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/AssetBrowserContracts.cpp"
 )
 target_include_directories(novacore_world_editor PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
@@ -60,6 +63,7 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDockLayout.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioPanels.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioMeshAudit.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioReplacement.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioNumericField.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioAssetBrowser.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioUi.cpp"

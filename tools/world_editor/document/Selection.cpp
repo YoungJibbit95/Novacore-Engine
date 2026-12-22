@@ -10,6 +10,7 @@ std::size_t EditorSession::selectionRank(const std::string& id) const {
 }
 
 void EditorSession::restoreSelection(const SelectionOrder& order) {
+    ++selectionVersion_;
     numericRow.reset();
     order_=order;
     ranks_.clear();
@@ -22,11 +23,12 @@ void EditorSession::select(std::string id,SelectionMode mode) {
     if (!id.empty() && !world::findWorldObject(doc,id)) return;
     finishDrag(true);
     numericRow.reset();
+    if (mode==SelectionMode::Extend && selectionRank(id)) return;
+    ++selectionVersion_;
     if (mode==SelectionMode::Replace) {
         order_.clear();
         ranks_.clear();
     } else if (const auto rank=selectionRank(id)) {
-        if (mode==SelectionMode::Extend) return;
         ranks_.erase(id);
         order_.erase(order_.begin()+static_cast<std::ptrdiff_t>(rank-1));
         for (std::size_t i=rank-1;i<order_.size();++i) ranks_.at(order_[i])=i+1;

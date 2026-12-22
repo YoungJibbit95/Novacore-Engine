@@ -23,6 +23,10 @@ struct AssetBrowserState {
     bool revealSelected=false;
     bool inMap=false;
     std::uint64_t mapVersionUsed=0;
+    bool details=false;
+    std::string replacementTarget,replacementError;
+    std::uint64_t selectionUsed{},generationUsed{},editUsed{};
+    std::size_t replaceable{};
 };
 // Reveal a catalog record without altering the world document or history.
 bool revealStudioAsset(const AssetBrowser& browser,AssetBrowserState& state,std::string_view id);

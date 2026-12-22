@@ -1,25 +1,36 @@
 #include "assets/AssetPreview.hpp"
 #include "novacore/assets/GltfDocument.hpp"
+#include "novacore/assets/WorldSurface.hpp"
 #include "novacore/render/CameraProjection.hpp"
 #include "ui/EditorPanels.hpp"
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace novacore::editor {
 AssetPreview::~AssetPreview() { close(); }
 void AssetPreview::close() {
     if (handle_.isValid()) renderer_.releaseMeshResource(handle_);
-    handle_={}; id_.clear(); error_.clear();
+    handle_={}; id_.clear(); error_.clear(); surface_=false;
 }
 bool AssetPreview::open(const AssetBrowser& browser,std::string_view id) {
-    if (active()&&id==id_) return true;
-    assets::GltfMeshData mesh;
+    if (active()&&id==id_) { error_.clear(); return true; }
+    const auto* record=browser.find(id);
+    const bool surface=record && record->kind==assets::AssetKind::Texture;
+    auto mesh=std::make_shared<assets::GltfMeshData>();
     PreviewBounds bounds;
-    if (auto error=browser.loadStaticPreview(id,mesh,bounds)) { error_=*error; return false; }
+    if (surface) {
+        // Same texture validation, PBR companions and UVs as a real World box.
+        assets::WorldSurfaceMaterial material;
+        if (auto error=browser.loadSurfaceMaterial(id,material)) { error_=*error; return false; }
+        if (auto error=assets::makeTexturedWorldBox(material,1,*mesh)) { error_=*error; return false; }
+        bounds.center={};
+        bounds.halfExtents={0.5F,0.5F,0.5F};
+    } else if (auto error=browser.loadStaticPreview(id,*mesh,bounds)) { error_=*error; return false; }
     // Prepare before replacing the previous resource; failed load preserves it.
-    auto next=renderer_.registerMeshResource("studio-preview:"+std::string(id),mesh);
+    auto next=renderer_.registerSharedStaticMesh("studio-preview:"+std::string(id),mesh);
     if (!next.isValid()) { error_="Renderer rejected preview mesh"; return false; }
-    close(); handle_=next; bounds_=bounds; id_=id; yaw=-36; pitch=-20; zoom=1;
+    close(); handle_=next; bounds_=bounds; id_=id; surface_=surface; yaw=-36; pitch=-20; zoom=1;
     return true;
 }
 render::RenderFrameInfo makePreviewFrame(const PreviewBounds& bounds,float yaw,float pitch,float zoom,unsigned width,unsigned height,const Rect& region) {

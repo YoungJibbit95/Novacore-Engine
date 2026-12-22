@@ -75,6 +75,10 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (window.relativeMouseMode()||n.relative) {
         release(window,camera); return;
     }
+    // The comparison overlay owns document actions. Camera movement above
+    // and the usual Focus command still use the real preview bounds.
+    if (meshes && meshes->replacement() &&
+        (intent.action!=EditorAction::Focus || intent.click || intent.deselect)) return;
     if (intent.dragUpdate||intent.dragFinish) updateGizmo(e,shownCamera,layout,mx,my);
     if (intent.dragFinish) e.finishDrag(false);
     if (intent.numeric) numericInput(e,keys);
