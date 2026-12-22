@@ -31,7 +31,7 @@ struct StudioUi::Impl {
     WorkspaceState workspace;
     CharacterWorkspaceState characterState;
     DiagnosticsWorkspaceState diagnostics;
-    bool placeFromCatalog=false;
+    bool returnToWorld=false;
     bool discardedPoseInput=false,poseMouseReady=false;
     Rect poseRegion{};
     unsigned poseWidth=0,poseHeight=0;
@@ -129,9 +129,9 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     p.panels.probes.clear();
     const auto previousWorkspace=p.workspace.active;
     const bool mapEditing=accept&&!placingDrag&&!(preview&&preview->active());
-    const bool enterWorldForPlacement=p.placeFromCatalog;
-    p.placeFromCatalog=false;
-    if (enterWorldForPlacement) {
+    const bool catalogAction=p.returnToWorld;
+    p.returnToWorld=false;
+    if (catalogAction) {
         p.workspace.active=Workspace::World;
         p.workspace.initialSelection=true;
     }
@@ -143,7 +143,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         p.panels.lastPressedObject.clear();
         character.endJointDrag(true);
         p.poseMouseReady=false;
-        if (!enterWorldForPlacement) e.pendingMesh.reset();
+        if (!catalogAction) e.pendingMesh.reset();
         e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
         if (preview) preview->close();
         if (frame.workspace==Workspace::Content) p.assets.inspected.clear();
@@ -167,7 +167,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     } else if (frame.workspace==Workspace::Content) {
         p.panels.help=false;
         if (browser&&preview&&resources) {
-            p.placeFromCatalog=drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
+            p.returnToWorld=drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
                 accept&&!frame.workspaceChanged,frame.dragAsset,true);
         } else {
             if (ImGui::Begin("Content Browser",nullptr,ImGuiWindowFlags_NoCollapse))

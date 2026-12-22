@@ -1,4 +1,5 @@
 #include "ui/studio/StudioAssetBrowser.hpp"
+#include "ui/studio/StudioMeshAudit.hpp"
 #include "assets/AssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
@@ -59,6 +60,7 @@ void drawFolders(const AssetBrowser& browser,AssetBrowserState& state,StudioPane
 }
 
 void clearFilters(AssetBrowserState& state) {
+    state.inMap=false;
     state.search[0]='\0';
     state.kind=0;
     state.tag.clear();
@@ -66,19 +68,22 @@ void clearFilters(AssetBrowserState& state) {
     state.category.clear();
 }
 
-void updateMatches(const AssetBrowser& browser,AssetBrowserState& state) {
-    if (state.revisionUsed==browser.catalogRevision()&&state.kindUsed==state.kind&&
+void updateMatches(const AssetBrowser& browser,AssetBrowserState& state,const MapAssetUsage& usage) {
+    const auto version=state.inMap?usage.version():0;
+    if (state.mapVersionUsed==version&&state.revisionUsed==browser.catalogRevision()&&state.kindUsed==state.kind&&
         state.queryUsed==state.search.data()&&state.tagUsed==state.tag&&state.folderUsed==state.folder&&
         state.categoryUsed==state.category) return;
     const auto kind=state.kind==0?std::optional<assets::AssetKind>{}:kinds[state.kind-1];
-    state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,state.category,&state.categoryCounts);
+    const auto* used=state.inMap?&usage:nullptr;
+    state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,state.category,&state.categoryCounts,used);
     if (!state.categoryCounts.contains(state.category)) {
         state.category.clear();
-        state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder);
+        state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,{},nullptr,used);
     }
     state.categoryUsed=state.category;
     state.folderUsed=state.folder;
     state.revisionUsed=browser.catalogRevision();
+    state.mapVersionUsed=version;
     state.kindUsed=state.kind;
     state.queryUsed=state.search.data();
     state.tagUsed=state.tag;
@@ -125,7 +130,7 @@ void drawCategory(AssetBrowserState& state,StudioPanelState& probes,float width,
 
 void drawBrowserFilters(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes,
                         float width,float commands) {
-    updateMatches(browser,state);
+    updateMatches(browser,state,probes.mapUsage);
     const auto gap=ImGui::GetStyle().ItemSpacing.x;
     const auto pad=2*ImGui::GetStyle().FramePadding.x;
     const auto font=ImGui::GetFontSize();
@@ -158,7 +163,7 @@ void drawBrowserFilters(const AssetBrowser& browser,AssetBrowserState& state,Stu
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
         ImGui::SetTooltip("Search words across the asset ID, path, type, category and tags in any order.");
     ImGui::SameLine();
-    ImGui::BeginDisabled(!state.search[0]&&!state.kind&&state.tag.empty()&&state.folder.empty()&&state.category.empty());
+    ImGui::BeginDisabled(!state.inMap&&!state.search[0]&&!state.kind&&state.tag.empty()&&state.folder.empty()&&state.category.empty());
     if (ImGui::Button("Clear")) clearFilters(state);
     probeStudioWidget(probes,"asset-clear");
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Clear search and all filters");
@@ -176,6 +181,15 @@ void drawBrowserFilters(const AssetBrowser& browser,AssetBrowserState& state,Stu
 
 void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes,
                      bool canDrag,bool catalogWorkspace,std::optional<std::string>& dragAsset) {
+    if (ImGui::Checkbox("In map",&state.inMap)) updateMatches(browser,state,probes.mapUsage);
+    probeStudioWidget(probes,"asset-in-map");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize()*19);
+        drawMapBudget(probes.mapUsage);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+    if (ImGui::GetContentRegionAvail().x>ImGui::GetFontSize()*13) ImGui::SameLine();
     ImGui::TextDisabled("%zu of %zu assets",state.matches.size(),browser.records().size());
     if (state.matches.empty()) {
         if (browser.records().empty()) ImGui::TextWrapped("This catalog contains no assets.");
@@ -208,7 +222,12 @@ void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,Studio
             state.selected=item.id;
             dragAsset=item.id;
         }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s",item.id.c_str());
+        const auto* uses=probes.mapUsage.find(item.id);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            if (uses && uses->meshInstances) ImGui::SetTooltip("%s\n%zu mesh instances",item.id.c_str(),uses->meshInstances);
+            else if (uses && uses->textureOverrides) ImGui::SetTooltip("%s\n%zu texture overrides",item.id.c_str(),uses->textureOverrides);
+            else ImGui::SetTooltip("%s",item.id.c_str());
+        }
         if (state.revealSelected&&selected) ImGui::SetScrollHereY(0.5F);
         auto* draw=ImGui::GetWindowDrawList();
         const bool showKind=width>=font*12;
@@ -225,7 +244,13 @@ void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,Studio
             draw->AddText({start,pos.y+1},ImGui::GetColorU32(ImGuiCol_TextDisabled),kind.data(),kind.data()+kind.size());
             start+=font*4.4F;
         }
-        draw->PushClipRect({start,pos.y},{pos.x+width,pos.y+rowHeight},true);
+        float right=pos.x+width;
+        if (uses && uses->meshInstances && right-start>font*10) {
+            const auto quantity="x"+std::to_string(uses->meshInstances);
+            right-=ImGui::CalcTextSize(quantity.c_str()).x+5;
+            draw->AddText({right+3,pos.y+1},ImGui::GetColorU32(ImGuiCol_TextDisabled),quantity.c_str());
+        }
+        draw->PushClipRect({start,pos.y},{right,pos.y+rowHeight},true);
         draw->AddText({start,pos.y+1},ImGui::GetColorU32(ImGuiCol_Text),item.id.c_str());
         if (showFile) {
             const auto& path=item.cookedPath.empty()?item.sourcePath:item.cookedPath;
@@ -260,9 +285,7 @@ void drawRecord(const AssetBrowser& browser,const assets::AssetRecord& item,Asse
     ImGui::TextDisabled("%.*s",static_cast<int>(kind.size()),kind.data());
     if (item.estimatedBytes) {
         ImGui::SameLine();
-        if (item.estimatedBytes<1024) ImGui::TextDisabled("|  %llu B estimated",static_cast<unsigned long long>(item.estimatedBytes));
-        else if (item.estimatedBytes<1024*1024) ImGui::TextDisabled("|  %.1f KiB estimated",item.estimatedBytes/1024.0);
-        else ImGui::TextDisabled("|  %.1f MiB estimated",item.estimatedBytes/(1024.0*1024.0));
+        drawAssetEstimate(item.estimatedBytes);
     }
     const auto category=AssetBrowser::categoryPath(item);
     if (category!="Uncategorized") {
@@ -329,6 +352,7 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
     bool placed=false;
     if (ImGui::Begin(catalogWorkspace?"Content Browser":"Asset Browser",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
+        probes.mapUsage.update(editor,&browser.manifest(),browser.catalogRevision());
         const auto width=ImGui::GetContentRegionAvail().x;
         const float gap=ImGui::GetStyle().ItemSpacing.x;
         const float buttonPadding=2*ImGui::GetStyle().FramePadding.x;
@@ -366,7 +390,7 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Choose a surface in World to place this mesh. Esc cancels.");
         ImGui::EndDisabled();
         }
-        updateMatches(browser,state);
+        updateMatches(browser,state,probes.mapUsage);
         if (ImGui::BeginChild("##asset-list",{(width-gap)*0.51F,0},ImGuiChildFlags_Borders))
             drawCatalogRows(browser,state,probes,enabled&&!catalogWorkspace,catalogWorkspace,dragAsset);
         ImGui::EndChild();
@@ -382,12 +406,27 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
                         (void)preview.open(browser,asset->id);
                 }
             }
+            ImGui::PushID(state.selected.c_str());
+            if (drawSelectInstances(editor,probes,state.selected)) {
+                preview.close();
+                placed=catalogWorkspace;
+            }
+            ImGui::PopID();
             if (!resources.error().empty()) ImGui::TextWrapped("%s",resources.error().c_str());
             if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());
             if (editor.pendingMesh)
                 ImGui::TextWrapped("Place on %s | %.0f deg | Esc cancels",editor.placement.surface?"surface":"grid",editor.placement.yawDegrees);
             if (preview.active()) drawPreviewControls(preview,catalogWorkspace);
-            if (const auto* item=browser.find(state.selected)) drawRecord(browser,*item,state,probes);
+            if (const auto* item=browser.find(state.selected)) {
+                drawRecord(browser,*item,state,probes);
+                if (const auto* uses=probes.mapUsage.find(item->id)) {
+                    if (uses->textureOverrides) ImGui::TextWrapped("%zu texture overrides in map",uses->textureOverrides);
+                    if (ImGui::TreeNode("Map estimates")) {
+                        drawMapBudget(probes.mapUsage);
+                        ImGui::TreePop();
+                    }
+                } else if (catalogWorkspace) ImGui::TextDisabled("Not used in this map");
+            }
             else ImGui::TextWrapped(catalogWorkspace?"Select a catalog asset to see its files and dependencies.":"Select an asset to inspect.");
         }
         ImGui::EndChild();

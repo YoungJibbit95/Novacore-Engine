@@ -40,6 +40,26 @@ void EditorSession::select(std::string id,SelectionMode mode) {
     selected=std::move(id);
 }
 
+bool EditorSession::selectMeshInstances(std::string_view assetId) {
+    if (assetId.empty() || drag) return false;
+    SelectionOrder matches;
+    bool keepActive=false;
+    for (const auto& object:doc.objects) {
+        const auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);
+        if (!mesh || mesh->assetId!=assetId) continue;
+        if (object.id==selected) keepActive=true;
+        else matches.push_back(object.id);
+    }
+    // Stable document order with the current pivot last, if it belongs.
+    if (keepActive) matches.push_back(selected);
+    if (matches.empty()) return false;
+    pendingMesh.reset();
+    wall.leave();
+    restoreSelection(matches);
+    status="SELECTED "+std::to_string(matches.size())+" MESH INSTANCE(S)";
+    return true;
+}
+
 // Resolve persistent IDs once per gesture in document order. The transaction
 // itself follows selection order, independent of filtering or object indices.
 std::vector<ObjectDelta> EditorSession::translationTargets() {

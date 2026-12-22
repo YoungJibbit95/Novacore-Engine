@@ -1,6 +1,7 @@
 #pragma once
 #include "assets/AssetBrowser.hpp"
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -20,10 +21,12 @@ struct AssetBrowserState {
     std::size_t revisionUsed=0;
     std::vector<std::size_t> matches;
     bool revealSelected=false;
+    bool inMap=false;
+    std::uint64_t mapVersionUsed=0;
 };
 // Reveal a catalog record without altering the world document or history.
 bool revealStudioAsset(const AssetBrowser& browser,AssetBrowserState& state,std::string_view id);
-// True only on the frame a Place command successfully arms the selected mesh.
+// True for a successful placement arm or a Content command returning to World.
 bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
                       AssetBrowserState& state,StudioPanelState& probes,bool enabled,
                       std::optional<std::string>& dragAsset,bool catalogWorkspace=false);

@@ -13,6 +13,7 @@
 
 namespace novacore::assets { struct GltfMeshData; struct WorldSurfaceMaterial; }
 namespace novacore::editor {
+class MapAssetUsage;
 
 using PreviewBounds=assets::StaticMeshBounds;
 
@@ -29,6 +30,7 @@ public:
     [[nodiscard]] bool loaded() const { return manifest_.recordCount()!=0; }
     [[nodiscard]] std::string_view catalogName() const { return manifest_.name(); }
     [[nodiscard]] std::size_t catalogRevision() const { return revision_; }
+    [[nodiscard]] const assets::AssetManifest& manifest() const { return manifest_; }
     [[nodiscard]] const std::filesystem::path& projectRoot() const { return root_; }
     [[nodiscard]] const assets::AssetRecord* find(std::string_view id) const { return manifest_.find(id); }
     [[nodiscard]] const std::vector<assets::AssetRecord>& records() const { return manifest_.records(); }
@@ -37,7 +39,7 @@ public:
     [[nodiscard]] static std::string_view categoryPath(const assets::AssetRecord& record);
     [[nodiscard]] std::vector<std::size_t> filter(std::string_view query,
         std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder={},
-        std::string_view category={},AssetCategoryCounts* counts=nullptr) const;
+        std::string_view category={},AssetCategoryCounts* counts=nullptr,const MapAssetUsage* used=nullptr) const;
     [[nodiscard]] std::vector<std::string> childFolders(std::string_view folder,std::optional<assets::AssetKind> kind) const;
     [[nodiscard]] const CatalogThumbnails& thumbnails() const { return thumbnails_; }
     [[nodiscard]] std::optional<std::string> loadStaticPreview(std::string_view id,

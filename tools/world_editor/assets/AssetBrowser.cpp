@@ -1,4 +1,5 @@
 #include "assets/AssetBrowser.hpp"
+#include "assets/MapAssetUsage.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/assets/GltfMetadata.hpp"
 #include "novacore/assets/WorldSurface.hpp"
@@ -147,7 +148,7 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
 }
 std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
     std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder,
-    std::string_view category,AssetCategoryCounts* counts) const {
+    std::string_view category,AssetCategoryCounts* counts,const MapAssetUsage* used) const {
     const auto needle=lower(query);
     std::vector<std::string_view> terms;
     const std::string_view text=needle;
@@ -166,7 +167,7 @@ std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
     for (std::size_t i=0;i<list.size();++i) {
         const auto& record=list[i];
         const auto& path=categories_[i];
-        const bool matches=atOrBelow(folders_[i],folder)&&(!kind||record.kind==*kind)&&
+          const bool matches=(!used||used->find(record.id))&&atOrBelow(folders_[i],folder)&&(!kind||record.kind==*kind)&&
             (tag.empty()||std::ranges::find(record.tags,tag)!=record.tags.end())&&
             std::ranges::all_of(terms,[&](std::string_view term) { return searchable_[i].find(term)!=std::string::npos; });
         if (counts) {

@@ -351,8 +351,46 @@ bool assetInspectorContract() {
     std::ofstream(root/"catalog.json")<<R"({"assets":[{"id":"wood","kind":"material"}]})";
     if (browser.load("catalog.json",root)) return false;
     frame();
-    return state.category.empty()&&state.matches.size()==1&&widget("asset.wood").has_value()&&!drag&&!preview.active()&&
-        !editor.pendingMesh&&editor.revision==initialRevision;
+    if (!state.category.empty()||state.matches.size()!=1||!widget("asset.wood")||drag||preview.active()||
+        editor.pendingMesh||editor.revision!=initialRevision) return false;
+
+    // World and Content use the same live document, even for an uncooked
+    // catalog entry. Include a dependency that is not itself a mesh instance.
+    std::ofstream(root/"catalog.json")<<R"({"assets":[
+        {"id":"bench","kind":"mesh","dependencies":["wood"],"estimated_bytes":128},
+        {"id":"wood","kind":"material","estimated_bytes":32},
+        {"id":"spare","kind":"mesh","estimated_bytes":64}
+    ]})";
+    if (browser.load("catalog.json",root)) return false;
+    editor.doc={world::kWorldMeshSchemaVersion,"map",{
+        {"a","Bench",{1,0,0},world::WorldMeshInstance{"bench"}},
+        {"b","Bench",{2,0,0},world::WorldMeshInstance{"bench"}},
+        {"c","Bench",{3,0,0},world::WorldMeshInstance{"absent"}}
+    }};
+    ++editor.documentGeneration;
+    editor.select("a");
+    panels.search[0]='x';
+    frame();frame();
+    if (!click("asset-in-map") || state.matches.size()!=2 || widget("asset.spare") ||
+        !widget("asset.wood") || !click("asset.bench")) return false;
+    if (!click("select-instances.bench") || !placed || panels.search[0] || !panels.revealActiveMesh ||
+        editor.selectionOrder()!=SelectionOrder{"b","a"} || editor.dirty || !editor.history.empty() ||
+        panels.mapUsage.budget().knownBytes!=160 || panels.mapUsage.budget().missing!=1) return false;
+    // Deleting the last match must invalidate the filtered index, then undo
+    // must recover the same two IDs in the catalog and only one map instance.
+    catalogWorkspace=false;
+    editor.deleteObject();
+    editor.deleteObject();
+    frame();frame();
+    if (!state.matches.empty() || widget("select-instances.bench")) return false;
+    editor.undo();
+    frame();frame();
+    if (state.matches.size()!=2 || !click("select-instances.bench") || placed ||
+        editor.selectionOrder()!=SelectionOrder{"b"}) return false;
+    editor.undo();
+    frame();
+    return !editor.dirty && editor.selectionOrder()==SelectionOrder{"b","a"} &&
+        panels.mapUsage.budget().knownBytes==160 && !editor.pendingMesh;
 }
 }
 

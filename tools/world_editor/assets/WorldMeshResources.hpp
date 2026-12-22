@@ -30,6 +30,12 @@ public:
     [[nodiscard]] std::optional<world::WorldBoxHit> pickMesh(const world::WorldDocument& doc,
         math::Vec3 origin,math::Vec3 direction,double maxDistance) const;
     [[nodiscard]] std::size_t count() const { return entries_.size(); }
+    // Borrow for this UI call only. Never load a mesh just to inspect it.
+    [[nodiscard]] const assets::GltfMeshData* sourceMesh(const AssetBrowser& browser,const std::string& id) const {
+        if (catalogRevision_!=browser.catalogRevision()) return nullptr;
+        const auto it=sources_.find(id);
+        return it==sources_.end()?nullptr:it->second.mesh.get();
+    }
     [[nodiscard]] const PreviewBounds* localBounds(const world::WorldObject& object) const;
     [[nodiscard]] const std::string& error() const { return error_; }
 private:
