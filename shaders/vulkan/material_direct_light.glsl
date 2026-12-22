@@ -13,6 +13,16 @@ vec3 materialSafeDirection(vec3 direction) {
     return normalize(direction / scale);
 }
 
+#if NOVACORE_MESH_DIFFUSE_AZIMUTH
+float diffuseTransferScale(float alphaSquared) {
+#if NOVACORE_REFERENCE_LOOK
+    return (0.5 * (1.0 - surfaceDielectricF0)) * alphaSquared;
+#else
+    return 0.48 * alphaSquared;
+#endif
+}
+#endif
+
 #if NOVACORE_MESH_LIGHT_REUSE
 // One shaded point, one view direction. Build this only after testing
 // visibility. In particular a water surface can have a non-default F0.
@@ -20,6 +30,9 @@ struct MaterialLightView {
     float nv;
     float smithRoot;
     vec3 f0;
+#if NOVACORE_MESH_DIFFUSE_AZIMUTH
+    float diffuseTransfer;
+#endif
 };
 
 MaterialLightView materialLightView(float nv, vec3 albedo, float metallic, float alpha_squared) {
@@ -29,7 +42,11 @@ MaterialLightView materialLightView(float nv, vec3 albedo, float metallic, float
 #else
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
 #endif
+#if NOVACORE_MESH_DIFFUSE_AZIMUTH
+    return MaterialLightView(nv, root, f0, diffuseTransferScale(alpha_squared));
+#else
     return MaterialLightView(nv, root, f0);
+#endif
 }
 
 // The caller passes the clamped positive cosine of this light, including
@@ -91,6 +108,23 @@ vec3 materialDirectLight(vec3 normal, vec3 view, vec3 light, vec3 albedo,
 #else
     float dielectric_fresnel = 0.04 + 0.96 * fresnel_weight;
 #endif
+#if NOVACORE_MESH_DIFFUSE_AZIMUTH
+    // First azimuthal harmonic of a rough diffuse lobe. The projected
+    // directions agree in retroreflection and oppose each other in
+    // forward scattering. Their dot integrates to zero at each elevation.
+    // (nv + nl)/2 <= vh <= 1 - (1 - vh)^5, so even the negative part
+    // fits in the diffuse share left by Schlick. Keep GGX unchanged.
+    float tangentDot = dot(view, light) - nv * nl;
+#if NOVACORE_MESH_LIGHT_REUSE
+    float transfer = prepared.diffuseTransfer;
+#else
+    float transfer = diffuseTransferScale(alpha_squared);
+#endif
+    float redistribution = transfer * (nv + nl) * tangentDot;
+    float diffuseWeight = max((1.0 - dielectric_fresnel) + redistribution, 0.0);
+    vec3 diffuse = (1.0 - metallic) * diffuseWeight * albedo / pi;
+#else
     vec3 diffuse = (1.0 - metallic) * (1.0 - dielectric_fresnel) * albedo / pi;
+#endif
     return diffuse * nl + fresnel * distribution * visibility_cosine;
 }
