@@ -54,6 +54,22 @@ jobs:
             timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_mesh_visibility_probe "--$mode" 2>&1 | tee "mesh-$mode.log"
             if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' "mesh-$mode.log"; then exit 1; fi
           done
+          # Keep the instrumented run separate from the shipping shader and
+          # restore the original module even if the refined probe fails.
+          python3 -B tests/check_mesh_hiz.py
+          module=build/linux-clang-debug/generated/novacore/shaders/mesh_cull.comp.spv
+          work=$(mktemp -d)
+          cp "$module" "$work/default.spv"
+          trap 'cp "$work/default.spv" "$module"' EXIT
+          for mode in control refined; do
+            refine=0
+            if [ "$mode" = refined ]; then refine=1; fi
+            glslc -O "-DNOVACORE_MESH_HIZ_REFINE=$refine" shaders/vulkan/mesh_cull.comp -o "$work/$mode.spv"
+            if [ "$mode" = control ]; then cmp "$work/default.spv" "$work/control.spv"; fi
+            cp "$work/$mode.spv" "$module"
+            timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_mesh_visibility_probe "--hiz-$mode" 2>&1 | tee "hiz-$mode.log"
+            if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' "hiz-$mode.log"; then exit 1; fi
+          done
       - name: Exercise existing compute skinning parity fixture
         shell: bash
         run: |

@@ -1,5 +1,13 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+// Build a separate mesh_cull.comp.spv with =1 for the matched visibility
+// experiment. Keep shipping commands, diagnostics and the default query intact.
+#ifndef NOVACORE_MESH_HIZ_REFINE
+#define NOVACORE_MESH_HIZ_REFINE 0
+#endif
+#if NOVACORE_MESH_HIZ_REFINE != 0 && NOVACORE_MESH_HIZ_REFINE != 1
+#error NOVACORE_MESH_HIZ_REFINE must be 0 or 1
+#endif
 #include "mesh_hiz.glsl"
 
 layout(local_size_x = 64) in;

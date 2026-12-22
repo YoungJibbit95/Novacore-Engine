@@ -1,4 +1,6 @@
 #include "../engine/src/render/vulkan/passes/mesh/MeshHiZ.hpp"
+#include "../engine/src/render/camera/CameraMath.hpp"
+#include "fixtures/mesh_hiz_scene.hpp"
 
 #include <algorithm>
 #include <array>
@@ -89,9 +91,57 @@ void checkLifetimeAndInvalidInputs() {
     box.color[3] = .5F;
     addMeshHiZWorldBoxes(packet, identity(), std::span(&box, 1));
     check(!packet.header[3], "transparent box");
+    box.color[3] = std::numeric_limits<float>::quiet_NaN();
+    addMeshHiZWorldBoxes(packet, identity(), std::span(&box, 1));
+    check(!packet.header[3], "nonfinite alpha");
     box.color[3] = 1;
     addMeshHiZWorldBoxes(packet, identity(), std::span(&box, 1));
     check(packet.header[3] == 1, "opaque procedural box");
+}
+
+void checkPartialParents() {
+    using namespace mesh_hiz_fixture;
+    MeshHiZPacket packet{};
+    const auto prepare = [&](Scene scene) {
+        const auto frame = makeFrame(scene, {});
+        beginMeshHiZ(packet, 640, 360);
+        addMeshHiZWorldBoxes(packet, cameraViewProjection(frame.camera3D, 640, 360), frame.worldBoxes);
+        finishMeshHiZ(packet);
+    };
+    prepare(Scene::Low);
+    check(packet.header[0] == 1 && packet.header[3] == 1, "low wall contributes");
+    checkHierarchy(packet);
+    for (int x = 62; x <= 65; ++x) {
+        for (int y = 30; y <= 33; ++y) {
+            const auto leaf = packet.depth[y * w + x];
+            check(y == 31 || y == 32 ? leaf < .996F : leaf == 1, "two interior rows and open overhang");
+            check(packet.depth[w * h + (y / 2) * (w / 2) + x / 2] == 1, "coarse tile remains open");
+        }
+    }
+    prepare(Scene::Tall);
+    for (int y : {15, 16}) for (int x : {31, 32})
+        check(packet.depth[w * h + y * (w / 2) + x] < .996F, "positive coarse control");
+    prepare(Scene::Gap);
+    check(packet.header[0] && packet.depth[31 * w + 64] == 1 && packet.depth[32 * w + 64] == 1,
+          "two separated occluders cannot fill a slit");
+    for (auto scene : {Scene::NearClip, Scene::AlphaWall, Scene::Empty}) {
+        prepare(scene);
+        check(!packet.header[0] && packet.depth[32 * w + 64] == 1, "disabled pyramid ignores stale levels");
+    }
+}
+
+void checkBoxLimit() {
+    MeshHiZPacket packet{};
+    beginMeshHiZ(packet, 1921, 1079);
+    RenderBox3D box{{0, 0, .6F}, {.1F, .1F, .05F}};
+    for (unsigned i = 0; i < kMeshHiZMaxBoxes; ++i)
+        addMeshHiZWorldBoxes(packet, identity(), std::span(&box, 1));
+    const float prior = packet.depth[32 * w + 64];
+    box.center.z = .2F;
+    addMeshHiZWorldBoxes(packet, identity(), std::span(&box, 1));
+    finishMeshHiZ(packet);
+    check(packet.header[3] == 128 && prior > .5F && prior < .7F && packet.depth[32 * w + 64] == prior,
+          "the 129th box cannot contribute coverage");
 }
 
 // Independent slab-ray reference for a perspective camera (clip.w = world.z,
@@ -138,6 +188,8 @@ void checkCoverage(float angle, float cx, float jitter) {
 int main() {
     checkTopology();
     checkLifetimeAndInvalidInputs();
+    checkPartialParents();
+    checkBoxLimit();
     for (float angle : {-.93F, -.35F, .02F, .62F, 1.34F})
         for (float offset : {-.9F, .1F, 2.4F})
             checkCoverage(angle, offset, .001F * angle);
