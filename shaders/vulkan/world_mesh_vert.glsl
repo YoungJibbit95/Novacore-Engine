@@ -41,27 +41,56 @@ layout(location = 5) out vec4 v_material_response;
 layout(location = 6) out vec3 v_world_position;
 layout(location = 8) flat out uint v_dynamic;
 
+#ifndef NOVACORE_MESH_UPRIGHT_NORMAL
+#define NOVACORE_MESH_UPRIGHT_NORMAL 1
+#endif
+#ifndef NOVACORE_MESH_FRAGMENT_UNIT_LIGHT
+#define NOVACORE_MESH_FRAGMENT_UNIT_LIGHT 1
+#endif
 #ifndef NOVACORE_MESH_COMPACT_OCT
 #define NOVACORE_MESH_COMPACT_OCT 1
 #endif
 
+// A draw or instance supplies a single direction to all three corners.
+// The unfolded octahedron has nonzero length. Interpolation preserves
+// its direction and every world mesh fragment already normalizes it.
 vec3 unpackDirection(uint packed) {
     vec2 oct = unpackUnorm2x16(packed) * 2.0 - 1.0;
 #if NOVACORE_MESH_COMPACT_OCT
     // The UNORM input bounds z to [-1,1]. A negative z implies both
-    // coordinates are nonzero. Keep the original subtraction order and
-    // normalization so even the grazing-angle lighting inputs are preserved.
+    // coordinates are nonzero. Keep the original subtraction order.
     float z = 1.0 - abs(oct.x) - abs(oct.y);
+#if NOVACORE_MESH_FRAGMENT_UNIT_LIGHT
+    return vec3(oct + sign(oct) * min(z, 0.0), z);
+#else
     return normalize(vec3(oct + sign(oct) * min(z, 0.0), z));
+#endif
 #else
     vec3 direction = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
     float fold = clamp(-direction.z, 0.0, 1.0);
     direction.xy += mix(vec2(fold), vec2(-fold), greaterThanEqual(direction.xy, vec2(0.0)));
+#if NOVACORE_MESH_FRAGMENT_UNIT_LIGHT
+    return direction;
+#else
     return normalize(direction);
+#endif
 #endif
 }
 
 vec3 rotateNormal(vec4 rotation, vec3 value) {
+#if NOVACORE_MESH_UPRIGHT_NORMAL
+    // The CPU's upright transform has q.x == q.z == 0, including
+    // signed zeros. Both cross products then have zero Y. Keep the two
+    // nested products in XZ, including for mirrored or nonuniform scales.
+    bool zeroX = rotation.x == 0.0;
+    bool zeroZ = rotation.z == 0.0;
+    if (zeroX && zeroZ) {
+        vec2 inner = rotation.y * vec2(value.z, -value.x) + rotation.w * value.xz;
+        vec3 rotated = value;
+        rotated.xz += 2.0 * (rotation.y * vec2(inner.y, -inner.x));
+        return rotated;
+    }
+#endif
     return value + 2.0 * cross(rotation.xyz, cross(rotation.xyz, value) + rotation.w * value);
 }
 

@@ -14,6 +14,10 @@ vec2 materialUv(uint selected, vec2 uv0, vec2 uv1) {
     return selected == 1u ? uv1 : uv0;
 }
 
+#ifndef NOVACORE_MESH_FRAME_CHECKS
+#define NOVACORE_MESH_FRAME_CHECKS 1
+#endif
+
 // Set to 0 for the original mip-length-only material response.
 #ifndef NOVACORE_GGX_FOOTPRINT
 #define NOVACORE_GGX_FOOTPRINT 1
@@ -55,7 +59,17 @@ vec3 materialNormal(vec3 position, vec3 normal, vec2 uv, out float mapVariance) 
     vec2 ux = dFdx(uv);
     vec2 uy = dFdy(uv);
     float uv_scale = max(max(abs(ux.x), abs(ux.y)), max(abs(uy.x), abs(uy.y)));
+#if NOVACORE_MESH_FRAME_CHECKS
+    // Evaluate these independent predicates together. Short-circuiting
+    // each classification creates four nested selections on valid materials.
+    bool uvInfX = any(isinf(ux));
+    bool uvInfY = any(isinf(uy));
+    bool uvNanX = any(isnan(ux));
+    bool uvNanY = any(isnan(uy));
+    if (!(uv_scale > 0.0) || uvInfX || uvInfY || uvNanX || uvNanY) {
+#else
     if (!(uv_scale > 0.0) || any(isinf(ux)) || any(isinf(uy)) || any(isnan(ux)) || any(isnan(uy))) {
+#endif
         return normal;
     }
     ux /= uv_scale;
@@ -68,8 +82,16 @@ vec3 materialNormal(vec3 position, vec3 normal, vec2 uv, out float mapVariance) 
     vec3 bitangent = (dy * ux.x - dx * uy.x) * sign(determinant);
     tangent -= normal * dot(normal, tangent);
     float largest = max(max(abs(tangent.x), abs(tangent.y)), abs(tangent.z));
+#if NOVACORE_MESH_FRAME_CHECKS
+    bool basisInfX = any(isinf(tangent));
+    bool basisInfY = any(isinf(bitangent));
+    bool basisNanX = any(isnan(tangent));
+    bool basisNanY = any(isnan(bitangent));
+    if (!(largest > 1e-12) || basisInfX || basisInfY || basisNanX || basisNanY) {
+#else
     if (!(largest > 1e-12) || any(isinf(tangent)) || any(isnan(tangent))
         || any(isinf(bitangent)) || any(isnan(bitangent))) {
+#endif
         return normal;
     }
     tangent = normalize(tangent / largest);
