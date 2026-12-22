@@ -14,11 +14,42 @@ vec2 materialUv(uint selected, vec2 uv0, vec2 uv1) {
     return selected == 1u ? uv1 : uv0;
 }
 
+// Set to 0 for the original mip-length-only material response.
+#ifndef NOVACORE_GGX_FOOTPRINT
+#define NOVACORE_GGX_FOOTPRINT 1
+#endif
+
+#if NOVACORE_GGX_FOOTPRINT
+// Unit normals can vary rapidly across a pixel even when the mip sample
+// retains its full length. Differentiate in tangent space, before constructing
+// the derivative-based frame. Never differentiate that frame a second time.
+float materialFootprintVariance(vec3 scaledSample) {
+    vec3 n = scaledSample * inversesqrt(max(dot(scaledSample, scaledSample), 1e-12));
+    vec3 nx = dFdx(n);
+    vec3 ny = dFdy(n);
+    // The second moment of a linear slope across a one-pixel box is 1/12.
+    // Ignore one decoded RGB8 step and bound discontinuities at alpha=0.2.
+    float spread = dot(nx, nx) + dot(ny, ny);
+    return clamp((spread - 4.0 / (255.0 * 255.0)) * (1.0 / 12.0), 0.0, 0.04);
+}
+#endif
+
 vec3 materialNormal(vec3 position, vec3 normal, vec2 uv, out float mapVariance) {
     mapVariance = 0.0;
     if (material.enabled_maps.z < 0.5) {
         return normal;
     }
+#if NOVACORE_GGX_FOOTPRINT
+    // This guard is draw-uniform. Both the implicit LOD and the normal
+    // derivatives must precede all per-fragment tangent validity exits.
+    vec3 sampled = texture(normal_map, uv).xyz * 2.0 - 1.0;
+    float meanLengthSquared = dot(sampled, sampled);
+    float normalScale = material.emissive_normal_scale.w;
+    sampled.xy *= normalScale;
+    float sample_scale = max(max(abs(sampled.x), abs(sampled.y)), abs(sampled.z));
+    sampled /= max(sample_scale, 1e-20);
+    float footprint = materialFootprintVariance(sampled);
+#endif
     vec3 dx = dFdx(position);
     vec3 dy = dFdy(position);
     vec2 ux = dFdx(uv);
@@ -44,20 +75,30 @@ vec3 materialNormal(vec3 position, vec3 normal, vec2 uv, out float mapVariance) 
     tangent = normalize(tangent / largest);
     float handedness = dot(cross(normal, tangent), bitangent) < 0.0 ? -1.0 : 1.0;
     bitangent = cross(normal, tangent) * handedness;
+#if !NOVACORE_GGX_FOOTPRINT
     vec3 sampled = texture(normal_map, uv).xyz * 2.0 - 1.0;
     float meanLengthSquared = dot(sampled, sampled);
     float normalScale = material.emissive_normal_scale.w;
     sampled.xy *= normalScale;
     float sample_scale = max(max(abs(sampled.x), abs(sampled.y)), abs(sampled.z));
+#endif
     if (!(sample_scale > 0.0)) {
         return normal;
     }
+#if !NOVACORE_GGX_FOOTPRINT
     sampled /= sample_scale;
+#endif
     vec3 mapped = tangent * sampled.x + bitangent * sampled.y + normal * sampled.z;
     float lengthSquared = dot(mapped, mapped);
     if (!(lengthSquared > 1e-12)) {
         return normal;
     }
     mapVariance = materialNormalMapVariance(meanLengthSquared, normalScale);
+#if NOVACORE_GGX_FOOTPRINT
+    // Mip shortening and screen gradients can describe the same variation.
+    // Take their envelope once. Mesh curvature and unresolved ripples are
+    // independent and are added by the caller before direct and sky GGX.
+    mapVariance = max(mapVariance, footprint);
+#endif
     return mapped * inversesqrt(lengthSquared);
 }
