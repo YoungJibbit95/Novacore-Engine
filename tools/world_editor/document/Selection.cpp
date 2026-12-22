@@ -1,0 +1,90 @@
+#include "document/EditorSession.hpp"
+#include <algorithm>
+#include <utility>
+
+namespace novacore::editor {
+
+std::size_t EditorSession::selectionRank(const std::string& id) const {
+    const auto it=ranks_.find(id);
+    return it==ranks_.end()?0:it->second;
+}
+
+void EditorSession::restoreSelection(const SelectionOrder& order) {
+    numericRow.reset();
+    order_=order;
+    ranks_.clear();
+    for (std::size_t i=0;i<order_.size();++i) ranks_.emplace(order_[i],i+1);
+    selected=order_.empty()?std::string{}:order_.back();
+}
+
+void EditorSession::select(std::string id,SelectionMode mode) {
+    if (id.empty() && mode!=SelectionMode::Replace) return;
+    if (!id.empty() && !world::findWorldObject(doc,id)) return;
+    finishDrag(true);
+    numericRow.reset();
+    if (mode==SelectionMode::Replace) {
+        order_.clear();
+        ranks_.clear();
+    } else if (const auto rank=selectionRank(id)) {
+        if (mode==SelectionMode::Extend) return;
+        ranks_.erase(id);
+        order_.erase(order_.begin()+static_cast<std::ptrdiff_t>(rank-1));
+        for (std::size_t i=rank-1;i<order_.size();++i) ranks_.at(order_[i])=i+1;
+        selected=order_.empty()?std::string{}:order_.back();
+        return;
+    }
+    if (!id.empty()) {
+        order_.push_back(id);
+        ranks_.emplace(id,order_.size());
+    }
+    selected=std::move(id);
+}
+
+// Resolve persistent IDs once per gesture in document order. The transaction
+// itself follows selection order, independent of filtering or object indices.
+std::vector<ObjectDelta> EditorSession::translationTargets() {
+    std::vector<ObjectDelta> targets(order_.size());
+    for (std::size_t i=0;i<doc.objects.size();++i) {
+        const auto& object=doc.objects[i];
+        const auto rank=selectionRank(object.id);
+        if (!rank) continue;
+        auto& target=targets[rank-1];
+        if (target.before) { status="AMBIGUOUS SELECTION"; return {}; }
+        target={i,object,object};
+    }
+    if (std::ranges::any_of(targets,[](const auto& t){return !t.before;})) {
+        status="SELECTION NO LONGER IN DOCUMENT";
+        return {};
+    }
+    return targets;
+}
+
+bool EditorSession::prepareTranslation(std::vector<ObjectDelta>& group,math::Vec3 to,math::Vec3 from) {
+    if (group.empty()) return false;
+    // Subtract the active pivot first. A small inspector value must survive
+    // even when moving a selection from the edge of the world to the origin.
+    const auto translate=[](float initial,float pivot,float destination) {
+        return static_cast<float>((static_cast<double>(initial)-pivot)+destination);
+    };
+    for (auto& delta:group) {
+        // Always start at pointer-down, even after multiple snapped previews.
+        const auto start=delta.before->position;
+        const math::Vec3 p{translate(start.x,from.x,to.x),translate(start.y,from.y,to.y),translate(start.z,from.z,to.z)};
+        auto& previous=delta.after->position;
+        if (p.x==previous.x && p.y==previous.y && p.z==previous.z) continue;
+        previous=p;
+        if (!valid(*delta.after)) return false;
+    }
+    return true;
+}
+
+void EditorSession::commitTranslation(std::vector<ObjectDelta> group) {
+    const bool moved=std::ranges::any_of(group,[](const auto& delta) {
+        const auto a=delta.before->position,b=delta.after->position;
+        return a.x!=b.x || a.y!=b.y || a.z!=b.z;
+    });
+    if (!moved) { status="POSITION UNCHANGED"; return; }
+    commitChanges(std::move(group),selected,"SELECTION MOVED",doc.schemaVersion);
+}
+
+} // namespace novacore::editor

@@ -16,6 +16,7 @@
 namespace novacore::editor {
 using namespace world;
 using math::Vec3;
+int selectionContracts(const std::filesystem::path& directory);
 
 namespace {
 bool playerStartCameraContract() {
@@ -113,6 +114,13 @@ int selfTest() {
     if (studioSelected.worldLines.size()!=studioIdle.worldLines.size()+12||
         studioSelected.worldBoxes.size()!=studioIdle.worldBoxes.size()||
         studioIdle.worldBoxes.size()!=f.worldBoxes.size()) return 69;
+    // Both scene rows and their world outlines follow the ordered selection.
+    const auto wallRow=l.row(1);
+    if (!clickPanels(e,l,wallRow.x+2,wallRow.y+2,SelectionMode::Extend) ||
+        e.selectionOrder()!=SelectionOrder{selectedBox,"wall-a"} ||
+        frameFor(e,c,l,false).worldLines.size()!=studioIdle.worldLines.size()+24) return 91;
+    if (!clickPanels(e,l,wallRow.x+2,wallRow.y+2,SelectionMode::Toggle) ||
+        e.selected!=selectedBox || e.selectionOrder().size()!=1) return 92;
     for (std::size_t i=0;i<studioIdle.worldBoxes.size();++i) {
         const auto& box=studioIdle.worldBoxes[i];
         if (box.color!=studioSelected.worldBoxes[i].color||box.color[3]!=1||
@@ -259,6 +267,7 @@ int selfTest() {
         std::filesystem::path p;
         ~Cleanup(){ std::error_code ignored; std::filesystem::remove_all(p,ignored); }
     } cleanup{temp};
+    if (const int failure=selectionContracts(temp)) return failure;
     e.output=temp/"room.world.json";
     if (!e.save() || e.dirty) return 24;
     e.setValue(0,3.125F);

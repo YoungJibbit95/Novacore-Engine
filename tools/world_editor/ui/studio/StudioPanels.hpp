@@ -19,6 +19,7 @@ struct StudioPanelState {
     std::array<char,256> search{};
     SceneHierarchyFilter hierarchyFilter;
     std::string lastPressedObject;
+    SelectionMode pressedMode=SelectionMode::Replace;
     std::uint64_t lastPressedGeneration{};
     bool frameSelectionRequested=false;
     bool resetLayout=false;

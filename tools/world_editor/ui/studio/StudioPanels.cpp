@@ -48,7 +48,9 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
         probeStudioWidget(state,"hierarchy-search");
         state.hierarchyFilter.update(e.doc,e.documentGeneration,e.revision,state.search.data());
         const auto count=state.hierarchyFilter.size(e.doc);
-        ImGui::TextDisabled("%zu / %zu objects",count,e.doc.objects.size());
+        ImGui::TextDisabled("%zu / %zu objects  |  %zu selected",count,e.doc.objects.size(),e.selectionOrder().size());
+        probeStudioWidget(state,"hierarchy-count");
+        ImGui::TextDisabled("Shift adds  /  Ctrl toggles");
         const auto flags=ImGuiTableFlags_ScrollY|ImGuiTableFlags_Resizable|
             ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV;
         if (ImGui::BeginTable("##objects",2,flags,{0,0})) {
@@ -68,19 +70,31 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
                 ImGui::PushID(o.id.c_str());
                 auto name=o.name.empty()?o.id:o.name;
                 std::replace(name.begin(),name.end(),'#','?');
-                const bool activated=ImGui::Selectable(name.c_str(),o.id==e.selected,
-                    ImGuiSelectableFlags_SpanAllColumns|ImGuiSelectableFlags_AllowDoubleClick);
-                if (activated) e.select(o.id);
+                const auto rank=e.selectionRank(o.id);
+                const auto mode=selectionMode(ImGui::GetIO().KeyShift,ImGui::GetIO().KeyCtrl);
+                // Keep the ImGui ID independent of both name and rank.
+                const auto label=(rank?std::to_string(rank)+(o.id==e.selected?" > ":"   "):std::string{})+name+"###row";
+                ImGuiSelectableFlags rowFlags=ImGuiSelectableFlags_SpanAllColumns;
+                if (mode==SelectionMode::Replace) rowFlags|=ImGuiSelectableFlags_AllowDoubleClick;
+                const bool activated=ImGui::Selectable(label.c_str(),rank!=0,rowFlags);
                 if (enabled && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-                    if (activated && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                    if (activated && mode==SelectionMode::Replace && state.pressedMode==mode &&
+                        ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
                         state.lastPressedObject==o.id && state.lastPressedGeneration==e.documentGeneration)
                         state.frameSelectionRequested=true;
                     state.lastPressedObject=o.id;
+                    state.pressedMode=mode;
                     state.lastPressedGeneration=e.documentGeneration;
                     pressedObject=true;
                 }
+                if (enabled && activated) {
+                    // Modifiers may have been released before the mouse button.
+                    const bool releasedHere=ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+                        state.lastPressedObject==o.id && state.lastPressedGeneration==e.documentGeneration;
+                    e.select(o.id,releasedHere?state.pressedMode:mode);
+                }
                 if (state.probe) probeStudioWidget(state,"object."+o.id);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s\nDouble-click to frame",name.c_str(),o.id.c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s\nDouble-click to frame\n> marks the active object",name.c_str(),o.id.c_str());
                 ImGui::PopID();
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextDisabled("%s",type);
@@ -118,6 +132,12 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
         ImGui::BeginDisabled(!enabled);
         if (const auto* object=e.object()) {
             ImGui::PushID(object->id.c_str());
+            if (e.selectionOrder().size()>1) {
+                ImGui::Text("%zu selected  /  Active object",e.selectionOrder().size());
+                probeStudioWidget(state,"inspector-selection");
+                ImGui::TextWrapped("Position moves the group relative to this object. Other edits affect this object only.");
+                ImGui::Separator();
+            }
             ImGui::TextWrapped("%s",object->name.c_str());
             probeStudioWidget(state,"inspector-name");
             labelValue("Persistent ID",object->id);

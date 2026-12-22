@@ -98,6 +98,26 @@ bool sceneHierarchyInteractionContract() {
     io.AddMousePosEvent(x,r.y+1);
     frame();
     click();
-    return !panels.frameSelectionRequested && editor.selected=="wall-b" && !editor.dirty;
+    if (panels.frameSelectionRequested || editor.selected!="wall-b" || editor.dirty) return false;
+    // Hold Shift only through pointer-down. The release must still extend.
+    if (!hover("object.wall-a")) return false;
+    io.AddKeyEvent(ImGuiMod_Shift,true);
+    frame();
+    io.AddMouseButtonEvent(0,true);
+    frame();
+    io.AddKeyEvent(ImGuiMod_Shift,false);
+    frame();
+    io.AddMouseButtonEvent(0,false);
+    frame();
+    if (editor.selectionOrder()!=SelectionOrder{"wall-b","wall-a"} ||
+        editor.selected!="wall-a" || panels.frameSelectionRequested) return false;
+    io.AddKeyEvent(ImGuiMod_Ctrl,true);
+    frame();
+    if (!hover("object.wall-b")) return false;
+    click();
+    io.AddKeyEvent(ImGuiMod_Ctrl,false);
+    frame();
+    return !panels.frameSelectionRequested && editor.selected=="wall-a" &&
+        editor.selectionOrder()==SelectionOrder{"wall-a"} && !editor.dirty && editor.history.empty();
 }
 }

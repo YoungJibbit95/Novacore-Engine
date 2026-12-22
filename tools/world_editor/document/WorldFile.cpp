@@ -37,6 +37,7 @@ bool EditorSession::load(const std::filesystem::path& path) {
 #endif
     } else error=deserializeWorldJson(data,candidate);
     if (error) { status=*error; return false; }
+    finishDrag(true);
     doc=std::move(candidate);
     projectMapSource=std::move(original);
     source=path; select({}); firstRow=0; history.clear(); cursor=0;
@@ -45,6 +46,7 @@ bool EditorSession::load(const std::filesystem::path& path) {
 }
 
 bool EditorSession::save() {
+    if (drag) { status="FINISH OR CANCEL THE TRANSFORM BEFORE SAVING"; return false; }
     if (output.empty()) { status="CHOOSE SAVE AS"; return false; }
     std::string data;
     if (projectMapSource.has_value()!=(output.extension()==".map")) {

@@ -84,7 +84,9 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
         else e.select({});
     }
     if (intent.click && !ui.pointerBlocked) {
-        const bool sceneClick=ui.legacyPanels?!clickPanels(e,layout,mx,my):layout.viewport().contains(mx,my);
+        using Kind=platform::InputControlKind;
+        const auto mode=selectionMode(keys.isDown({Kind::KeyboardKey,keyShift}),keys.isDown({Kind::KeyboardKey,keyCtrl}));
+        const bool sceneClick=ui.legacyPanels?!clickPanels(e,layout,mx,my,mode):layout.viewport().contains(mx,my);
         if (sceneClick&&e.wall.active) {
             if (e.wall.hover) (void)wallClick(e,*e.wall.hover);
             else e.status="CLICK A VISIBLE POINT ON THE CONSTRUCTION GRID";
@@ -96,9 +98,10 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
             else e.status=e.placement.surface?"NO VISIBLE HORIZONTAL SUPPORT SURFACE":"CLICK A VISIBLE POINT ON THE CONSTRUCTION GRID";
             return;
         }
-        if (sceneClick && !hitAxis(e,shownCamera,layout,mx,my)) {
+        // A modified pick must reach the object even under an active handle.
+        if (sceneClick && (mode!=SelectionMode::Replace || !hitAxis(e,shownCamera,layout,mx,my))) {
             auto hit=pick(e.doc,shownCamera,shownWidth,shownHeight,mx,my,meshes);
-            e.select(hit?hit->objectId:std::string{});
+            e.select(hit?hit->objectId:std::string{},mode);
         }
     }
     if (intent.action==EditorAction::Help) {

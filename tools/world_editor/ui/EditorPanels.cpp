@@ -81,7 +81,7 @@ void numericInput(EditorSession& e,const platform::InputSnapshot& input) {
     }
 }
 
-bool clickPanels(EditorSession& e,const Layout& l,float x,float y) {
+bool clickPanels(EditorSession& e,const Layout& l,float x,float y,SelectionMode mode) {
     e.numericRow.reset();
     if (l.add().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::AddBox); return true; }
     if (l.duplicate().contains(x,y)) { (void)executeDocumentCommand(e,EditorAction::Duplicate); return true; }
@@ -99,7 +99,7 @@ bool clickPanels(EditorSession& e,const Layout& l,float x,float y) {
         return true;
     }
     for (std::size_t i=0; i<l.capacity() && e.firstRow+i<e.doc.objects.size(); ++i) {
-        if (l.row(i).contains(x,y)) { e.select(e.doc.objects[e.firstRow+i].id); return true; }
+        if (l.row(i).contains(x,y)) { e.select(e.doc.objects[e.firstRow+i].id,mode); return true; }
     }
     for (unsigned i=0;i<6;++i) {
         if (l.minus(i).contains(x,y)) { e.change(i,-snap); return true; }
@@ -129,14 +129,16 @@ void drawPanels(render::RenderFrameInfo& f,const EditorSession& e,const Layout& 
     button(f,l.saveAs(),s,"SAVE AS");
     button(f,l.play(),s,"PLAY MAP",!e.game.empty()&&!e.dirty&&!e.source.empty()?accent:panel);
     text(f,l.w-245*s,12*s,1.0F*s,"GRID 1 M / SNAP 0.25 M",muted);
-    text(f,10*s,82*s,1.5F*s,"SCENE HIERARCHY");
+    text(f,10*s,82*s,1.5F*s,"SCENE / "+std::to_string(e.selectionOrder().size())+" SELECTED");
     for (std::size_t i=0;i<l.capacity() && e.firstRow+i<e.doc.objects.size();++i) {
         const auto& o=e.doc.objects[e.firstRow+i];
         const auto rr=l.row(i);
-        rect(f,rr,o.id==e.selected?accent:buttonColor);
+        const auto rank=e.selectionRank(o.id);
+        rect(f,rr,o.id==e.selected?accent:rank?Color{0.25F,0.22F,0.43F,1}:buttonColor);
         const char prefix=std::holds_alternative<WorldBox>(o.data)?'B':
             (std::holds_alternative<WorldMarker>(o.data)?'M':'A');
-        text(f,rr.x+5*s,rr.y+5*s,1.5F*s,std::string(1,prefix)+" "+o.name,textColor,
+        const auto number=rank?std::to_string(rank)+" ":std::string{};
+        text(f,rr.x+5*s,rr.y+5*s,1.5F*s,number+prefix+" "+o.name,textColor,
             static_cast<std::size_t>(std::max(0.0F,std::floor((rr.w-10*s)/(9*s)))));
     }
     button(f,l.prev(),s,"PREV"); button(f,l.next(),s,"NEXT");
@@ -145,7 +147,7 @@ void drawPanels(render::RenderFrameInfo& f,const EditorSession& e,const Layout& 
     if (const auto* o=findWorldObject(e.doc,e.selected)) {
         text(f,ix,108*s,1.5F*s,o->name,textColor,23);
         text(f,ix,130*s,1.0F*s,o->id,muted,32);
-        text(f,ix,152*s,1.5F*s,"POSITION / HALF SIZE");
+        text(f,ix,152*s,1.5F*s,e.selectionOrder().size()>1?"GROUP XYZ / ACTIVE SIZE":"POSITION / HALF SIZE");
         std::array<float,6> v{o->position.x,o->position.y,o->position.z,0,0,0};
         const auto* box=std::get_if<WorldBox>(&o->data);
         if (box) { v[3]=box->halfExtents.x; v[4]=box->halfExtents.y; v[5]=box->halfExtents.z; }

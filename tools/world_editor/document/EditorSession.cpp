@@ -34,10 +34,6 @@ WorldObject* EditorSession::object() {
     return it == doc.objects.end() ? nullptr : &*it;
 }
 
-void EditorSession::select(std::string id) {
-    numericRow.reset(); selected=std::move(id);
-}
-
 void EditorSession::refreshDirty() { dirty=revision!=savedRevision; }
 
 void EditorSession::apply(const Edit& edit,bool forward) {
@@ -51,7 +47,7 @@ void EditorSession::apply(const Edit& edit,bool forward) {
     };
     if (forward) for (const auto& delta:edit.changes) change(delta);
     else for (auto it=edit.changes.rbegin();it!=edit.changes.rend();++it) change(*it);
-    select(forward?edit.afterSelection:edit.beforeSelection);
+    restoreSelection(forward?edit.afterSelection:edit.beforeSelection);
     revision=forward?edit.afterRevision:edit.beforeRevision;
     doc.schemaVersion=forward?edit.afterSchema:edit.beforeSchema;
     if (firstRow>=doc.objects.size()) firstRow=0;
@@ -66,9 +62,17 @@ void EditorSession::commit(std::size_t index,std::optional<WorldObject> before,
     commitChanges(std::move(changes),std::move(selection),std::move(message),version);
 }
 void EditorSession::commitChanges(std::vector<ObjectDelta> changes,std::string selection,std::string message,unsigned version) {
-    if (changes.empty()) return;
+    if (changes.empty()||drag) return;
+    SelectionOrder after;
+    if (selection==selected) after=order_;
+    else if (!selection.empty()) after.push_back(std::move(selection));
+    else if (!order_.empty()) {
+        // Delete acts on the active object, leaving the preceding member active.
+        after=order_;
+        after.pop_back();
+    }
     history.erase(history.begin()+static_cast<std::ptrdiff_t>(cursor),history.end());
-    Edit edit{std::move(changes),selected,std::move(selection),revision,nextRevision++,doc.schemaVersion,version};
+    Edit edit{std::move(changes),order_,std::move(after),revision,nextRevision++,doc.schemaVersion,version};
     apply(edit,true);
     history.push_back(std::move(edit));
     if (history.size()>historyLimit) history.erase(history.begin());
@@ -77,6 +81,7 @@ void EditorSession::commitChanges(std::vector<ObjectDelta> changes,std::string s
 }
 
 bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string message) {
+    if (drag) return false;
     if (objects.empty()||objects.size()>kWorldObjectLimit-doc.objects.size()) { status="OBJECT LIMIT OR EMPTY BATCH"; return false; }
     const auto previousId=nextId;
     unsigned version=doc.schemaVersion;
@@ -97,11 +102,13 @@ bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string m
 }
 
 void EditorSession::undo() {
+    finishDrag(true);
     if (!cursor) { status="NOTHING TO UNDO"; return; }
     apply(history[--cursor],false); status="UNDONE";
 }
 
 void EditorSession::redo() {
+    finishDrag(true);
     if (cursor>=history.size()) { status="NOTHING TO REDO"; return; }
     apply(history[cursor++],true); status="REDONE";
 }
@@ -131,11 +138,21 @@ bool EditorSession::valid(const WorldObject& changed) {
 }
 
 void EditorSession::setValue(unsigned row,float amount) {
+    if (drag) return;
     auto* current=object();
     if (!current) return;
     auto changed=*current;
     auto* v=component(changed,row);
     if (!v || *v==amount) return;
+    if (row<3 && order_.size()>1) {
+        math::Vec3 from{},to{};
+        if (row==0) { from.x=*v; to.x=amount; }
+        else if (row==1) { from.y=*v; to.y=amount; }
+        else { from.z=*v; to.z=amount; }
+        auto group=translationTargets();
+        if (prepareTranslation(group,to,from)) commitTranslation(std::move(group));
+        return;
+    }
     *v=amount;
     if (!valid(changed)) return;
     commit(static_cast<std::size_t>(current-doc.objects.data()),*current,changed,selected,"TRANSFORM CHANGED");
@@ -166,6 +183,7 @@ void EditorSession::setMeshCollision(std::optional<bool> blocks) {
 }
 
 bool EditorSession::setTexture(std::string assetId,float tiling) {
+    if (drag) return false;
     auto* current=object();
     if (!current||(!std::holds_alternative<WorldBox>(current->data)&&
                    !std::holds_alternative<WorldMeshInstance>(current->data))) return false;
@@ -187,12 +205,14 @@ std::string EditorSession::newId() {
 }
 
 void EditorSession::addBox() {
+    if (drag) return;
     if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return; }
     const auto id=newId();
     commit(doc.objects.size(),{},WorldObject{id,"New box",{0,0.5F,2},WorldBox{}},id,"BOX ADDED");
 }
 
 bool EditorSession::addMesh(std::string assetId,Vec3 position,Vec3 rotationDegrees) {
+    if (drag) return false;
     if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return false; }
     const auto id=newId();
     WorldObject mesh{id,assetId,position,WorldMeshInstance{assetId,rotationDegrees}};
@@ -202,6 +222,7 @@ bool EditorSession::addMesh(std::string assetId,Vec3 position,Vec3 rotationDegre
     return true;
 }
 void EditorSession::duplicateObject() {
+    if (drag) return;
     const auto* current=object();
     if (!current) { status="SELECT AN OBJECT"; return; }
     if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return; }
