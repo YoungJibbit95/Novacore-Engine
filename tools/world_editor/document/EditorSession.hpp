@@ -2,12 +2,14 @@
 
 #include "novacore/world/WorldDocument.hpp"
 #include "document/TransformEdit.hpp"
+#include "document/Selection.hpp"
 #include "construction/WallTool.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace novacore::editor {
@@ -19,13 +21,9 @@ using world::WorldObject;
 inline constexpr float snap = 0.25F;
 [[nodiscard]] WorldDocument example();
 
-struct ObjectDelta {
-    std::size_t index{};
-    std::optional<WorldObject> before, after;
-};
 struct Edit {
     std::vector<ObjectDelta> changes;
-    std::string beforeSelection, afterSelection;
+    SelectionOrder beforeSelection, afterSelection;
     std::uint64_t beforeRevision{}, afterRevision{};
     unsigned beforeSchema{},afterSchema{};
 };
@@ -46,7 +44,7 @@ enum class FileRequest { None, Open, SaveAs, Play };
 
 struct EditorSession {
     WorldDocument doc = example();
-    std::string selected;
+    std::string selected; // Active ID, always the last member or empty.
     std::string status = "READY - GREYBOX CANDIDATE";
     std::filesystem::path source, output, game;
     std::optional<std::string> projectMapSource;
@@ -69,7 +67,10 @@ struct EditorSession {
     std::uint64_t documentGeneration=0;
 
     WorldObject* object();
-    void select(std::string id);
+    void select(std::string id,SelectionMode mode=SelectionMode::Replace);
+    [[nodiscard]] const SelectionOrder& selectionOrder() const { return order_; }
+    // One-based insertion order, zero for objects outside the selection.
+    [[nodiscard]] std::size_t selectionRank(const std::string& id) const;
     void refreshDirty();
     void apply(const Edit& edit,bool forward);
     void commit(std::size_t index,std::optional<WorldObject> before,
@@ -100,6 +101,14 @@ struct EditorSession {
     bool load(const std::filesystem::path& path);
     bool save();
     void reload();
+
+private:
+    SelectionOrder order_;
+    std::unordered_map<std::string,std::size_t> ranks_;
+    void restoreSelection(const SelectionOrder& order);
+    [[nodiscard]] std::vector<ObjectDelta> translationTargets();
+    bool prepareTranslation(std::vector<ObjectDelta>& group,math::Vec3 to,math::Vec3 from={});
+    void commitTranslation(std::vector<ObjectDelta> group);
 };
 
 } // namespace novacore::editor

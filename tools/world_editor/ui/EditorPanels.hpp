@@ -1,4 +1,5 @@
 #pragma once
+#include "document/Selection.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -53,7 +54,8 @@ struct Layout {
 
 void beginNumeric(EditorSession& editor, unsigned row);
 void numericInput(EditorSession& editor, const platform::InputSnapshot& input);
-bool clickPanels(EditorSession& editor, const Layout& layout, float x, float y);
+bool clickPanels(EditorSession& editor, const Layout& layout, float x, float y,
+                 SelectionMode mode=SelectionMode::Replace);
 void drawPanels(render::RenderFrameInfo& frame, const EditorSession& editor, const Layout& layout);
 
 } // namespace novacore::editor

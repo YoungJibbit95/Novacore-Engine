@@ -69,7 +69,7 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
         f.worldLines.push_back({{p,0.012F,-20},{p,0.012F,20},i==0?Color{0.24F,0.40F,0.70F,1}:grid});
     }
     for (const auto& o:e.doc.objects) {
-        const bool selected=o.id==e.selected;
+        const bool selected=e.selectionRank(o.id)!=0;
         if (const auto* b=std::get_if<WorldBox>(&o.data)) {
 #ifdef NOVACORE_EDITOR_PROJECT_MAP
             if (e.projectMapSource&&isProjectCollisionProxy(o)) {
@@ -79,13 +79,17 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
 #endif
             const auto color=legacyPanels?(selected?Color{0.66F,0.45F,0.94F,1}:Color{0.56F,0.62F,0.68F,1}):slate;
             if (!meshes||!meshes->appendTexturedBox(o,f)) f.worldBoxes.push_back({o.position,b->halfExtents,color});
-            if (selected&&!legacyPanels) drawSelectionBounds(f,o,{},b->halfExtents);
+            if (selected&&(!legacyPanels||!o.textureAssetId.empty())) drawSelectionBounds(f,o,{},b->halfExtents);
         } else if (std::holds_alternative<WorldMarker>(o.data)) {
             const Color c=legacyPanels&&selected?Color{0.66F,0.45F,0.94F,1}:Color{0.29F,0.85F,0.54F,1};
             f.worldLines.push_back({o.position+Vec3{-0.3F,0.03F,0},o.position+Vec3{0.3F,0.03F,0},c});
             f.worldLines.push_back({o.position+Vec3{0,0.03F,-0.3F},o.position+Vec3{0,0.03F,0.3F},c});
             f.worldLines.push_back({o.position,o.position+Vec3{0,0.8F,0},c});
             if (selected&&!legacyPanels) drawSelectionBounds(f,o,{0,0.4F,0},{0.3F,0.4F,0.3F});
+        } else if (selected && o.id!=e.selected && meshes && std::holds_alternative<WorldMeshInstance>(o.data)) {
+            // The mesh resource pass already outlines the active instance.
+            if (const auto* bounds=meshes->localBounds(o))
+                drawSelectionBounds(f,o,bounds->center,bounds->halfExtents);
         }
         // Assets remain unresolved references: never present a proxy as a loaded mesh.
     }

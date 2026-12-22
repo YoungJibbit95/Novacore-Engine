@@ -69,10 +69,16 @@ void EditorSession::beginGizmoDrag(const GizmoConstraint& c,float mx,float my) {
         !std::holds_alternative<world::WorldBox>(current->data)) return;
     if (c.mode==GizmoMode::Translate&&c.axis>=3) return;
     numericRow.reset();
-    drag=AxisDrag{*current,c,mx,my};
+    AxisDrag gesture{*current,c,mx,my,{}};
+    if (c.mode==GizmoMode::Translate && order_.size()>1) {
+        gesture.group=translationTargets();
+        if (gesture.group.empty()) return;
+    }
+    drag=std::move(gesture);
 }
 void EditorSession::updateDrag(float mx,float my) {
-    if (!drag||!std::isfinite(mx)||!std::isfinite(my)) return;
+    if (!drag) return;
+    if (!std::isfinite(mx)||!std::isfinite(my)) { finishDrag(true); return; }
     auto* current=object();
     if (!current||current->id!=drag->original.id) return;
     const auto& d=*drag;
@@ -86,6 +92,20 @@ void EditorSession::updateDrag(float mx,float my) {
         const float det=c.dx*c.dy2-c.dy*c.dx2;
         if (std::abs(det)<1) return;
         a=(x*c.dy2-y*c.dx2)/det; b=(c.dx*y-c.dy*x)/det;
+    }
+    if (!drag->group.empty()) {
+        const auto offset=c.direction*quantize(a*c.units,c.increment)+
+            c.secondDirection*quantize(b*c.units,c.increment);
+        if (!prepareTranslation(drag->group,offset)) {
+            auto error=std::move(status);
+            finishDrag(true);
+            status=std::move(error);
+            return;
+        }
+        // Publish only after the last member has passed world validation.
+        for (const auto& delta:drag->group) doc.objects[delta.index].position=delta.after->position;
+        status="MOVE SELECTION / RELEASE TO APPLY / ESC TO CANCEL";
+        return;
     }
     auto candidate=d.original;
     if (c.mode==GizmoMode::Translate) {
@@ -112,6 +132,14 @@ void EditorSession::updateRotationDrag(float degrees) {
 }
 void EditorSession::finishDrag(bool cancel) {
     if (!drag) return;
+    if (!drag->group.empty()) {
+        auto group=std::move(drag->group);
+        drag.reset();
+        for (const auto& delta:group) doc.objects[delta.index].position=delta.before->position;
+        if (cancel) { status="MOVE CANCELLED"; return; }
+        commitTranslation(std::move(group));
+        return;
+    }
     auto original=std::move(drag->original);
     drag.reset();
     auto* current=object();
