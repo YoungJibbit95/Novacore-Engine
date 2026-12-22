@@ -7,7 +7,13 @@
 
 vec3 materialSafeDirection(vec3 direction) {
     float scale = max(max(abs(direction.x), abs(direction.y)), abs(direction.z));
+#if NOVACORE_MESH_FRAME_CHECKS
+    bool hasNan = any(isnan(direction));
+    bool hasInf = any(isinf(direction));
+    if (!(scale > 0.0) || hasNan || hasInf) {
+#else
     if (!(scale > 0.0) || any(isnan(direction)) || any(isinf(direction))) {
+#endif
         return vec3(0.0);
     }
     return normalize(direction / scale);
