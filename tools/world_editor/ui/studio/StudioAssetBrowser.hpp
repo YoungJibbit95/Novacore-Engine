@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/AssetBrowser.hpp"
+#include "assets/Meadow.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -12,6 +13,9 @@ class WorldMeshResources;
 struct EditorSession;
 struct StudioPanelState;
 struct AssetBrowserState {
+    MeadowSettings meadow;
+    MeadowPalette meadowPalette;
+    bool meadowSurface=true;
     std::array<char,256> search{};
     std::string objectTag,objectUsed;
     std::string tag,folder,category,selected,inspected;
@@ -37,6 +41,8 @@ struct AssetBrowserState {
     std::uint64_t selectionUsed{},generationUsed{},editUsed{};
     std::size_t replaceable{};
 };
+bool drawMeadowButton(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,
+                      EditorSession& editor,AssetBrowserState& state,StudioPanelState& probes);
 // Reveal a catalog record without altering the world document or history.
 bool revealStudioAsset(const AssetBrowser& browser,AssetBrowserState& state,std::string_view id);
 // True for a successful placement arm or a Content command returning to World.

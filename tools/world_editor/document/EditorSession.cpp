@@ -1,4 +1,5 @@
 #include "document/EditorSession.hpp"
+#include "assets/Meadow.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -221,6 +222,10 @@ void EditorSession::addBox() {
 }
 
 bool EditorSession::addMesh(std::string assetId,Vec3 position,Vec3 rotationDegrees) {
+    if (pendingMesh&&pendingMesh->meadow&&pendingMesh->assetId==assetId) {
+        const auto plan=pendingMesh->meadow;
+        return applyMeadow(*plan,position,rotationDegrees.y);
+    }
     if (drag) return false;
     if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return false; }
     const auto id=newId();

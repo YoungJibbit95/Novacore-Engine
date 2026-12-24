@@ -773,6 +773,7 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         const float gap=ImGui::GetStyle().ItemSpacing.x;
         const float buttonPadding=2*ImGui::GetStyle().FramePadding.x;
         if (state.revisionUsed!=browser.catalogRevision()) {
+            state.meadowPalette=meadowPalette(browser);
             state.inspected.clear();
             state.replacementError.clear();
             if (state.revisionUsed) preview.close();
@@ -788,9 +789,15 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         const char* previewLabel=inspecting?"Close":"Preview";
         const char* placeLabel=placing?"Cancel":catalogWorkspace&&!narrow?"Place in World":"Place";
         const char* applyLabel=narrow?"Apply":"Apply to active";
-        const float commands=ImGui::CalcTextSize(previewLabel).x+
+        const bool grass=state.meadowPalette.ready();
+        const float grassWidth=grass?ImGui::CalcTextSize("Grass").x+buttonPadding+gap:0.F;
+        const float commands=grassWidth+ImGui::CalcTextSize(previewLabel).x+
             ImGui::CalcTextSize(texture?applyLabel:placeLabel).x+2*buttonPadding+gap;
         if (!narrow) drawBrowserFilters(browser,state,probes,width,commands);
+        if (grass) {
+            placed=drawMeadowButton(browser,preview,resources,editor,state,probes);
+            if (!narrow) ImGui::SameLine();
+        }
         const float size=narrow?(width-gap)*0.5F:0;
         if (details) {
             ImGui::BeginDisabled(!selected||(!texture&&selected->kind!=assets::AssetKind::Mesh)||selected->cookedPath.empty());

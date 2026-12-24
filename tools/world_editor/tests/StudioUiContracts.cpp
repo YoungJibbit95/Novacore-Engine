@@ -534,7 +534,36 @@ bool assetInspectorContract() {
     dock={900,440};frame();frame();frame();
     const auto visible=std::ranges::count_if(panels.probes,[](const auto& probe){return probe.id.starts_with("asset.");});
     if (state.matches.size()!=1200 || visible<1 || visible>40 || !widget("asset.item_1199")) return false;
-    return !editor.dirty && editor.selectionOrder()==SelectionOrder{"b","a"} && editor.object()->textureAssetId.empty();
+    if (editor.dirty || editor.selectionOrder()!=SelectionOrder{"b","a"} || !editor.object()->textureAssetId.empty())
+        return false;
+    // Use one physical test fixture for all roles. The real browser must arm,
+    // preview, commit, and resize the same grid through native controls.
+    std::ofstream(root/"catalog.json")<<R"({"assets":[
+        {"id":"bench","kind":"mesh","cooked":"spare.glb","tags":[
+          "meadow:base4","meadow:mat1","meadow:patch","meadow:herb","meadow:tuft","meadow:limit:8192"]},
+        {"id":"oak","kind":"texture","cooked":"surface.png"}
+    ]})";
+    if (auto err=browser.load("catalog.json",root)) {std::cerr<<*err;return false;}
+    dock=io.DisplaySize;catalogWorkspace=false;frame();frame();
+    if (state.meadowPalette.limit!=8192 || !click("grass-menu")) {std::cerr<<"No Grass "<<state.meadowPalette.limit; return false;}
+    frame();frame();
+    if (!click("grass-open")) return false;
+    frame();frame();
+    if (!click("grass-place")||!editor.pendingMesh||
+        !editor.pendingMesh->meadow||!editor.placement.surface||editor.dirty) {std::cerr<<"Arm failed "<<editor.status<<" "<<state.meadow.density;return false;}
+    resources.refresh(browser,editor);
+    render::RenderFrameInfo ghost;
+    const auto objects=editor.doc.objects.size();
+    if (!resources.appendPlacementPreview(editor,{0,0,0},ghost) || ghost.worldMeshes.size()!=48 ||
+        !editor.addMesh(editor.pendingMesh->assetId,{0,0,0}) || editor.doc.objects.size()!=objects+48) {std::cerr<<"Placement error "<<ghost.worldMeshes.size()<<" "<<editor.status;return false;}
+    frame();frame();
+    if (!click("grass-menu")) {std::cerr<<"Reopen failed";return false;}
+    frame();frame();
+    if (!click("grass-dense")) return false;
+    frame();frame();
+    if (!click("grass-resize")||editor.doc.objects.size()!=objects+112) {std::cerr<<"Resize error "<<editor.doc.objects.size()<<" "<<editor.status;return false;}
+    editor.undo();editor.undo();
+    return !editor.dirty&&editor.doc.objects.size()==objects;
 }
 }
 
