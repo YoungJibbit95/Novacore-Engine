@@ -249,6 +249,8 @@ bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
     const auto* record=browser.find(id);
     if (record && std::ranges::find(record->tags,"studio_fpv")!=record->tags.end()) {
         eyeView=true;
+        // Look down towards the hands until the user chooses the level sight line.
+        pitch=-21.F;
         autoOrbit=false;
         skeletonOverlay=false;
         for (std::size_t i=0;i<session_->asset.clips.size();++i)
@@ -390,7 +392,13 @@ render::RenderCamera3D CharacterPreview::previewCamera(unsigned width,unsigned h
     }
     camera.position=animation::matrixTranslation(eye);
     camera.nearPlane=.012F;
-    camera.yawDegrees=camera.pitchDegrees=camera.rollDegrees=0.F;
+    camera.yawDegrees=camera.rollDegrees=0.F;
+    // The animation timeline occludes the lower framebuffer. Point the user's
+    // inspection ray through the centre of the unobstructed editor canvas.
+    const float h=static_cast<float>(std::max(1U,height));
+    const float offset=std::clamp(1.F-(2.F*region.y+region.h)/h,-1.F,1.F);
+    const float vertical=std::tan(std::clamp(eyeFov,42.F,104.F)*std::numbers::pi_v<float>/360.F);
+    camera.pitchDegrees=std::clamp(pitch-std::atan(offset*vertical)*180.F/std::numbers::pi_v<float>,-80.F,60.F);
     camera.verticalFovDegrees=std::clamp(eyeFov,42.F,104.F);
     return camera;
 }
