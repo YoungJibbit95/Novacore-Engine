@@ -2,31 +2,44 @@
 
 A C++23 engine for real-time multiplayer worlds, with a Vulkan renderer and native authoring tools.
 
-[Build](#getting-started) · [Handbook](docs/wiki/Home.md) · [Wiki](https://github.com/YoungJibbit95/Novacore-Engine/wiki) · [Architecture](#architecture) · [Validation](#validation) · [Nemisis](https://github.com/YoungJibbit95/Nemisis)
+[Build](#getting-started) · [Handbook](docs/wiki/Home.md) · [Architecture](#architecture) · [Validation](#validation) · [NovaCore Wiki](https://github.com/YoungJibbit95/Novacore-Engine/wiki) · [Nemisis Wiki](https://github.com/YoungJibbit95/Nemisis/wiki)
 
-<a href="docs/screenshots/studio-world.png"><img src="docs/screenshots/studio-world.png" alt="Aurelia in NovaCore Studio with the scene hierarchy, asset drawer and world inspector" width="100%"></a>
+<a href="docs/screenshots/pavilion-day.png"><img src="docs/screenshots/pavilion-day.png" alt="Daylight on the rotunda, trees and compass mosaic in the Aurelia park" width="100%"></a>
 
-<sub>NovaCore Studio · Aurelia market square  /  Authoring preview from <a href="https://github.com/YoungJibbit95/Novacore-Engine/pull/192">#192</a></sub>
+<sub><strong>Aurelia · Garden pavilion</strong> &nbsp; / &nbsp; Nemisis development map · Vulkan · 1920 × 1080 · Linear HDR world resolved to SDR</sub>
 
 <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml"><img alt="Headless CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml/badge.svg"></a> <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml"><img alt="Optional rigid-body CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml/badge.svg"></a> <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml"><img alt="Native editor CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml/badge.svg"></a>
 
-## A scene under changing light
+## Vulkan rendering · One camera, three skies
 
 <table>
-<tr><td width="50%"><a href="docs/screenshots/pavilion-dusk.webp"><img src="docs/screenshots/pavilion-dusk.webp" alt="Sunset reflected in the paving by the Aurelia pavilion" width="100%"></a></td><td width="50%"><a href="docs/screenshots/pavilion-snow.webp"><img src="docs/screenshots/pavilion-snow.webp" alt="The same pavilion with snow on the ground and grasses" width="100%"></a></td></tr>
-<tr><td>Low sun · dusk</td><td>Overcast · snow</td></tr>
+<tr><td width="50%"><a href="docs/screenshots/pavilion-dusk.webp"><img src="docs/screenshots/pavilion-dusk.webp" alt="Low sun shining across the paving beside the pavilion" width="100%"></a></td><td width="50%"><a href="docs/screenshots/pavilion-snow.webp"><img src="docs/screenshots/pavilion-snow.webp" alt="Snow on the grass and shrubs under an overcast sky at the same viewpoint" width="100%"></a></td></tr>
+<tr><td><strong>17:45</strong> · Low sun</td><td><strong>12:00</strong> · Snow cover</td></tr>
 </table>
 
-Both images use the same camera in the Nemisis development map. Compare the paving, the grass around the path and the pavilion roof. [Rendering](docs/wiki/Rendering.md) explains what comes from the sky, what comes from surface materials and how to measure the cost.
+The camera stays fixed in all three captures. At dusk, the sun picks out individual stones on the right. In the snow preset, grass and shrubs turn white while the mosaic stays visible. The game selects which surfaces receive snow. NovaCore evaluates the sky, lighting and material response.
 
-<details>
-<summary>Inspect an operator in the animation workspace</summary>
+[Rendering guide](docs/wiki/Rendering.md) · [Daylight and weather](https://github.com/YoungJibbit95/Novacore-Engine/pull/191) · [Performance measurements](docs/wiki/Validation.md)
 
-<a href="docs/screenshots/studio-animation.png"><img src="docs/screenshots/studio-animation.png" alt="Operator, skeleton hierarchy, timeline and equipped M4 in the animation workspace" width="100%"></a>
+## Native Ultra rendering
 
-This [Studio preview](docs/wiki/World-Editor.md) shows the whole operator. The first-person arms use a separate rig and attachment profile.
+<table>
+<tr><td width="50%"><a href="docs/screenshots/aurelia-bridge-ultra.png"><img src="docs/screenshots/aurelia-bridge-ultra.png" alt="Ironwork and lanterns on the bridge through Aurelia park" width="100%"></a></td><td width="50%"><a href="docs/screenshots/aurelia-market-ultra.png"><img src="docs/screenshots/aurelia-market-ultra.png" alt="A fruit cart between the plaster walls and limestone columns of the market" width="100%"></a></td></tr>
+<tr><td>Park bridge · 15:30</td><td>Market lane · 10:30</td></tr>
+</table>
 
-</details>
+<sub>Vulkan · Ultra · Native 1920 × 1080 · Temporal AA · 16× anisotropic filtering · 2048² sun shadows</sub>
+
+Both frames use the real-time survey camera, GTAO, screen-space reflections and indirect light. The 1536 MiB material budget recorded zero fallback draws and zero rejected images in these captures.
+
+## NovaCore Studio
+
+<table>
+<tr><td width="50%"><a href="docs/screenshots/studio-world.png"><img src="docs/screenshots/studio-world.png" alt="Aurelia market square in the world editor with the scene hierarchy and asset drawer open" width="100%"></a></td><td width="50%"><a href="docs/screenshots/studio-animation.png"><img src="docs/screenshots/studio-animation.png" alt="Full-body operator skeleton with joint hierarchy, timeline and weapon attachment controls" width="100%"></a></td></tr>
+<tr><td><strong>Map &amp; World</strong> · Aurelia market</td><td><strong>Skeleton &amp; Animation</strong> · Operator rig</td></tr>
+</table>
+
+These Studio captures show two native workspaces at 1280 × 800. Use the [world editor](docs/wiki/World-Editor.md) to inspect a placement in context or the [animation workspace](docs/wiki/Animation-and-Assets.md) to inspect a joint and its attachments. The first-person arms use a separate rig and attachment profile.
 
 ## Engine at a glance
 

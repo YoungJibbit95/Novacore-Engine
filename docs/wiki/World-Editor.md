@@ -1,5 +1,7 @@
 # World Editor · Map Editor
 
+Choose **All objects** in the Content Browser or the map drawer to filter by what the item represents. Trees, bushes, hedges, other plants, rocks, props, paving, walls and facade pieces are separate from file kinds. Combine that filter with search or **In map**. Clear filters before looking for an asset in another family.
+
 ## Find a mesh, change it and play
 
 Start from an editable copy. Inspect the selected mesh and its uses before replacing it. Undo the operation, repeat it, save and reopen the world. Start the consumer game to validate collisions and markers.
