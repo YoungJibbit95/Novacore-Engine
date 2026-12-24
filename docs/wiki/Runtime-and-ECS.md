@@ -1,5 +1,9 @@
 # Runtime · ECS
 
+## Spawning and ownership
+
+[The entity update](https://github.com/YoungJibbit95/Novacore-Engine/pull/190) groups creation and component setup into a transaction. Publish a reference only after success. Keep the world identity with that reference and reject stale handles after destruction. Use typed change queries when a consumer only needs updated components. Test the rollback path as well as a successful spawn.
+
 <p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
 <p align="center"><img src="../branding/diagrams/runtime-and-ecs.svg" alt="Simulation and presentation: Input → Fixed step → Entity state → Frame" width="1040"></p>

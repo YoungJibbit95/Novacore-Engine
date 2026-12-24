@@ -1,5 +1,9 @@
 # Testing · Diagnostics
 
+## Read a route benchmark
+
+At 165 FPS the per-frame budget is 6.06 ms. A fast average can conceal slow turns. In six 1080p development runs of the Aurelia study the park approach took 7.85–8.97 ms at p99. The tight turn averaged 122.9–148.0 FPS. No run exhausted the texture budget. These are private-desktop render timings from one development setup, not physical display latency or a hardware-independent performance guarantee. A known wall crossing outside the turn limits the full-route comparison.
+
 <p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
 <p align="center"><img src="../branding/diagrams/validation.svg" alt="Evidence ladder: Headless → Graphical → Integration → Review" width="1040"></p>

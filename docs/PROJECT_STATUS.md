@@ -1,13 +1,25 @@
 # NovaCore Project Status
 
-## Added In Latest Block - FPS Physics, Replication, And Presentation Rendering
+## Runtime and authoring update · December 2026
+
+| Area | Integrated in the engine | How to check it |
+| --- | --- | --- |
+| Rendering | [Material response](https://github.com/YoungJibbit95/Novacore-Engine/pull/181), [sky, water and weather](https://github.com/YoungJibbit95/Novacore-Engine/pull/183), [outdoor lighting](https://github.com/YoungJibbit95/Novacore-Engine/pull/186) and [world rendering](https://github.com/YoungJibbit95/Novacore-Engine/pull/189) | Compare the same camera at different sun angles. Check lit and shadowed surfaces separately. |
+| Visibility | [Hierarchical depth](https://github.com/YoungJibbit95/Novacore-Engine/pull/180) and [mesh lighting reuse](https://github.com/YoungJibbit95/Novacore-Engine/pull/184) | Compare draw counts and world-pass time on the same route. |
+| Simulation | [Ramp contact](https://github.com/YoungJibbit95/Novacore-Engine/pull/175) and [transactional spawns, world references and change queries](https://github.com/YoungJibbit95/Novacore-Engine/pull/190) | Exercise contact transitions and verify that failed spawns leave no partial entity. |
+| World tools | [Ordered translation](https://github.com/YoungJibbit95/Novacore-Engine/pull/182), [mesh audit](https://github.com/YoungJibbit95/Novacore-Engine/pull/185), [replacement](https://github.com/YoungJibbit95/Novacore-Engine/pull/187) and [content validation](https://github.com/YoungJibbit95/Novacore-Engine/pull/188) | Edit a copy, undo, save, reopen and launch the game. |
+| Daylight | [Solar time and continuous weather transitions](https://github.com/YoungJibbit95/Novacore-Engine/pull/191) | Opt in from a consumer. The engine revision alone does not add game controls. |
+
+[Studio authoring](https://github.com/YoungJibbit95/Novacore-Engine/pull/192) tracks construction tools, the asset drawer, camera bookmarks, animation takes and the eye-socket preview. Follow the linked pull request for inclusion in your build. The [handbook](wiki/Home.md) covers the workflow.
+
+## Earlier work · FPS Physics, Replication, And Presentation Rendering
 
 * Expanded the KCC with multi-contact capsule sweeps, deterministic manifold hashes, crease clipping, unwalkable-slope handling, step clearance, ground snap, coyote/jump buffering, hard-landing telemetry, and velocity-carrying moving supports.
 * Added strict packet envelopes/checksums, wrap-safe sequence acknowledgements, sent-packet tracking, snapshot baselines and component deltas, bounded interpolation/extrapolation, prediction history, reconciliation replay plans, and server tick estimation.
 * Added an atmospheric camera-oriented sky with sun disc, haze, and light clouds; soft analytic contact shadows; UV-aware roughness/metallic mesh shading; and an isolated depth layer for first-person viewmodels.
 * Added dedicated physics and netcode test targets. The standalone sandbox remains the visible engine validation surface.
 
-## Added In Latest Block - Animation Runtime, glTF Skins, Dynamic Meshes, And KCC Stability
+## Earlier work · Animation Runtime, glTF Skins, Dynamic Meshes, And KCC Stability
 
 * Added a complete CPU animation foundation: skeleton validation, local/global poses, quaternion/vector sampling, loop/clamp playback, crossfades, masked layers, sockets, root motion, and runtime diagnostics.
 * Expanded glTF/GLB import with node hierarchy/TRS, skins, joints, inverse bind matrices, JOINTS_0/WEIGHTS_0, mesh-node-to-skin bindings, and animation sampler/channel/keyframe decoding.
@@ -26,7 +38,7 @@ The project emphasizes deterministic simulation, explicit resource ownership, an
 
 ---
 
-## Added In Latest Block - Renderer Sky Pass
+## Earlier work · Renderer Sky Pass
 
 Implemented:
 
@@ -43,7 +55,7 @@ Validation:
 
 ---
 
-## Added In Latest Block - Mesh Lighting Response
+## Earlier work · Mesh Lighting Response
 
 Implemented:
 

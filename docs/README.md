@@ -2,6 +2,8 @@
 
 # Documentation
 
+[December update](PROJECT_STATUS.md) · [Studio workflow](wiki/World-Editor.md)
+
 Start with the [**NovaCore Engine Handbook**](wiki/Home.md). It is the navigable overview of the runtime, rendering, World Editor, physics, animation, ECS, networking and server technology.
 
 | Developer resources | Engineering records |
