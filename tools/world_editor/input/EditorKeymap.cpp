@@ -14,15 +14,18 @@ constexpr EditorChord key(unsigned code,unsigned mods=0) {
 }
 constexpr EditorChord rmb() { return {{K::MouseButton,3},0}; }
 constexpr std::array<std::string_view,idx(A::Count)> names{
-    "camera","camera_alternate","forward","backward","left","right","up","down","boost",
+    "camera","camera_alternate","forward","backward","left","right","up","down","boost","precision","level_flight",
     "add_box","duplicate","delete","undo","redo","redo_alternate","save","save_as","open",
-    "reload","focus","help","select_tool","translate_tool","rotate_tool","scale_tool"
+    "reload","focus","help","select_tool","translate_tool","rotate_tool","scale_tool",
+    "overview","player_view","save_view","recall_view","previous_view"
 };
 constexpr std::array<EditorChord,idx(A::Count)> defaults{
     key(32),rmb(),key('W'),key('S'),key('A'),key('D'),key('E'),key('Q'),key(keyShift),
+    key('C'),key('X'),
     key('B'),key('D',modCtrl),key(keyDelete),key('Z',modCtrl),key('Y',modCtrl),
     key('Z',modCtrl|modShift),key('S',modCtrl),key('S',modCtrl|modShift),key('O',modCtrl),
-    key('R',modCtrl),key('F'),key(keyF1),key('Q'),key('W'),key('E'),key('R')
+    key('R',modCtrl),key('F'),key(keyF1),key('Q'),key('W'),key('E'),key('R'),
+    key('F',modShift),key('G',modShift),key('1',modCtrl),key('1'),key('B',modShift)
 };
 unsigned modifiers(const platform::InputSnapshot& keys) {
     unsigned result=0;
@@ -68,7 +71,7 @@ bool sameControl(const EditorChord& a,const EditorChord& b) {
 std::optional<std::string> validate(const std::array<EditorChord,idx(A::Count)>& map) {
     for (std::size_t i=0;i<map.size();++i) {
         const auto& chord=map[i];
-        const bool held=i<=idx(A::Boost);
+        const bool held=i<idx(A::AddBox);
         if (held && chord.modifiers) return std::string(names[i])+": use an unmodified hold key";
         if (chord.control.kind==K::MouseButton && i>idx(A::CameraAlternate))
             return std::string(names[i])+": RMB is reserved for camera activation";
@@ -78,9 +81,9 @@ std::optional<std::string> validate(const std::array<EditorChord,idx(A::Count)>&
             if (!sameControl(chord,map[j])) continue;
             // Held movement keys may also be editing chords in the other
             // context. Camera activators themselves cannot double as commands.
-            if ((held && j<=idx(A::Boost)) ||
+            if (held ||
                 j<=idx(A::CameraAlternate) ||
-                (!held && j>idx(A::Boost) && chord.modifiers==map[j].modifiers))
+                (j>=idx(A::AddBox) && chord.modifiers==map[j].modifiers))
                 return "Conflicting bindings: "+std::string(names[j])+" / "+std::string(names[i]);
         }
     }
@@ -90,7 +93,7 @@ std::optional<std::string> validate(const std::array<EditorChord,idx(A::Count)>&
 
 EditorKeymap::EditorKeymap():chords_(defaults) {}
 bool EditorKeymap::held(EditorAction action,const platform::InputSnapshot& keys) const {
-    if (idx(action)>idx(A::Boost)) return false;
+    if (idx(action)>=idx(A::AddBox)) return false;
     // Shift is a speed modifier, not a different camera control context.
     if (modifiers(keys)&(modCtrl|modAlt|modSuper)) return false;
     return keys.isDown(chords_[idx(action)].control);

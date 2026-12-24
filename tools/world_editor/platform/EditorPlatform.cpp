@@ -227,13 +227,18 @@ NativeServices::~NativeServices() {
     if (game_) SDL_DestroyProcess(game_);
 #endif
 }
-bool NativeServices::mayClose(EditorSession& editor) {
+bool NativeServices::mayClose(EditorSession& editor,bool unsavedTake) {
 #if NOVACORE_HAS_SDL3
     if (dialogBusy()) return false;
-    if (!editor.dirty || confirm(static_cast<SDL_Window*>(window_.nativeHandle()),
-        "This map has unsaved edits. Discard them and close?","Discard")) return true;
+    if (!editor.dirty && !unsavedTake) return true;
+    const char* message=unsavedTake?
+        (editor.dirty?"Discard unsaved map and animation take edits and close?":
+                      "Discard the unsaved animation take and close?"):
+        "This map has unsaved edits. Discard them and close?";
+    if (confirm(static_cast<SDL_Window*>(window_.nativeHandle()),message,"Discard")) return true;
     editor.status="CLOSE CANCELLED";
 #else
+    (void)unsavedTake;
     (void)editor;
     return true;
 #endif

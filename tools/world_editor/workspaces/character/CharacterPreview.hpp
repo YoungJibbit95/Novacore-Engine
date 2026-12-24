@@ -1,6 +1,7 @@
 #pragma once
 #include "assets/AssetPreview.hpp"
 #include "workspaces/character/CharacterGrip.hpp"
+#include "workspaces/character/PoseTake.hpp"
 #include "novacore/assets/GltfAnimationBridge.hpp"
 #include <memory>
 #include <string>
@@ -28,6 +29,12 @@ public:
     bool chooseClip(int index,float time=0);
     bool setPlaying(bool enabled);
     bool setLoop(bool enabled);
+    [[nodiscard]] PoseTake* take();
+    [[nodiscard]] const PoseTake* take() const;
+    bool startTake();
+    bool openTake(const std::filesystem::path& project,std::string_view name);
+    bool closeTake(bool discard=false);
+    bool refreshTake();
     void advance(float dt);
     [[nodiscard]] bool active() const;
     [[nodiscard]] bool drawable() const;
@@ -53,6 +60,10 @@ public:
     [[nodiscard]] bool loop() const { return loop_; }
     int selectedJoint=-1;
     bool skeletonOverlay=false,showStage=true,autoOrbit=false;
+    bool showAnchors=false;
+    bool eyeView=false;
+    float eyeFov=74.F;
+    [[nodiscard]] render::RenderCamera3D previewCamera(unsigned,unsigned,const Rect&) const;
     float yaw=154,pitch=-10,zoom=0.76F;
     CharacterGrip grip;
 private:

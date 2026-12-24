@@ -81,7 +81,9 @@ struct EditorSession {
                 std::optional<WorldObject> after,std::string selection,std::string message);
     // Validated append batch: one history edit, stable IDs allocated only
     // for the committed objects. Existing single-object edit path retained.
-    bool appendObjects(std::vector<WorldObject> objects,std::string message);
+    enum class BatchSelection { First, All };
+    bool appendObjects(std::vector<WorldObject> objects,std::string message,
+                       BatchSelection selection=BatchSelection::First);
     void commitChanges(std::vector<ObjectDelta> changes,std::string selection,std::string message,unsigned version);
     void undo();
     void redo();
@@ -111,6 +113,7 @@ private:
     SelectionOrder order_;
     std::unordered_map<std::string,std::size_t> ranks_;
     void restoreSelection(const SelectionOrder& order);
+    void commitOrdered(std::vector<ObjectDelta> changes,SelectionOrder after,std::string message,unsigned version);
     [[nodiscard]] std::vector<ObjectDelta> translationTargets();
     bool prepareTranslation(std::vector<ObjectDelta>& group,math::Vec3 to,math::Vec3 from={});
     void commitTranslation(std::vector<ObjectDelta> group);

@@ -25,6 +25,11 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/document/MeshReplacement.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/TransformEdit.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/construction/WallTool.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/construction/PartitionGeometry.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/construction/PartitionRun.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/construction/PartitionPreview.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/PoseTake.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/PoseTakeFile.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/construction/RoomTool.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/viewport/gizmos/TransformGizmo.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/document/WorldFile.cpp"
@@ -33,6 +38,8 @@ target_sources(novacore_world_editor PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/platform/EditorPlatform.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/project/PlaytestLaunch.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/EditorContracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/tests/PartitionContracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/tests/PoseTakeContracts.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/SelectionContracts.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/tests/InputContracts.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/assets/AssetBrowser.cpp"
@@ -56,12 +63,28 @@ if(NOVACORE_EDITOR_IMGUI)
         message(FATAL_ERROR "Studio UI requires native SDL3, Vulkan and glslc")
     endif()
     include("${CMAKE_CURRENT_LIST_DIR}/ui/studio/ImGui.cmake")
+    # Keep both licenses and the upstream Git blob manifest beside the binaries.
+    set(studio_fonts "")
+    foreach(font IN ITEMS Manrope.ttf Manrope-OFL.txt Sora.ttf Sora-OFL.txt manifest.jsonl)
+        list(APPEND studio_fonts "${CMAKE_CURRENT_LIST_DIR}/studio-fonts/${font}")
+    endforeach()
+    set_property(TARGET novacore_world_editor APPEND PROPERTY LINK_DEPENDS "${studio_fonts}")
+    add_custom_command(TARGET novacore_world_editor POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:novacore_world_editor>/studio-fonts"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${studio_fonts} "$<TARGET_FILE_DIR:novacore_world_editor>/studio-fonts"
+        VERBATIM)
+    install(FILES ${studio_fonts} DESTINATION bin/studio-fonts COMPONENT Studio EXCLUDE_FROM_ALL)
+    unset(studio_fonts)
     target_sources(novacore_world_editor PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDrawData.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioTheme.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioAgent.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioAgentDialog.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/tests/StudioAgentContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioChrome.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioDockLayout.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioPanels.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioConstruction.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioMeshAudit.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioReplacement.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/ui/studio/StudioNumericField.cpp"
@@ -75,9 +98,13 @@ if(NOVACORE_EDITOR_IMGUI)
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterGripInspector.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterWorkspace.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/CharacterTimeline.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/TakeInspector.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/workspaces/character/TakeKeys.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/tests/TakeInspectorContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/workspaces/diagnostics/DiagnosticsWorkspace.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/platform/StudioEventQueue.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioUiContracts.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/tests/StudioConstructionContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/SceneHierarchyContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioLightingContracts.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/tests/StudioShadingContracts.cpp"

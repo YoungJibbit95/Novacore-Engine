@@ -13,9 +13,10 @@ namespace novacore::editor {
 // Editor-local chords extend the engine's input snapshot; no game bindings
 // or platform-specific key types leak into editor command policy.
 enum class EditorAction {
-    Camera, CameraAlternate, Forward, Backward, Left, Right, Up, Down, Boost,
+    Camera, CameraAlternate, Forward, Backward, Left, Right, Up, Down, Boost, Precision, LevelFlight,
     AddBox, Duplicate, Delete, Undo, Redo, RedoAlternate, Save, SaveAs, Open,
-    Reload, Focus, Help, SelectTool, TranslateTool, RotateTool, ScaleTool, Count
+    Reload, Focus, Help, SelectTool, TranslateTool, RotateTool, ScaleTool,
+    Overview, PlayerView, SaveView, RecallView, PreviousView, Count
 };
 
 inline constexpr unsigned keyShift=160, keyCtrl=162, keyAlt=164, keySuper=166;

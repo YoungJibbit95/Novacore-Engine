@@ -1,6 +1,7 @@
 #include "workspaces/WorkspaceTabs.hpp"
 #include "ui/studio/StudioDockLayout.hpp"
 #include "ui/studio/StudioPanels.hpp"
+#include "ui/studio/StudioTheme.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <string>
@@ -11,7 +12,7 @@ void workspaceIcon(Workspace id) {
     if (!ImGui::IsItemVisible()) return;
     const auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
     const float x=min.x+12,y=(min.y+max.y)*.5F;
-    const auto color=ImGui::GetColorU32(ImGuiCol_Text);
+    const auto color=ImGui::GetColorU32(workspaceAccent(id));
     auto* draw=ImGui::GetWindowDrawList();
     const auto* bar=ImGui::GetCurrentTabBar();
     draw->PushClipRect({bar->ScrollingRectMinX,min.y},{bar->ScrollingRectMaxX,max.y},true);
@@ -54,13 +55,26 @@ void drawWorkspaceTabs(WorkspaceState& workspace,StudioPanelState& probes,bool e
         ImGuiDir_Up,ImGui::GetFrameHeight()+8.0F,flags);
     if (visible) {
         ImGui::BeginDisabled(!enabled);
+        studioRibbon(workspace.active,0.48F);
         bool showPlan=false;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{24,5});
+        const auto font=ImGui::GetFontSize();
+        const auto width=ImGui::GetContentRegionAvail().x;
+        const bool compact=width<font*63;
+        ImGui::PushFont(studioHeading());
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{compact?19.F:24.F,5});
         if (ImGui::BeginTabBar("##workspace-tabs",ImGuiTabBarFlags_FittingPolicyScroll|ImGuiTabBarFlags_DrawSelectedOverline)) {
             for (const auto& item:supportedWorkspaces) {
                 const auto tabFlags=workspace.initialSelection&&item.id==workspace.active?
                     ImGuiTabItemFlags_SetSelected:ImGuiTabItemFlags_None;
-                const bool open=ImGui::BeginTabItem(item.label.data(),nullptr,tabFlags);
+                constexpr std::array shortNames{"World","Character","Animation","Engine","Assets"};
+                const auto* label=compact?shortNames[static_cast<std::size_t>(item.id)]:item.label.data();
+                const auto title=std::string(label)+"###workspace-"+std::string(item.key);
+                const auto accent=workspaceAccent(item.id);
+                ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline,accent);
+                ImGui::PushStyleColor(ImGuiCol_TabSelected,ImVec4{0.06F+accent.x*.18F,
+                    0.07F+accent.y*.18F,0.10F+accent.z*.18F,1});
+                const bool open=ImGui::BeginTabItem(title.c_str(),nullptr,tabFlags);
+                ImGui::PopStyleColor(2);
                 probeStudioWidget(probes,"workspace."+std::string(item.key));
                 workspaceIcon(item.id);
                 if (open) {
@@ -71,14 +85,15 @@ void drawWorkspaceTabs(WorkspaceState& workspace,StudioPanelState& probes,bool e
                     // its normal press. These fixed tabs have no close or
                     // reorder controls. Accept a move and press in one frame,
                     // still using the item's hit, popup and disabled checks.
-                    ImGui::TabBarQueueFocus(ImGui::GetCurrentTabBar(),item.label.data());
+                    ImGui::TabBarQueueFocus(ImGui::GetCurrentTabBar(),title.c_str());
                 }
             }
-            showPlan=ImGui::TabItemButton("Planned workspaces",ImGuiTabItemFlags_Trailing);
+            showPlan=ImGui::TabItemButton(compact?"Plan":"Planned workspaces",ImGuiTabItemFlags_Trailing);
             ImGui::EndTabBar();
             workspace.initialSelection=false;
         }
         ImGui::PopStyleVar();
+        ImGui::PopFont();
         if (showPlan) ImGui::OpenPopup("##planned-workspaces");
         if (ImGui::BeginPopup("##planned-workspaces")) {
             ImGui::TextDisabled("Roadmap - not available for editing");

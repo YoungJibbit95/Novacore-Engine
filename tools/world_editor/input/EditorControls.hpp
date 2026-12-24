@@ -1,6 +1,7 @@
 #pragma once
 
 #include "input/InputRouting.hpp"
+#include "viewport/EditorCamera.hpp"
 
 namespace novacore::platform { class Window; }
 namespace novacore::render { struct RenderCamera3D; }
@@ -35,6 +36,8 @@ private:
     void release(platform::Window& window,const render::RenderCamera3D& camera);
     const EditorKeymap& bindings_;
     InputRouting routing_;
+    CameraMemory views_;
+    bool rememberFlight_=false;
     bool captured_=false,help_=false;
 };
 

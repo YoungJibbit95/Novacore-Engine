@@ -14,3 +14,17 @@ Vulkan synchronization. No imgui_impl_vulkan backend or second Vulkan device.
 Only one OS window is supported. DockBuilder is internal upstream API,
 isolated in the Studio shell and pinned for this reason. ImGuizmo integration
 is a later explicit milestone after viewport and transform acceptance.
+
+## Bundled editor fonts
+
+The unmodified variable TrueType files from Google Fonts ship under the
+SIL Open Font License 1.1. The local filenames simplify packaging. The
+upstream names, source URLs, byte lengths and Git blob identities are in
+[manifest.jsonl](../../studio-fonts/manifest.jsonl). Redistribute the
+original licenses with the files.
+
+- [Manrope](../../studio-fonts/Manrope-OFL.txt) supplies the body text.
+- [Sora](../../studio-fonts/Sora-OFL.txt) supplies headings.
+
+The pinned ImGui font builder uses the fonts' default outlines. Studio does
+not require platform font registration, network access or axis overrides.

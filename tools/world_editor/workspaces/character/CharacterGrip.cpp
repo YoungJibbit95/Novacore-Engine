@@ -12,6 +12,9 @@ void CharacterGrip::discover(const AssetBrowser& browser) {
     revision_ = browser.catalogRevision();
     suspend();
     profiles_.clear();
+    firstPerson_=std::ranges::any_of(browser.records(),[](const auto& item) {
+        return std::ranges::find(item.tags,"studio_fpv")!=item.tags.end();
+    });
     working_ = {};
     error_.clear();
     libraryError_.clear();
@@ -27,6 +30,7 @@ void CharacterGrip::discover(const AssetBrowser& browser) {
     if (ec) { libraryError_ = "Cannot read weapon grip profiles: " + ec.message(); return; }
     std::ranges::sort(paths);
     for (const auto& path : paths) {
+        if (path.filename().string().starts_with("studio_fps_")!=firstPerson_) continue;
         animation::GripProfile profile;
         if (const auto error = animation::loadGripProfile(path, profile)) {
             libraryError_ = path.filename().string() + ": " + *error;
@@ -79,17 +83,28 @@ std::optional<render::RenderMesh3D> CharacterGrip::draw(const CharacterPreview& 
         if (!joint || *joint >= character.globalPose().joints.size()) return {};
         hand = character.globalPose().joints[*joint];
     }
-    const auto marker = std::ranges::find(markers_, working_.weaponSocket, &assets::GltfNodeMarker::name);
-    if (marker == markers_.end()) return {};
-    animation::Mat4 weaponMarker;
-    const auto up = marker->worldUp, forward = marker->worldForward, position = marker->worldPosition;
-    const math::Vec3 right{up.y*forward.z-up.z*forward.y,up.z*forward.x-up.x*forward.z,up.x*forward.y-up.y*forward.x};
-    weaponMarker.values = {right.x,up.x,forward.x,position.x, right.y,up.y,forward.y,position.y,
-                           right.z,up.z,forward.z,position.z, 0,0,0,1};
-    const bool corrected = working_.clip.empty() || (character.clip() >= 0 &&
-        rig.clips[static_cast<std::size_t>(character.clip())].name == working_.clip);
-    const animation::GripProfile neutral;
-    const auto pose = animation::gripAttachmentPose(hand, weaponMarker, corrected ? working_ : neutral);
+    std::optional<animation::Mat4> pose;
+    if (firstPerson_) {
+        // A ready rig stores a chest mount in model space. The gameplay
+        // attachment uses this bone, not the observer's right-hand socket.
+        animation::GripProfile rest;
+        rest.translation={-.013F,-.067F,.040F};
+        rest.rotationDegrees={4.5F,3.F,0.F};
+        pose=animation::multiply(animation::multiply(hand,animation::gripCorrection(rest)),
+                                  animation::gripCorrection(working_));
+    } else {
+        const auto marker = std::ranges::find(markers_, working_.weaponSocket, &assets::GltfNodeMarker::name);
+        if (marker == markers_.end()) return {};
+        animation::Mat4 weaponMarker;
+        const auto up = marker->worldUp, forward = marker->worldForward, position = marker->worldPosition;
+        const math::Vec3 right{up.y*forward.z-up.z*forward.y,up.z*forward.x-up.x*forward.z,up.x*forward.y-up.y*forward.x};
+        weaponMarker.values = {right.x,up.x,forward.x,position.x, right.y,up.y,forward.y,position.y,
+                               right.z,up.z,forward.z,position.z, 0,0,0,1};
+        const bool corrected = working_.clip.empty() || (character.clip() >= 0 &&
+            rig.clips[static_cast<std::size_t>(character.clip())].name == working_.clip);
+        const animation::GripProfile neutral;
+        pose = animation::gripAttachmentPose(hand, weaponMarker, corrected ? working_ : neutral);
+    }
     if (!pose) return {};
     constexpr float degrees = 180.0F/std::numbers::pi_v<float>;
     const auto& m = *pose;

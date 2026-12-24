@@ -33,6 +33,7 @@ private:
     animation::GripProfile working_;
     render::MeshResourceHandle handle_;
     std::size_t revision_ = 0, selected_ = 0;
+    bool firstPerson_ = false;
     bool attempted_ = false, dirty_ = false;
     std::string error_, libraryError_;
 };

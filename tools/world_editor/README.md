@@ -235,6 +235,15 @@ and root:
 
     novacore_world_editor --studio-ui --project-root . --asset-manifest configs/assets/nemisis_assets.json
 
+Use the four-square and three-line buttons beside **In map** to switch
+between thumbnail tiles and the compact list. The initial view adapts to
+available height. An explicit choice lasts for the Studio session across
+both browsers. The drawer uses the catalog's optional `.thumbnails` atlas
+and shows a placeholder when no tile exists. Hover for the full ID. Search
+and filters apply to both views. **Clear filters** restores an empty search.
+Small docks separate Assets and Details. Only the World drawer starts a
+drag into the map. Content Browser uses **Place in World**.
+
 Open Content Browser from the workspace strip or pass `--workspace content`.
 The World workspace also retains its Asset Browser drawer. Filter by asset ID,
 type or tag. Search terms may be entered in any order and are matched across the asset ID, cooked path, type, category and tags. Selecting a record reveals its paths, tags and dependencies.

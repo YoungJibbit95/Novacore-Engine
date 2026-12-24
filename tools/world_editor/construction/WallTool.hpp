@@ -1,6 +1,7 @@
 #pragma once
 #include "novacore/world/WorldDocument.hpp"
 #include "construction/RoomTool.hpp"
+#include "construction/PartitionRun.hpp"
 #include <optional>
 
 namespace novacore::render { struct RenderFrameInfo; }
@@ -11,8 +12,11 @@ struct WallSettings {
     RoomOptions roomOptions;
     float height=3.0F,thickness=0.25F;
     std::optional<math::Vec3> start,hover;
-    void cancel() { start.reset(); hover.reset(); }
-    void leave() { cancel(); active=false; }
+    std::optional<PartitionRun> run;
+    std::string runTexture;
+    float runTiling=1;
+    void cancel() { start.reset(); hover.reset(); if (run) run->clearPath(); }
+    void leave() { cancel(); run.reset(); runTexture.clear(); runTiling=1; active=false; }
 };
 struct WallSegment {
     math::Vec3 center,halfExtents,end;

@@ -1,4 +1,5 @@
 #include "ui/studio/StudioUi.hpp"
+#include "ui/studio/StudioAgent.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
 #include "ui/studio/StudioChrome.hpp"
 #include "assets/AssetBrowser.hpp"
@@ -37,6 +38,7 @@ struct StudioUi::Impl {
     bool discardedPoseInput=false,poseMouseReady=false;
     Rect poseRegion{};
     unsigned poseWidth=0,poseHeight=0;
+    AgentDialog agent;
     AssetBrowserState assets;
     std::string layoutPath;
     ~Impl() {
@@ -138,7 +140,9 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         p.workspace.active=Workspace::World;
         p.workspace.initialSelection=true;
     }
-    drawStudioHeader(e,keys,p.workspace.active,browser,preview,p.panels,accept&&!placingDrag,mapEditing);
+    const bool agentRequested=drawStudioHeader(e,keys,p.workspace.active,browser,preview,p.panels,accept&&!placingDrag,mapEditing);
+    drawAgentDialog(p.agent,agentRequested,e,browser,p.workspace.active,options,renderer,p.assets.selected,
+        p.panels,accept&&!placingDrag,mapEditing);
     drawWorkspaceTabs(p.workspace,p.panels,accept&&!placingDrag);
     frame.workspace=p.workspace.active;
     frame.workspaceChanged=previousWorkspace!=frame.workspace;
@@ -214,7 +218,9 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     frame.framePlayerStartRequested=p.panels.framePlayerStartRequested&&frame.workspace==Workspace::World;
     p.panels.framePlayerStartRequested=false;
     frame.frameSelectionRequested=p.panels.frameSelectionRequested && frame.workspace==Workspace::World;
-    p.panels.frameSelectionRequested=false;
+    // A Content jump first requests World. Frame exactly once after its
+    // real viewport has replaced the catalog preview on the following frame.
+    p.panels.frameSelectionRequested=p.returnToWorld && p.panels.frameSelectionRequested;
     // Unlike WantCaptureMouse, this allows the source row to retain its
     // active ID while the pointer is over the transparent central dock node.
     // Floating/overlapping windows and popups remain invalid drop targets.

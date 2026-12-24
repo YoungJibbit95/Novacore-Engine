@@ -24,6 +24,14 @@ struct AssetBrowserState {
     bool inMap=false;
     std::uint64_t mapVersionUsed=0;
     bool details=false;
+    // Cached IDs only. Never retain object pointers across history edits.
+    std::string activeMesh,activeTexture;
+    std::uint64_t linkVersion{},linkSelection{};
+    bool linksInitialized=false;
+    enum class View { Adaptive, Tiles, List };
+    View view=View::Adaptive;
+    bool resetScroll=false;
+    int previousColumns=0;
     std::string replacementTarget,replacementError;
     std::uint64_t selectionUsed{},generationUsed{},editUsed{};
     std::size_t replaceable{};

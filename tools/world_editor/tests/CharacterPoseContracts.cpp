@@ -52,6 +52,24 @@ int characterPoseTest(const std::filesystem::path& project,const std::filesystem
     preview.endJointDrag(true);
     if (preview.deformationHash()!=editedHash||!preview.bindPose()||preview.deformationHash()!=bindHash)
         { std::cerr<<"Cancel or bind pose restoration failed\n"; return 9; }
+    // The authoring path must reach the same live dynamic mesh. Use the
+    // sampled take as baseline because quaternion normalization is allowed.
+    if (!preview.startTake() || !preview.take()->seek(30) || !preview.refreshTake()) return 11;
+    const auto anchor=screen();
+    const auto baseline=preview.deformationHash();
+    if (!anchor || !baseline || !preview.beginJointDrag(*anchor,5,width,height,viewport) ||
+        !preview.dragJointTo(target)) return 12;
+    preview.endJointDrag(false);
+    auto* take=preview.take();
+    const auto bone=static_cast<animation::JointIndex>(index);
+    if (!take->at(bone,30) || preview.deformationHash()==baseline || preview.closeTake()) return 13;
+    if (!take->undo() || !preview.refreshTake() || preview.deformationHash()!=baseline ||
+        take->canUndo() || !take->redo() || !preview.refreshTake()) return 14;
+    submit();
+    if (!take->seek(0) || !preview.refreshTake() || !preview.setPlaying(true)) return 15;
+    preview.advance(1.0F/30.0F);
+    if (!preview.playing() || take->frame()!=1 || !preview.closeTake(true) ||
+        preview.deformationHash()!=bindHash) return 16;
     submit();
     const auto uploads=renderer.meshResourceStats().dynamicVertexUpdateSuccessCount;
     if (!uploads||!renderer.backendFrameStats().worldMeshVisibility.indexedDraws) return 10;

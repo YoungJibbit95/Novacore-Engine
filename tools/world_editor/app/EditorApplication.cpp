@@ -104,7 +104,12 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         }
         if (window.shouldClose()) {
             controls.suspend(window,editor,camera);
-            if (services.mayClose(editor)) break;
+            bool unsavedTake=false;
+#if NOVACORE_EDITOR_IMGUI
+            character.endJointDrag(true);
+            unsavedTake=character.take() && character.take()->dirty();
+#endif
+            if (services.mayClose(editor,unsavedTake)) break;
             window.cancelCloseRequest();
         }
 #if NOVACORE_EDITOR_IMGUI

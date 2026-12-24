@@ -1,4 +1,5 @@
 #include "ui/studio/StudioPanels.hpp"
+#include "ui/studio/StudioConstruction.hpp"
 #include "ui/studio/StudioNumericField.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
 #include "ui/studio/StudioMeshAudit.hpp"
@@ -139,7 +140,8 @@ void surfaceControls(EditorSession& e,const AssetBrowser& browser,WorldMeshResou
 void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const AssetBrowser* browser,WorldMeshResources* resources,AssetBrowserState* browserState) {
     if (ImGui::Begin("Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
-        if (const auto* object=e.object()) {
+        if (e.wall.active && e.wall.run) drawConstructionInspector(e,state);
+        else if (const auto* object=e.object()) {
             ImGui::PushID(object->id.c_str());
             if (e.selectionOrder().size()>1) {
                 ImGui::Text("%zu selected  /  Active object",e.selectionOrder().size());
@@ -233,15 +235,20 @@ void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,b
         ImGui::EndDisabled();
         ImGui::Separator();
         ImGui::TextColored({0.58F,0.80F,0.68F,1},"%s",e.status.c_str());
-        if (e.wall.active) {
+        if (e.wall.run) {
+            ImGui::TextWrapped("Draft only. Click endpoints on the workplane. Place in Inspector to save the geometry. Esc cancels.");
+        } else if (e.wall.active) {
             ImGui::TextWrapped("%s",e.wall.room?
                 "Click opposite exterior corners on grid. Room has a floor and actual wall segments. Door on min-Z side. Esc exits.":
                 "Click start and end on grid. Dominant axis locks the wall. Esc exits. Height/thickness in Construction menu.");
             ImGui::TextDisabled("%.2f m high | %.2f m thick",e.wall.height,e.wall.thickness);
         }
         const auto hold=keys.label(A::Camera)+" / "+keys.label(A::CameraAlternate);
-        ImGui::TextWrapped("%s",navigating?("Camera mode - release "+hold+" to edit").c_str():
-            ("Hold "+hold+" in viewport to fly. "+keys.label(A::Focus)+" focuses selection.").c_str());
+        if (navigating) {
+            ImGui::TextWrapped("Release %s to edit. Hold %s for speed, %s for precision or %s to fly level.",
+                hold.c_str(),keys.label(A::Boost).c_str(),keys.label(A::Precision).c_str(),keys.label(A::LevelFlight).c_str());
+        } else ImGui::TextWrapped("Hold %s to fly. %s frames selection. %s shows the map. %s returns to the previous view.",
+            hold.c_str(),keys.label(A::Focus).c_str(),keys.label(A::Overview).c_str(),keys.label(A::PreviousView).c_str());
     }
     ImGui::End();
 }
@@ -250,6 +257,14 @@ void shortcuts(const EditorKeymap& keys,StudioPanelState& state) {
     ImGui::SetNextWindowSize({440,460},ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Keyboard Shortcuts",&state.help,ImGuiWindowFlags_NoDocking)) {
         ImGui::TextWrapped("Camera and editing modes are separate. Escape cancels the current edit.");
+        ImGui::SeparatorText("Viewport navigation");
+        ImGui::TextWrapped("Hold %s or %s and move the mouse to look. %s slows flight and aiming. %s keeps travel level.",
+            keys.label(A::Camera).c_str(),keys.label(A::CameraAlternate).c_str(),
+            keys.label(A::Precision).c_str(),keys.label(A::LevelFlight).c_str());
+        ImGui::TextWrapped("Release camera over the view. %s frames the selection, %s the map and %s the player start.",
+            keys.label(A::Focus).c_str(),keys.label(A::Overview).c_str(),keys.label(A::PlayerView).c_str());
+        ImGui::TextWrapped("%s stores one view until the document changes. %s recalls it. %s swaps the last two views.",
+            keys.label(A::SaveView).c_str(),keys.label(A::RecallView).c_str(),keys.label(A::PreviousView).c_str());
         ImGui::Separator();
         if (ImGui::BeginTable("##bindings",2,ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg)) {
             for (std::size_t i=0;i<static_cast<std::size_t>(A::Count);++i) {
@@ -322,10 +337,11 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
     const bool constructionMenu=ImGui::BeginMenu("Construction");
     if (!constructionMenu) probeStudioWidget(state,"construction-menu");
     if (constructionMenu) {
-        if (ImGui::MenuItem("Draw wall",nullptr,e.wall.active&&!e.wall.room)) {
-            if (e.wall.active&&!e.wall.room) e.wall.leave();
+        const bool simple=e.wall.active&&!e.wall.room&&!e.wall.run;
+        if (ImGui::MenuItem("Draw wall",nullptr,simple)) {
+            if (simple) e.wall.leave();
             else {
-                e.pendingMesh.reset(); e.wall.cancel(); e.wall.active=true; e.wall.room=false;
+                e.pendingMesh.reset(); e.wall.leave(); e.wall.active=true; e.wall.room=false;
                 e.status="WALL TOOL / CLICK START ON GRID";
             }
         }
@@ -333,37 +349,41 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         if (ImGui::MenuItem("Draw rectangular room",nullptr,e.wall.active&&e.wall.room)) {
             if (e.wall.active&&e.wall.room) e.wall.leave();
             else {
-                e.pendingMesh.reset(); e.wall.cancel(); e.wall.active=true; e.wall.room=true;
+                e.pendingMesh.reset(); e.wall.leave(); e.wall.active=true; e.wall.room=true;
                 e.status="ROOM TOOL / CLICK FIRST EXTERIOR CORNER";
             }
         }
         probeStudioWidget(state,"construction-room");
-        ImGui::TextDisabled("Axis-aligned, blocking geometry");
-        ImGui::SetNextItemWidth(145);
-        ImGui::SliderFloat("Height (m)",&e.wall.height,0.5F,12.0F,"%.2f");
-        probeStudioWidget(state,"construction-height");
-        ImGui::SetNextItemWidth(145);
-        ImGui::SliderFloat("Thickness (m)",&e.wall.thickness,0.05F,1.0F,"%.2f");
-        probeStudioWidget(state,"construction-thickness");
-        if (e.wall.room) {
-            auto& room=e.wall.roomOptions;
-            ImGui::Checkbox("Doorway on min-Z wall",&room.doorway);
-            ImGui::Checkbox("Ceiling",&room.ceiling);
+        drawConstructionMenu(e,state);
+        if (!e.wall.run) {
+            ImGui::TextDisabled("Axis-aligned, blocking geometry");
             ImGui::SetNextItemWidth(145);
-            ImGui::SliderFloat("Floor thickness (m)",&room.floorThickness,0.05F,1.0F,"%.2f");
-            if (room.doorway) {
+            ImGui::SliderFloat("Height (m)",&e.wall.height,0.5F,12.0F,"%.2f");
+            probeStudioWidget(state,"construction-height");
+            ImGui::SetNextItemWidth(145);
+            ImGui::SliderFloat("Thickness (m)",&e.wall.thickness,0.05F,1.0F,"%.2f");
+            probeStudioWidget(state,"construction-thickness");
+            if (e.wall.room) {
+                auto& room=e.wall.roomOptions;
+                ImGui::Checkbox("Doorway on min-Z wall",&room.doorway);
+                ImGui::Checkbox("Ceiling",&room.ceiling);
                 ImGui::SetNextItemWidth(145);
-                ImGui::SliderFloat("Door width (m)",&room.doorWidth,0.9F,3.0F,"%.2f");
-                ImGui::SetNextItemWidth(145);
-                ImGui::SliderFloat("Door height (m)",&room.doorHeight,1.9F,4.0F,"%.2f");
+                ImGui::SliderFloat("Floor thickness (m)",&room.floorThickness,0.05F,1.0F,"%.2f");
+                if (room.doorway) {
+                    ImGui::SetNextItemWidth(145);
+                    ImGui::SliderFloat("Door width (m)",&room.doorWidth,0.9F,3.0F,"%.2f");
+                    ImGui::SetNextItemWidth(145);
+                    ImGui::SliderFloat("Door height (m)",&room.doorHeight,1.9F,4.0F,"%.2f");
+                }
             }
+            ImGui::TextDisabled("Grid: %.3f m",e.placement.gridStep);
         }
         if (ImGui::MenuItem("Cancel construction",nullptr,false,e.wall.active)) e.wall.leave();
-        ImGui::TextDisabled("Grid: %.3f m",e.placement.gridStep);
         ImGui::EndMenu();
     }
     if (e.wall.active) {
-        if (e.wall.room) {
+        if (e.wall.run) drawConstructionReadout(e);
+        else if (e.wall.room) {
             const auto geometry=e.wall.start&&e.wall.hover?roomGeometry(*e.wall.start,*e.wall.hover,e.wall.height,e.wall.thickness,e.wall.roomOptions):std::nullopt;
             if (geometry) ImGui::TextDisabled("Room %.2f x %.2f m / %zu boxes",geometry->width,geometry->depth,geometry->count);
             else ImGui::TextDisabled("%s",e.wall.start?"Room: opposite corner":"Room: start");

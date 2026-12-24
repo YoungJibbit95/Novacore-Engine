@@ -38,6 +38,7 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     const platform::InputSnapshot& keys,const Layout& layout,
     bool available,unsigned shownWidth,unsigned shownHeight,float dt,EditorUiCapture ui,
     const WorldMeshResources* meshes) {
+    views_.sync(e.documentGeneration);
     if (captured_&&!n.relative) { routing_.stop(); release(window,camera); }
     const bool valid=available&&!ui.keyboardBlocked&&n.focused&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight&&
                      shownWidth==n.pixelWidth&&shownHeight==n.pixelHeight;
@@ -52,7 +53,8 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (!available||!n.focused) e.wall.cancel();
     if (e.wall.active&&valid&&!ui.pointerBlocked&&!help_&&!captured_&&!n.relative&&
         !bindings_.cameraTriggerDown(keys)&&layout.viewport().contains(mx,my))
-        e.wall.hover=meshPlacementOnGrid(shownCamera,shownWidth,shownHeight,mx,my,0,e.placement.gridStep);
+        e.wall.hover=e.wall.run?runGridPoint(*e.wall.run,shownCamera,shownWidth,shownHeight,mx,my):
+            meshPlacementOnGrid(shownCamera,shownWidth,shownHeight,mx,my,0,e.placement.gridStep);
     if (intent.dragCancel) e.finishDrag(true);
     if (intent.cancelNumeric) e.numericRow.reset();
     if (intent.endCamera || !valid) release(window,camera);
@@ -62,12 +64,20 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
             routing_.stop(); release(window,camera); return;
         }
         if (window.setRelativeMouseMode(true)) {
-            captured_=true; reportCapture(true,camera);
+            captured_=true; rememberFlight_=true; reportCapture(true,camera);
         } else { routing_.stop(); e.status="CAMERA CAPTURE FAILED - RELEASE AND RETRY"; }
         return; // discard pre-capture mouse delta
     }
     if (intent.camera) {
-        if (captured_) moveCamera(camera,bindings_,keys,dt);
+        if (captured_) {
+            const auto before=camera;
+            moveCamera(camera,bindings_,keys,dt);
+            if (rememberFlight_ && ((camera.position-before.position).lengthSquared()>0 ||
+                camera.yawDegrees!=before.yawDegrees || camera.pitchDegrees!=before.pitchDegrees)) {
+                views_.previous=before;
+                rememberFlight_=false;
+            }
+        }
         return;
     }
     // A platform capture-release failure must not turn a relative pointer
@@ -111,12 +121,40 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     if (intent.action==EditorAction::Help) {
         help_=!help_;
         e.status=help_?"SHORTCUTS - ESC TO CLOSE":"EDIT MODE";
-    } else if (intent.action==EditorAction::Focus) {
-        if (const auto* object=e.object()) {
-            const auto region=layout.viewport();
+    } else if (intent.action==EditorAction::SaveView) {
+        views_.bookmark=camera;
+        e.status="VIEW STORED / "+bindings_.label(EditorAction::RecallView)+" TO RETURN";
+    } else if (intent.action==EditorAction::RecallView) {
+        e.status=views_.recall(camera)?"VIEW RECALLED":"STORE A VIEW WITH "+bindings_.label(EditorAction::SaveView);
+    } else if (intent.action==EditorAction::PreviousView) {
+        e.status=views_.back(camera)?"SWAPPED CAMERA VIEWS":"NO PREVIOUS VIEW";
+    } else if (intent.action==EditorAction::PlayerView) {
+        const auto before=camera;
+        if (framePlayerStart(camera,e.doc)) {
+            views_.previous=before;
+            e.status="PLAYER START";
+        } else e.status="NO VISIBLE PLAYER START";
+    } else if (intent.action==EditorAction::Overview || intent.action==EditorAction::Focus) {
+        const bool all=intent.action==EditorAction::Overview;
+        const auto region=layout.viewport();
+        const auto before=camera;
+        if (!all && e.selectionOrder().size()==1) {
+            const auto* object=e.object();
+            if (!object) { e.status="SELECT AN OBJECT TO FOCUS"; return; }
             focusCamera(camera,*object,shownWidth,shownHeight,meshes?meshes->localBounds(*object):nullptr,&region);
-            e.status="FOCUSED SELECTION";
-        } else e.status="SELECT AN OBJECT TO FOCUS";
+        } else {
+            ViewExtent extent;
+            for (const auto& object:e.doc.objects) {
+                if (!all && !e.selectionRank(object.id)) continue;
+                extent.include(object,meshes?meshes->localBounds(object):nullptr);
+            }
+            if (!extent.frame(camera,shownWidth,shownHeight,region,all)) {
+                e.status=all?"NOTHING TO FRAME":"SELECT AN OBJECT TO FOCUS";
+                return;
+            }
+        }
+        views_.previous=before;
+        e.status=all?"MAP OVERVIEW":"FOCUSED SELECTION";
     } else if (intent.action) {
         (void)executeDocumentCommand(e,*intent.action);
     }

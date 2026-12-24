@@ -24,6 +24,7 @@
 
 namespace novacore::editor {
 
+bool studioAgentContract();
 bool studioShadingContract();
 bool studioShadingMenuContract();
 bool studioRenderBarContract();
@@ -31,6 +32,8 @@ bool studioLightingPreviewContract();
 bool studioLightingButtonsContract();
 bool sceneHierarchyFilterContract();
 bool sceneHierarchyInteractionContract();
+bool studioConstructionContract();
+bool takeInspectorContract();
 void writeStudioTriangleFixture(const std::filesystem::path& file);
 void writeStudioSurfaceFixture(const std::filesystem::path& root);
 
@@ -234,7 +237,7 @@ bool assetInspectorContract() {
         fs::path root;
         ~Fixture(){
             std::error_code e;
-            for (const auto* file:{"catalog.json","spare.glb","surface.png"}) fs::remove(root/file,e);
+            for (const auto* file:{"catalog.json","catalog.thumbnails","spare.glb","surface.png"}) fs::remove(root/file,e);
             fs::remove(root,e);
         }
     } fixture{root};
@@ -242,6 +245,7 @@ bool assetInspectorContract() {
         {"id":"crate","kind":"mesh","cooked":"crate.glb","dependencies":["paint"]},
         {"id":"paint","kind":"material","source":"paint.json","tags":["surface","category:Surfaces/Paint"],"estimated_bytes":128}
     ]})";
+    std::ofstream(root/"catalog.thumbnails",std::ios::binary)<<"NCTH1\npaint\n"<<std::string(40*40*3,'a');
     AssetBrowser browser;
     if (browser.load("catalog.json",root)) return false;
 
@@ -301,6 +305,32 @@ bool assetInspectorContract() {
     };
     io.DisplaySize={1280,800};
     frame();frame();
+    // Exercise both representations and prove the texture comes from the
+    // real catalog atlas. No platform backend or clipboard access required.
+    dock={940,490}; frame();frame();
+    if (!click("asset-tiles")) return false;
+    const auto crate=widget("asset.crate"),paint=widget("asset.paint");
+    if (!crate||!paint||crate->h<80||paint->x<=crate->x||paint->y!=crate->y) return false;
+    bool atlasUsed=false;
+    for (const auto* list:ImGui::GetDrawData()->CmdLists)
+        for (const auto& cmd:list->CmdBuffer)
+            atlasUsed|=cmd.GetTexID()==studioThumbnailTextureId&&cmd.ElemCount>0;
+    if (!atlasUsed||!click("asset.paint")||state.selected!="paint") return false;
+    io.AddMousePosEvent(crate->x+20,crate->y+20); frame();
+    io.AddMouseButtonEvent(0,true);frame();
+    io.AddMousePosEvent(crate->x+40,crate->y+20);frame();
+    if (!gesture.previewAllowed()||state.selected!="crate") return false;
+    io.AddKeyEvent(ImGuiKey_Escape,true);frame();
+    io.AddKeyEvent(ImGuiKey_Escape,false);frame();
+    io.AddMouseButtonEvent(0,false);frame();frame();
+    if (!click("asset-rows")||!widget("asset.crate")||widget("asset.crate")->h>=80||
+        !click("asset-search")) return false;
+    io.AddInputCharactersUTF8("unfindable");frame();frame();
+    if (!state.matches.empty()||!click("asset-reset-empty")) return false;
+    frame();
+    if (state.matches.size()!=2) return false;
+    state.view=AssetBrowserState::View::Adaptive;
+    dock={728,172}; frame();frame();
     const auto pick=[&](std::string_view menu,std::string_view row) {
         if (!click(menu)) return false;
         frame();
@@ -382,6 +412,28 @@ bool assetInspectorContract() {
     editor.select("a");
     panels.search[0]='x';
     frame();frame();
+    // Resolve the map selection even when the catalog is filtered to zero.
+    // The dependency "wood" has no direct map occurrence.
+    // A one-letter query can also match the indexed file path or category.
+    constexpr char missing[]="__absent_mesh_4f920__";
+    std::copy_n(missing,sizeof(missing),state.search.begin());
+    frame();frame();
+    if (!state.matches.empty() || !click("asset-from-map") || state.search[0] ||
+        state.selected!="bench" || state.matches.size()!=3 || !widget("asset.bench")) return false;
+    frame();frame();
+    if (!click("asset-focus-map") || !placed || editor.selected!="b" || panels.search[0] ||
+        !panels.revealActiveMesh || !panels.frameSelectionRequested || preview.active()) return false;
+    panels.frameSelectionRequested=false;
+    catalogWorkspace=false;
+    frame();frame();
+    if (!click("asset-focus-map") || placed || editor.selected!="a" ||
+        !panels.frameSelectionRequested || editor.dirty || !editor.history.empty()) return false;
+    panels.frameSelectionRequested=false;
+    frame();frame();
+    if (!click("asset.wood") || widget("asset-focus-map")) return false;
+    catalogWorkspace=true;
+    panels.search[0]='x';
+    frame();frame();
     if (!click("asset-in-map") || state.matches.size()!=2 || widget("asset.spare") ||
         !widget("asset.wood") || !click("asset.bench")) return false;
     if (!click("select-instances.bench") || !placed || panels.search[0] || !panels.revealActiveMesh ||
@@ -460,7 +512,24 @@ bool assetInspectorContract() {
     if (!click("asset-preview") || !preview.surfaceSample() || editor.dirty ||
         !click("asset-apply-texture") || preview.active() || editor.cursor!=1 ||
         editor.doc.objects[0].textureAssetId!="oak" || !editor.doc.objects[1].textureAssetId.empty()) return false;
+    frame();frame();
+    if (state.activeMesh!="bench" || state.activeTexture!="oak" ||
+        !click("asset-focus-map") || editor.selectionOrder()!=SelectionOrder{"a"} ||
+        !panels.frameSelectionRequested || editor.history.size()!=1) return false;
+    panels.frameSelectionRequested=false;
     editor.undo();
+    {
+        std::ofstream many(root/"catalog.json");
+        many<<R"({"assets":[)";
+        for (int i=0;i<1200;++i)
+            many<<(i?",":"")<<R"({"id":"item_)"<<i<<R"(","kind":"material"})";
+        many<<"]}";
+    }
+    if (browser.load("catalog.json",root)||!revealStudioAsset(browser,state,"item_1199")) return false;
+    state.view=AssetBrowserState::View::Tiles;
+    dock={900,440};frame();frame();frame();
+    const auto visible=std::ranges::count_if(panels.probes,[](const auto& probe){return probe.id.starts_with("asset.");});
+    if (state.matches.size()!=1200 || visible<1 || visible>40 || !widget("asset.item_1199")) return false;
     return !editor.dirty && editor.selectionOrder()==SelectionOrder{"b","a"} && editor.object()->textureAssetId.empty();
 }
 }
@@ -569,6 +638,14 @@ int studioUiTest() {
         std::cerr<<"Workspace tab lost a same-frame pointer press or accepted a disabled press\n";
         return 11;
     }
+    if (!studioConstructionContract()) {
+        std::cerr<<"Partition Inspector lost cancellation, placement or collision selection\n";
+        return 36;
+    }
+    if (!takeInspectorContract()) {
+        std::cerr<<"Joint key inspector failed scrub, edit or undo contract\n";
+        return 37;
+    }
     if (!toolbarHistoryContract()) {
         std::cerr<<"Workspace toolbar lost document history or accepted an unavailable command\n";
         return 12;
@@ -588,6 +665,10 @@ int studioUiTest() {
     if (!studioLightingButtonsContract()) {
         std::cerr << "World lighting controls lost preview state or did not fit the render toolbar\n";
         return 23;
+    }
+    if (!studioAgentContract()) {
+        std::cerr<<"Codex dialog, context or local move contract failed\n";
+        return 57;
     }
     if (!assetInspectorContract()) {
         std::cerr<<"Asset browser selection, dependency navigation or dock sizing failed\n";

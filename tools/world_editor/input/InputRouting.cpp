@@ -65,7 +65,13 @@ InputIntent InputRouting::update(const EditorKeymap& bindings,
     }
     if (escape) { intent.deselect=true; return intent; }
     if (click) { intent.click=true; return intent; }
-    if (!c.leftDown) intent.action=bindings.command(keys);
+    if (!c.leftDown) {
+        intent.action=bindings.command(keys);
+        // A number typed over an inspector or popup must never jump the view.
+        // Focus keeps its existing hierarchy shortcut.
+        if (!c.pointerInViewport && intent.action && *intent.action>=EditorAction::Overview)
+            intent.action.reset();
+    }
     return intent;
 }
 void InputRouting::stop() {
