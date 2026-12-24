@@ -17,7 +17,9 @@ struct CharacterPreview::Session {
     struct Drag {
         std::size_t joint;
         math::Vec2 start;
-        math::Vec3 original;
+        animation::Transform original;
+        PoseLimits limits;
+        math::Quat reference;
         math::Vec3 localPerPixelX,localPerPixelY;
         bool hadWorkingPose;
     };
@@ -121,12 +123,18 @@ bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned
     if (!nearest) return false;
     // Exported rigs can place several control and deform bones at the same point.
     // Preserve a deliberate hierarchy selection; otherwise grab the skinned bone.
+    const auto& rig=session_->asset.skeleton;
+    const bool humanoid=humanoidRig(rig);
+    const auto priority=[&](int joint) {
+        const auto limit=poseLimits(rig.joints[joint].name,humanoid);
+        return (limit.fixed()?0:2)+(session_->directlyWeighted[joint]?1:0);
+    };
     const auto anchor=*nearest;
     for (const auto& handle:handles) {
         const math::Vec2 delta{handle.pixel.x-anchor.pixel.x,handle.pixel.y-anchor.pixel.y};
         if (delta.lengthSquared()>0.25F||std::abs(handle.depth-anchor.depth)>anchor.depth*0.0001F) continue;
         if (handle.joint==selectedJoint) { nearest=&handle; break; }
-        if (session_->directlyWeighted[handle.joint]&&!session_->directlyWeighted[nearest->joint]) nearest=&handle;
+        if (priority(handle.joint)>priority(nearest->joint)) nearest=&handle;
     }
     selectedJoint=nearest->joint;
     if (take() && playing_ && !setPlaying(false)) return false;
@@ -139,16 +147,22 @@ bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned
     const auto x=parentDirection(transform,rays.right*(2*nearest->depth/width));
     const auto y=parentDirection(transform,rays.down*(2*nearest->depth/height));
     if (!x||!y) { error_="Joint parent has a singular transform"; return false; }
-    session_->drag=Session::Drag{i,cursor,localPose().joints[i].translation,*x,*y,session_->pose.has_value()};
+    const auto limits=poseLimits(rig.joints[i].name,humanoid);
+    if (limits.fixed()) {
+        error_="This helper follows the skeleton. Select a deform bone to rotate.";
+        return false;
+    }
+    const auto& source=take()?take()->reference(static_cast<animation::JointIndex>(i)):session_->runtime.localPose().joints[i];
+    session_->drag=Session::Drag{i,cursor,localPose().joints[i],limits,source.rotation,*x,*y,session_->pose.has_value()};
     return true;
 }
-bool CharacterPreview::applyJointTranslation(std::size_t joint,math::Vec3 translation) {
-    if (!animation::isFinite(translation)) return false;
+bool CharacterPreview::applyJointTransform(std::size_t joint,animation::Transform transform) {
+    if (!animation::isFinite(transform)) return false;
     if (!session_->pose) session_->pose=Session::WorkingPose{session_->runtime.localPose(),session_->runtime.globalPose()};
     auto& pose=*session_->pose;
-    auto& value=pose.local.joints[joint].translation;
+    auto& value=pose.local.joints[joint];
     const auto previous=value;
-    value=translation;
+    value=transform;
     if (!session_->runtime.evaluatePose(pose.local,pose.global)) {
         value=previous;
         error_="Cannot evaluate the joint pose";
@@ -159,10 +173,21 @@ bool CharacterPreview::applyJointTranslation(std::size_t joint,math::Vec3 transl
 bool CharacterPreview::dragJointTo(math::Vec2 cursor) {
     if (!draggingJoint()) return false;
     const auto& drag=*session_->drag;
-    const auto next=drag.original+drag.localPerPixelX*(cursor.x-drag.start.x)+drag.localPerPixelY*(cursor.y-drag.start.y);
-    const auto current=localPose().joints[drag.joint].translation;
-    if (next.x==current.x&&next.y==current.y&&next.z==current.z) return true;
-    return applyJointTranslation(drag.joint,next);
+    const float dx=cursor.x-drag.start.x,dy=cursor.y-drag.start.y;
+    if (!std::isfinite(dx) || !std::isfinite(dy)) return false;
+    auto next=drag.original;
+    if (drag.limits.locked) {
+        // Relative to the gesture start; repeated drags share the same clip
+        // reference, so they cannot walk the wrist past a stop.
+        auto angles=PoseLimits::angles(drag.reference,next.rotation);
+        angles.x-=dy*.3F;
+        angles.z-=dx*.3F;
+        if (dx!=0 || dy!=0) next.rotation=drag.limits.rotate(drag.reference,angles);
+    } else next.translation=next.translation+drag.localPerPixelX*dx+drag.localPerPixelY*dy;
+    const auto& current=localPose().joints[drag.joint];
+    if ((next.translation-current.translation).lengthSquared()==0 &&
+        (PoseLimits::angles(current.rotation,next.rotation)).lengthSquared()<1.e-8F) return true;
+    return applyJointTransform(drag.joint,next);
 }
 void CharacterPreview::endJointDrag(bool cancel) {
     if (!draggingJoint()) return;
@@ -170,7 +195,8 @@ void CharacterPreview::endJointDrag(bool cancel) {
     session_->drag.reset();
     if (!cancel && take() && session_->pose) {
         const auto local=session_->pose->local.joints[drag.joint];
-        if ((local.translation-drag.original).lengthSquared()>0) {
+        if ((local.translation-drag.original.translation).lengthSquared()>0 ||
+            PoseLimits::angles(drag.original.rotation,local.rotation).lengthSquared()>1.e-8F) {
             // Mouse motion changes only the working pose. One mouse release
             // publishes one undoable key, or restores the previous sample.
             if (!poseReady_ || !take()->key(static_cast<animation::JointIndex>(drag.joint),local))
@@ -179,7 +205,7 @@ void CharacterPreview::endJointDrag(bool cancel) {
         return;
     }
     if (!cancel||!session_->pose) return;
-    if (drag.hadWorkingPose) (void)applyJointTranslation(drag.joint,drag.original);
+    if (drag.hadWorkingPose) (void)applyJointTransform(drag.joint,drag.original);
     else {
         session_->pose.reset();
         (void)updateMesh();
@@ -245,10 +271,10 @@ bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
         render::MeshResourceUsage::DynamicVertices);
     if (!next->handle.isValid()) { error_="Renderer rejected character resource"; return false; }
     close(); session_=std::move(next); bounds_=*bounds; id_=id; poseReady_=true; yaw=154; pitch=-10; zoom=0.76F;
-    eyeView=false;
+    hasEye=false; resetCamera();
     const auto* record=browser.find(id);
     if (record && std::ranges::find(record->tags,"studio_fpv")!=record->tags.end()) {
-        eyeView=true;
+        hasEye=eyeView=true;
         // Look down towards the hands until the user chooses the level sight line.
         pitch=-21.F;
         autoOrbit=false;
@@ -336,14 +362,14 @@ PoseTake* CharacterPreview::take() { return session_?session_->take.get():nullpt
 const PoseTake* CharacterPreview::take() const { return session_?session_->take.get():nullptr; }
 bool CharacterPreview::startTake() {
     if (!drawable() || draggingJoint() || take()) return false;
-    auto next=std::make_unique<PoseTake>(session_->asset.skeleton);
-    if (!next->capture(localPose())) { error_=next->message(); return false; }
+    auto next=std::make_unique<PoseTake>(session_->asset.skeleton,session_->asset.clips);
+    if (!next->capture(localPose(),clip_,time_)) { error_=next->message(); return false; }
     session_->take=std::move(next);
     return refreshTake();
 }
 bool CharacterPreview::openTake(const std::filesystem::path& project,std::string_view name) {
     if (!active() || draggingJoint() || (take() && take()->dirty())) return false;
-    auto next=std::make_unique<PoseTake>(session_->asset.skeleton);
+    auto next=std::make_unique<PoseTake>(session_->asset.skeleton,session_->asset.clips);
     if (!next->load(project,id_,name)) { error_=next->message(); return false; }
     session_->take=std::move(next);
     return refreshTake();
@@ -381,8 +407,45 @@ std::uint64_t CharacterPreview::deformationHash() const {
         }
     return hash;
 }
+void CharacterPreview::resetCamera() {
+    eyeView=hasEye; followJoint=autoOrbit=false; cameraOffset={};
+    eyeYaw=0; eyeFov=74; yaw=154; pitch=hasEye?-21.F:-10.F; zoom=.76F;
+}
+void CharacterPreview::focusJoint() {
+    if (selectedJoint<0||static_cast<std::size_t>(selectedJoint)>=globalPose().joints.size()) return;
+    eyeView=autoOrbit=false; followJoint=true; cameraOffset={}; zoom=.74F;
+}
+void CharacterPreview::orbit(float dx,float dy) {
+    autoOrbit=false;
+    if (eyeView) eyeYaw=std::clamp(eyeYaw+.16F*dx,-75.F,75.F);
+    else yaw=std::remainder(yaw+.24F*dx,360.F);
+    pitch=std::clamp(pitch-.2F*dy,-80.F,eyeView?60.F:80.F);
+}
+void CharacterPreview::dolly(float steps) {
+    const float scale=std::exp(-.13F*steps);
+    if (eyeView) eyeFov=std::clamp(eyeFov*scale,42.F,104.F);
+    else zoom=std::clamp(zoom*scale,.07F,3.F);
+}
+void CharacterPreview::pan(float dx,float dy,unsigned width,unsigned height,const Rect& region) {
+    if (!width||!height||eyeView) return;
+    autoOrbit=false;
+    const auto camera=previewCamera(width,height,region);
+    const auto rays=render::skyRayBasis(camera,width,height);
+    const auto center=followJoint&&selectedJoint>=0&&static_cast<std::size_t>(selectedJoint)<globalPose().joints.size()
+        ?animation::matrixTranslation(globalPose().joints[selectedJoint]):bounds_.center;
+    const float depth=math::length(center+cameraOffset-camera.position);
+    cameraOffset=cameraOffset-rays.right*(2.F*depth*dx/width)-rays.down*(2.F*depth*dy/height);
+}
 render::RenderCamera3D CharacterPreview::previewCamera(unsigned width,unsigned height,const Rect& region) const {
-    auto camera=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region).camera3D;
+    auto target=bounds_;
+    if (followJoint&&selectedJoint>=0&&static_cast<std::size_t>(selectedJoint)<globalPose().joints.size()) {
+        target.center=animation::matrixTranslation(globalPose().joints[selectedJoint]);
+        target.halfExtents={.085F,.085F,.085F};
+    }
+    target.center=target.center+cameraOffset;
+    auto camera=makePreviewFrame(target,yaw,pitch,zoom,width,height,region).camera3D;
+    if (zoom<.6F) camera.position=target.center+(camera.position-target.center)*(zoom/.6F);
+    if (followJoint||zoom<.6F) camera.nearPlane=.008F;
     if (!eyeView || !drawable()) return camera;
     animation::Mat4 eye;
     if (!animation::evaluateSocket(animationAsset()->skeleton,globalPose(),"socket_fps_eye",eye)) {
@@ -392,7 +455,7 @@ render::RenderCamera3D CharacterPreview::previewCamera(unsigned width,unsigned h
     }
     camera.position=animation::matrixTranslation(eye);
     camera.nearPlane=.012F;
-    camera.yawDegrees=camera.rollDegrees=0.F;
+    camera.yawDegrees=eyeYaw; camera.rollDegrees=0.F;
     // The animation timeline occludes the lower framebuffer. Point the user's
     // inspection ray through the centre of the unobstructed editor canvas.
     const float h=static_cast<float>(std::max(1U,height));
@@ -413,7 +476,7 @@ render::RenderFrameInfo CharacterPreview::frame(unsigned width,unsigned height,c
     frame.lighting.fillIntensity=0.44F;
     frame.lighting.fillRadiance={0.79F,0.70F,1.0F};
     frame.lighting.rimIntensity=0.42F;
-    if (eyeView) frame.camera3D=previewCamera(width,height,region);
+    frame.camera3D=previewCamera(width,height,region);
     if (showStage && !eyeView) {
         const auto center=bounds_.center-math::Vec3{0,bounds_.halfExtents.y,0};
         const float radius=std::max({bounds_.halfExtents.x*1.6F,bounds_.halfExtents.z*1.6F,

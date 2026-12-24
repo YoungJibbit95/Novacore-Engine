@@ -24,7 +24,7 @@ int main(int argc,char** argv) {
         EditorSession editor; return run(editor,bindings,true);
     }
     if (argc==2 && std::string_view(argv[1])=="--help") {
-        std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE] [--keymap FILE] [--studio-ui] [--studio-smoke] [--studio-layout FILE] [--asset-manifest FILE] [--project-root DIR] [--workspace world|character|animation|diagnostics|content] [--engine-revision SHA] [--game-revision SHA] [--build-configuration NAME]\n"
+        std::cout<<"novacore_world_editor [--map FILE] [--save-as FILE] [--game EXE] [--keymap FILE] [--studio-ui] [--studio-smoke] [--studio-layout FILE] [--asset-manifest FILE] [--first-person-manifest FILE] [--project-root DIR] [--workspace world|character|animation|diagnostics|content] [--engine-revision SHA] [--game-revision SHA] [--build-configuration NAME]\n"
             <<"SDL3/Vulkan required. Hold Space or RMB in viewport to fly; release to edit. F1 shows shortcuts.\n"
             <<"--save-as explicitly authorizes replacing that file on Save. --self-test is CPU-only.\n"
             <<"Play Map starts --game in --project-root. Relative map, manifest and game paths use that root.\n"
@@ -42,11 +42,12 @@ int main(int argc,char** argv) {
         if (arg=="--studio-ui") { studio.enabled=true; continue; }
         if (arg=="--studio-smoke") { studioSmoke=true; studio.enabled=true; continue; }
         if (arg=="--studio-probe") { studio.probe=true; continue; }
-        if ((arg=="--map" || arg=="--save-as" || arg=="--game" || arg=="--keymap" || arg=="--studio-layout" || arg=="--asset-manifest" || arg=="--project-root" || arg=="--workspace" || arg=="--engine-revision" || arg=="--game-revision" || arg=="--build-configuration") && i+1<argc) {
+        if ((arg=="--map" || arg=="--save-as" || arg=="--game" || arg=="--keymap" || arg=="--studio-layout" || arg=="--first-person-manifest" || arg=="--asset-manifest" || arg=="--project-root" || arg=="--workspace" || arg=="--engine-revision" || arg=="--game-revision" || arg=="--build-configuration") && i+1<argc) {
             if (arg=="--map") map=argv[++i];
             else if (arg=="--game") editor.game=argv[++i];
             else if (arg=="--keymap") keymap=argv[++i];
             else if (arg=="--studio-layout") studio.layoutFile=argv[++i];
+            else if (arg=="--first-person-manifest") studio.firstPersonManifest=argv[++i];
             else if (arg=="--asset-manifest") studio.assetManifest=argv[++i];
             else if (arg=="--project-root") studio.projectRoot=argv[++i];
             else if (arg=="--workspace") {
@@ -60,7 +61,7 @@ int main(int argc,char** argv) {
             else editor.output=argv[++i];
         } else { std::cerr<<"Unknown or incomplete argument: "<<arg<<'\n'; return 2; }
     }
-    if ((!studio.layoutFile.empty()||studio.probe||!studio.assetManifest.empty()||studio.workspace!=novacore::editor::Workspace::World)&&!studio.enabled) { std::cerr<<"--studio-layout/--studio-probe require --studio-ui\n"; return 2; }
+    if ((!studio.layoutFile.empty()||studio.probe||!studio.firstPersonManifest.empty()||!studio.assetManifest.empty()||studio.workspace!=novacore::editor::Workspace::World)&&!studio.enabled) { std::cerr<<"--studio-layout/--studio-probe require --studio-ui\n"; return 2; }
     if (!keymap.empty()) if (auto error=bindings.load(keymap)) {
         std::cerr<<*error<<'\n'; return 4;
     }

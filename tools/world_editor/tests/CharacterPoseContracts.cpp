@@ -25,6 +25,13 @@ int characterPoseTest(const std::filesystem::path& project,const std::filesystem
     const auto joint=std::ranges::find(skeleton.joints,jointName,&animation::Joint::name);
     if (joint==skeleton.joints.end()) { std::cerr<<"Joint missing: "<<jointName<<'\n'; return 4; }
     const int index=static_cast<int>(joint-skeleton.joints.begin());
+    if (preview.hasEye) {
+        // Exercise the ready clip before the bind-pose and undo checks below.
+        if (preview.clip()<0 || !preview.startTake() || !preview.closeTake(true)) return 17;
+        if (!preview.bindPose()) return 18;
+        preview.selectedJoint=index;
+        preview.focusJoint();
+    }
     const auto screen=[&]() -> std::optional<math::Vec2> {
         const auto points=preview.jointHandles(width,height,viewport);
         const auto handle=std::ranges::find(points,index,&CharacterJointHandle::joint);
@@ -36,6 +43,7 @@ int characterPoseTest(const std::filesystem::path& project,const std::filesystem
         renderer.endFrame();
     };
     for (int i=0;i<5;++i) submit();
+    const auto limits=poseLimits(jointName,humanoidRig(skeleton));
     const auto start=screen();
     const auto bindHash=preview.deformationHash();
     if (!start||!bindHash||!preview.beginJointDrag(*start,5,width,height,viewport)||preview.selectedJoint!=index)
@@ -46,9 +54,13 @@ int characterPoseTest(const std::filesystem::path& project,const std::filesystem
     submit();
     const auto moved=screen();
     const auto editedHash=preview.deformationHash();
-    if (!moved||std::abs(moved->x-target.x)>0.1F||std::abs(moved->y-target.y)>0.1F||bindHash==editedHash)
-        { std::cerr<<"Dragged geometry did not follow the cursor\n"; return 7; }
-    if (!preview.beginJointDrag(*moved,5,width,height,viewport)||!preview.dragJointTo(*start)) return 8;
+    const auto expected=limits.locked?*start:target;
+    if (!moved||std::abs(moved->x-expected.x)>0.1F||std::abs(moved->y-expected.y)>0.1F||bindHash==editedHash||
+        !limits.permits(joint->bindLocal,preview.localPose().joints[index]))
+        { std::cerr<<"Dragged geometry violated joint pivot or range\n"; return 7; }
+    const auto cancelTarget=limits.locked?math::Vec2{start->x-41,start->y+23}:*start;
+    if (!preview.beginJointDrag(*moved,5,width,height,viewport)||!preview.dragJointTo(cancelTarget) ||
+        preview.deformationHash()==editedHash) return 8;
     preview.endJointDrag(true);
     if (preview.deformationHash()!=editedHash||!preview.bindPose()||preview.deformationHash()!=bindHash)
         { std::cerr<<"Cancel or bind pose restoration failed\n"; return 9; }

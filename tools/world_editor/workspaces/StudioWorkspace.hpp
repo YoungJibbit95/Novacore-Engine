@@ -18,7 +18,7 @@ inline constexpr std::array supportedWorkspaces{
 };
 inline constexpr std::array plannedWorkspaces{
     "Rigging & Item Attachment",
-    "First Person Editor","Third Person Presentation","Materials & Lighting",
+    "Third Person Presentation","Materials & Lighting",
     "Gameplay Studio","UI & Menu Editor"
 };
 [[nodiscard]] inline std::string_view workspaceKey(Workspace value) {
@@ -32,6 +32,7 @@ inline constexpr std::array plannedWorkspaces{
 struct WorkspaceState {
     Workspace active=Workspace::World;
     bool initialSelection=true;
+    bool firstPersonAvailable=false,firstPerson=false;
     [[nodiscard]] bool select(Workspace next,bool gestureActive) {
         if (gestureActive||next==active||workspaceKey(next).empty()) return false;
         active=next; return true;

@@ -62,14 +62,21 @@ public:
     bool skeletonOverlay=false,showStage=true,autoOrbit=false;
     bool showAnchors=false;
     bool eyeView=false;
-    float eyeFov=74.F;
+    float eyeFov=74.F,eyeYaw=0.F;
+    bool hasEye=false,followJoint=false;
+    math::Vec3 cameraOffset{};
+    void resetCamera();
+    void focusJoint();
+    void orbit(float dx,float dy);
+    void pan(float dx,float dy,unsigned width,unsigned height,const Rect&);
+    void dolly(float steps);
     [[nodiscard]] render::RenderCamera3D previewCamera(unsigned,unsigned,const Rect&) const;
     float yaw=154,pitch=-10,zoom=0.76F;
     CharacterGrip grip;
 private:
     struct Session;
     bool updateMesh();
-    bool applyJointTranslation(std::size_t joint,math::Vec3 translation);
+    bool applyJointTransform(std::size_t joint,animation::Transform transform);
     render::Renderer& renderer_;
     std::unique_ptr<Session> session_;
     PreviewBounds bounds_{};

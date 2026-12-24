@@ -108,7 +108,24 @@ void previewTools(Workspace workspace,CharacterPreview& character) {
     if (ImGui::Button(character.playing()?"Pause":"Play clip")) (void)character.setPlaying(!character.playing());
     ImGui::EndDisabled();
     ImGui::SameLine(0,14);
-    ImGui::Checkbox("Skeleton overlay",&character.skeletonOverlay);
+    ImGui::Checkbox("Bones",&character.skeletonOverlay);
+    if (character.hasEye) {
+        ImGui::SameLine();
+        if (ImGui::Button(character.eyeView?"Orbit":"Eyes")) {
+            if (character.eyeView) character.eyeView=false;
+            else character.resetCamera();
+        }
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(character.selectedJoint<0);
+    if (ImGui::Button("Focus [F]")) character.focusJoint();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Reset [Home]")) character.resetCamera();
+    if (ImGui::GetContentRegionAvail().x>300.F) {
+        ImGui::SameLine();
+        ImGui::TextDisabled(character.eyeView?"RMB look   Wheel FOV":"RMB orbit   MMB pan   Wheel zoom");
+    }
     ImGui::EndDisabled();
 }
 }

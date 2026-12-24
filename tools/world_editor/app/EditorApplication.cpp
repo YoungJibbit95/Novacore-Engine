@@ -1,4 +1,5 @@
 #include "app/EditorApplication.hpp"
+#include <algorithm>
 #include "document/EditorSession.hpp"
 #include "input/EditorControls.hpp"
 #include "viewport/EditorCamera.hpp"
@@ -54,7 +55,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     std::unique_ptr<StudioUi> studio;
     AssetBrowser assetBrowser;
     AssetPreview assetPreview(renderer);
-    CharacterPreview character(renderer);
+    CharacterPreview body(renderer),hands(renderer);
+    AssetBrowser firstPerson;
     WorldMeshResources mapMeshes(renderer);
     MeshPlacementGesture meshDrag;
     std::size_t reportedInstances=0;
@@ -64,6 +66,20 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     if (options.enabled) {
         if (!options.assetManifest.empty()) if (auto error=assetBrowser.load(options.assetManifest,options.projectRoot)) {
             std::cerr<<"Asset catalog: "<<*error<<'\n'; return 7;
+        }
+        // Native Studio shortcuts can use the project-prepared secondary catalog.
+        // Never replace the map's catalog or the current body take with it.
+        auto fp=options.firstPersonManifest;
+        if (fp.empty()&&assetBrowser.loaded()&&!std::ranges::any_of(assetBrowser.records(),[](const auto& item) {
+            return std::ranges::find(item.tags,"studio_fpv")!=item.tags.end();
+        })) {
+            std::error_code ec;
+            const std::filesystem::path candidate="build/studio-first-person/assets.json";
+            if (std::filesystem::is_regular_file(options.projectRoot/candidate,ec)) fp=candidate;
+        }
+        if (!fp.empty()) {
+            if (const auto error=firstPerson.load(fp,options.projectRoot))
+                std::cerr<<"First-person preview disabled: "<<*error<<'\n';
         }
         studio=std::make_unique<StudioUi>();
         if (!studio->initialize(window,options.layoutFile,options.probe,uiError,options.workspace)) {
@@ -106,8 +122,10 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             controls.suspend(window,editor,camera);
             bool unsavedTake=false;
 #if NOVACORE_EDITOR_IMGUI
-            character.endJointDrag(true);
-            unsavedTake=character.take() && character.take()->dirty();
+            for (auto* rig:{&body,&hands}) {
+                rig->endJointDrag(true);
+                unsavedTake|=(rig->take() && rig->take()->dirty()) || rig->grip.dirty();
+            }
 #endif
             if (services.mayClose(editor,unsavedTake)) break;
             window.cancelCloseRequest();
@@ -147,7 +165,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         StudioFrame studioFrame;
         if (studio) {
             if (!studio->build(editor,bindings,n,controls.navigating(),controls.helpVisible(),studioFrame,uiError,
-                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active(),renderer,options,character,dt)) {
+                assetBrowser.loaded()?&assetBrowser:nullptr,assetBrowser.loaded()?&assetPreview:nullptr,&mapMeshes,meshDrag.active(),renderer,options,body,dt,firstPerson.loaded()?&firstPerson:nullptr,&hands)) {
                 controls.suspend(window,editor,camera);
                 std::cerr<<uiError<<'\n'; return 6;
             }
@@ -274,6 +292,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         if (studio&&studioFrame.workspace==Workspace::Content&&assetPreview.active())
             frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
         if (studio&&(studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)) {
+            auto& character=studioFrame.firstPerson?hands:body;
             character.advance(dt);
             if (character.active()) frame=character.frame(n.pixelWidth,n.pixelHeight,l.viewport());
         }
@@ -364,6 +383,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 std::cout<<"NOVACORE_STUDIO_MAP_MESHES instances="<<reportedInstances<<" resources="<<mapMeshes.count()<<'\n'<<std::flush;
             }
         }
+        const auto& character=studioFrame.firstPerson?hands:body;
         if (frameReady&&studio&&options.probe&&
             (studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)&&character.drawable()&&
             stats.lastWorldMeshCount==frame.worldMeshes.size()&&stats.worldMeshVisibility.indexedDraws>0) {
