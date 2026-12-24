@@ -44,27 +44,54 @@ Destroyed slots may be reused only after incrementing their generation counter.
 
 All APIs receiving an EntityId must validate both fields before access.
 
-## Entity Lifecycle
+## Runtime lifetime and queries
 
-Creation:
+Keep compact `EntityId` values local to a single world between resets. For a cached player,
+camera or editor selection use `world.reference(id)`. An `EntityRef` includes the world
+instance and reset epoch. It follows the world through a move. A different world or
+a reset invalidates it even if the numeric slot and generation match. Neither form is
+a network identifier or an asset identifier.
 
-1. Reserve free slot.
-2. Increment generation if recycled.
-3. Mark slot alive.
-4. Return EntityId.
-5. Attach requested components.
-6. Notify interested systems.
+`createEntity()` publishes an empty entity. Prefer `createWith(name, transform, ...)`
+for complete actors. The world reserves a dead slot, inserts each distinct component
+and publishes once. Construction failure unwinds storage and preserves the previous
+revision and free list. Destruction removes components immediately and advances the
+generation. At the generation limit a slot retires permanently. Configure bounded
+pools with `WorldLimits`. Structural changes inside a query throw a logic error. Collect
+IDs during traversal and perform destruction after the visit returns.
 
-Destruction:
+```cpp
+using namespace novacore::ecs;
+auto id = world.createWith(NameComponent{"probe"}, TransformComponent{});
+auto ref = world.reference(id);
+world.with<Write<TransformComponent>>(ref, [](EntityRef, auto& pose) {
+    pose.position.y += 1.0F;
+});
+auto batch = std::as_const(world).eachChanged<Read<TransformComponent>>(
+    previous, [&](EntityRef object, const auto& pose) { stage(object, pose); });
+if (batch.rebuild) clearPreviousExtraction();
+commitStagedRows();
+previous = batch.revision;
+```
 
-1. Mark pending destroy.
-2. Queue destruction event.
-3. Remove entity from runtime systems.
-4. Remove attached components.
-5. Increment generation.
-6. Return slot to free list.
+Typed `each` and `eachChanged` visit live slots in ascending order, resolving stores once
+and checking each required or excluded type. Exclusions do not contribute a callback
+argument. `with` checks a single handle and all columns before invoking the callback.
+Runtime `select` returns copied handles. Iteration scans the slot high-water mark with
+hash lookups per live slot. Changed queries reduce output work, not scan complexity.
 
-Destruction should be deferred until the end of the current simulation tick to avoid invalid iterators.
+A new world, structural edit or invalid cursor requests a rebuild, even for empty
+results. A writable query conservatively marks all matching writable columns. A
+mutable pointer or reference obtained via legacy get/add may escape, so that component
+is reported on every subsequent change scan. Use const lookups for observations.
+Callbacks must not retain references. A throwing callback or component assignment may
+have changed data. Only entity construction has the transaction guarantee.
+
+Schedule writes on one owning thread. Read-only queries can share a stable world.
+Synchronize direct calls, handle resolution and borrowed storage externally against
+writers. The phase counter detects conflicting visits and reentrant mutation, and
+does not extend the lifetime of borrowed storage. Rebuild consumers together with
+the engine when migrating the world layout.
 
 ## Component Philosophy
 

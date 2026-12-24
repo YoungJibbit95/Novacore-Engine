@@ -151,14 +151,13 @@ constexpr std::string_view kAnimationBlendScenario = "animation_blend";
     std::vector<ecs::EntityId> entities;
     entities.reserve(entityCount);
     for (std::uint32_t index = 0; index < entityCount; ++index) {
-        const auto entity = world.createEntity();
-        entities.push_back(entity);
-        world.addComponent(entity, ecs::NameComponent{"sandbox_entity_" + std::to_string(index)});
-        world.addComponent(entity, ecs::TransformComponent{
-            math::Vec3{static_cast<float>(index) * 0.25F, 0.0F, static_cast<float>(index) * -0.10F},
-            {},
-            {1.0F, 1.0F, 1.0F},
-        });
+        entities.push_back(world.createWith(
+            ecs::NameComponent{"sandbox_entity_" + std::to_string(index)},
+            ecs::TransformComponent{
+                math::Vec3{static_cast<float>(index) * 0.25F, 0.0F, static_cast<float>(index) * -0.10F},
+                {},
+                {1.0F, 1.0F, 1.0F},
+            }));
     }
 
     std::uint32_t destroyedCount = 0;
@@ -177,18 +176,13 @@ constexpr std::string_view kAnimationBlendScenario = "animation_blend";
             }
         }
 
-        for (std::size_t index = 0; index < entities.size(); ++index) {
-            if (!world.isAlive(entities[index])) {
-                continue;
-            }
-            auto* transform = world.getComponent<ecs::TransformComponent>(entities[index]);
-            const auto* name = world.getComponent<ecs::NameComponent>(entities[index]);
-            componentsReadable = componentsReadable && transform != nullptr && name != nullptr && !name->name.empty();
-            if (transform != nullptr) {
-                transform->position.x += 0.005F * static_cast<float>((index % 3U) + 1U);
-                transform->position.z += 0.002F * static_cast<float>((tick % 5U) + 1U);
-            }
-        }
+        const auto moved = world.each<ecs::Read<ecs::NameComponent>, ecs::Write<ecs::TransformComponent>>(
+            [&](ecs::EntityRef ref, const ecs::NameComponent& name, ecs::TransformComponent& transform) {
+                componentsReadable = componentsReadable && !name.name.empty();
+                transform.position.x += 0.005F * static_cast<float>((ref.id.index % 3U) + 1U);
+                transform.position.z += 0.002F * static_cast<float>((tick % 5U) + 1U);
+            });
+        componentsReadable = componentsReadable && moved.visited == world.aliveCount();
     }
 
     double checksum = 0.0;

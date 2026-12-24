@@ -6,6 +6,11 @@ if(NOT NOVACORE_BUILD_TESTS)
     return()
 endif()
 
+add_executable(novacore_ecs_contract_tests tests/ecs/world_contract_tests.cpp)
+target_link_libraries(novacore_ecs_contract_tests PRIVATE Novacore::Engine)
+novacore_copy_mingw_runtime(novacore_ecs_contract_tests)
+add_test(NAME novacore_ecs_contract_tests COMMAND novacore_ecs_contract_tests)
+
 # --- Terrain tests ---
 
 add_executable(novacore_radial_terrain_tests tests/radial_terrain_tests.cpp)
