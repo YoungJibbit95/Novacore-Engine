@@ -96,6 +96,39 @@ struct Placement final {
     };
 }
 
+// Keep trajectories in world space even if the caller follows the camera.
+// Only the outer fade band wraps. Integral cycles keep the 120 s seam continuous.
+void samplePrecipitation(const Placement& placement, Vec3 extent, float clock, bool snow) {
+    constexpr std::uint32_t count = 880;
+    const auto origin = placement.effect.position;
+    const auto axis = [](float anchor, float centre, float radius) {
+        return (2.0F * fract(anchor - centre / (2.0F * radius)) - 1.0F) * radius;
+    };
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto key = placement.effect.seed ^ (0x85ebca6bU * (i + 1U));
+        // Quantize the number of traversals, not the particle positions.
+        const float speed = (snow ? 1.15F : 12.0F) * (0.78F + 0.52F * sample(key, 3));
+        const float fall = std::max(1.0F, std::round(speed * 60.0F / extent.y));
+        const float wind = std::round((snow ? 0.45F : 1.7F) * 60.0F / extent.x);
+        const float phase = sample(key, 5);
+        const float flutter = snow ? 0.14F * std::sin(tau * (phase + clock * 37.0F)) : 0.0F;
+        const Vec3 offset{
+            axis(sample(key, 0) + clock * wind + flutter / (2 * extent.x), origin.x, extent.x),
+            axis(sample(key, 1) - clock * fall, origin.y, extent.y),
+            axis(sample(key, 2), origin.z, extent.z)};
+        const float edge = std::max({std::abs(offset.x / extent.x), std::abs(offset.y / extent.y),
+                                     std::abs(offset.z / extent.z)});
+        const float alpha = (1.0F - smooth(0.78F, 1.0F, edge)) *
+            (0.5F + 0.5F * sample(key, 6));
+        if (alpha <= 0.001F) continue;
+        const float size = (snow ? 0.022F : 0.008F) * (0.72F + sample(key, 4));
+        const Vec2 radii{size, snow ? size * 0.88F : speed * 0.010F};
+        const float angle = snow ? phase * tau : placement.angleFor({wind * extent.x, -fall * extent.y, 0});
+        placement.add(Shape::Dust, offset * (1.0F / placement.scale), radii, angle,
+            phase, snow ? Vec3{1.0F, 1.0F, 1.0F} : Vec3{0.72F, 0.83F, 0.94F}, alpha);
+    }
+}
+
 void sampleDust(const Placement& placement, Vec3 extents, float clock) {
     for (std::uint32_t i = 0; i < 72; ++i) {
         const auto key = placement.effect.seed ^ (0x85ebca6bU * (i + 1U));
@@ -224,10 +257,13 @@ void sampleAtmosphericParticles(std::span<const RenderAtmosphericEffect> effects
         if (!finiteVec3(effect.position) || !finiteVec3(effect.tint) || !std::isfinite(effect.scale) ||
             !std::isfinite(effect.seconds) || !std::isfinite(effect.intensity) || effect.scale <= 0.0F ||
             effect.intensity <= 0.0F || effect.seconds < 0.0F) continue;
-        if (effect.kind == RenderAtmosphericEffectKind::Dust && !finiteVec3(effect.halfExtents)) continue;
+        const bool falling = effect.kind == RenderAtmosphericEffectKind::Rain ||
+            effect.kind == RenderAtmosphericEffectKind::Snow;
+        const bool volume = falling || effect.kind == RenderAtmosphericEffectKind::Dust;
+        if (volume && !finiteVec3(effect.halfExtents)) continue;
         const float scale = std::clamp(effect.scale, 0.05F, 8.0F);
-        const Vec3 extents = effect.kind == RenderAtmosphericEffectKind::Dust ? dustExtents(effect) : Vec3{};
-        const float radius = effect.kind == RenderAtmosphericEffectKind::Dust ? 0.065F * scale : 4.2F * scale;
+        const Vec3 extents = volume ? dustExtents(effect) : Vec3{};
+        const float radius = (falling ? 0.20F : (volume ? 0.065F : 4.2F)) * scale;
         const CameraBounds bounds{effect.position, extents + Vec3{radius, radius, radius}, true};
         if (frustum.classify(bounds) == FrustumRelation::Outside) continue;
         const Vec3 tint{std::clamp(effect.tint.x, 0.0F, 4.0F), std::clamp(effect.tint.y, 0.0F, 4.0F),
@@ -236,6 +272,10 @@ void sampleAtmosphericParticles(std::span<const RenderAtmosphericEffect> effects
             std::min(effect.intensity, 1.0F), tint};
         const float clock = std::fmod(effect.seconds, 120.0F) / 120.0F;
         switch (effect.kind) {
+            case RenderAtmosphericEffectKind::Rain:
+            case RenderAtmosphericEffectKind::Snow:
+                samplePrecipitation(placement, extents, clock, effect.kind == RenderAtmosphericEffectKind::Snow);
+                break;
             case RenderAtmosphericEffectKind::Dust: sampleDust(placement, extents, clock); break;
             case RenderAtmosphericEffectKind::Fire: sampleFire(placement, clock); break;
             case RenderAtmosphericEffectKind::EnergyBurst:
