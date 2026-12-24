@@ -55,6 +55,25 @@ void expect(bool condition, std::string_view message) {
         a.radiiAnglePhase == b.radiiAnglePhase && a.viewDepth == b.viewDepth && a.order == b.order;
 }
 
+void testPrecipitation() {
+    for (auto kind : {RenderAtmosphericEffectKind::Rain, RenderAtmosphericEffectKind::Snow}) {
+        std::array effects{RenderAtmosphericEffect{
+            .kind = kind, .position = {0, 0, 5}, .halfExtents = {5, 4, 5}, .seconds = 0, .seed = 3}};
+        const auto first = render(effects);
+        expect(!first.empty() && first.size() < kMaxAtmosphericParticles, "bounded precipitation");
+        if (first.empty()) continue;
+        const auto radii = first.front().radiiAnglePhase;
+        expect((radii[1] > 4 * radii[0]) == (kind == RenderAtmosphericEffectKind::Rain),
+               "elongate only rain streaks");
+        effects[0].seconds = 0.125F;
+        expect(!std::ranges::equal(first, render(effects), sameParticle), "drops move over time");
+        effects[0].seconds = 120.F;
+        expect(std::ranges::equal(first, render(effects), sameParticle), "seamless precipitation wrap");
+        effects[0].intensity = 0.F;
+        expect(render(effects).empty(), "no residual precipitation when dry");
+    }
+}
+
 void testDustClockAndBounds() {
     std::array effects{RenderAtmosphericEffect{
         .position = {1, 2, 4}, .halfExtents = {3, 0.6F, 2}, .scale = 1.8F, .seconds = 0.125F, .seed = 19,
@@ -164,6 +183,7 @@ void testInvalidInputsAndFrameBudget() {
 } // namespace
 
 int main() {
+    testPrecipitation();
     testDustClockAndBounds();
     testFireAndBurstShapes();
     testInvalidInputsAndFrameBudget();
