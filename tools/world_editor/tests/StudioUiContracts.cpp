@@ -242,8 +242,8 @@ bool assetInspectorContract() {
         }
     } fixture{root};
     std::ofstream(root/"catalog.json")<<R"({"assets":[
-        {"id":"crate","kind":"mesh","cooked":"crate.glb","dependencies":["paint"]},
-        {"id":"paint","kind":"material","source":"paint.json","tags":["surface","category:Surfaces/Paint"],"estimated_bytes":128}
+        {"id":"crate","kind":"mesh","cooked":"crate.glb","dependencies":["paint"],"tags":["object:Storage"]},
+        {"id":"paint","kind":"material","source":"paint.json","tags":["surface","object:Walls","category:Surfaces/Paint"],"estimated_bytes":128}
     ]})";
     std::ofstream(root/"catalog.thumbnails",std::ios::binary)<<"NCTH1\npaint\n"<<std::string(40*40*3,'a');
     AssetBrowser browser;
@@ -255,11 +255,11 @@ bool assetInspectorContract() {
     AssetPreview preview(renderer);
     WorldMeshResources resources(renderer);
     AssetBrowserState state;
-    state.category="Surfaces/Paint"; state.tag="surface"; state.folder="hidden"; state.kind=2;
+    state.objectTag="object:Walls"; state.category="Surfaces/Paint"; state.tag="surface"; state.folder="hidden"; state.kind=2;
     state.search[0]='x'; state.selected="paint";
     if (revealStudioAsset(browser,state,"missing") || state.selected!="paint" || state.category.empty()) return false;
     if (!revealStudioAsset(browser,state,"crate") || state.selected!="crate" || !state.revealSelected ||
-        state.kind || !state.category.empty() || !state.folder.empty() || !state.tag.empty() || state.search[0]) return false;
+        state.kind || !state.objectTag.empty() || !state.category.empty() || !state.folder.empty() || !state.tag.empty() || state.search[0]) return false;
     StudioPanelState panels;
     panels.probe=true;
     std::optional<std::string> drag;
@@ -338,6 +338,8 @@ bool assetInspectorContract() {
         frame();
         return true;
     };
+    if (!pick("asset-objects","asset-objects.Walls")||state.matches.size()!=1||
+        state.objectTag!="object:Walls"||!widget("asset.paint")) return false;
     if (!pick("asset-category","asset-category.Surfaces")||state.matches.size()!=1||
         !pick("asset-subcategory","asset-category.Surfaces/Paint")||state.category!="Surfaces/Paint"||
         !widget("asset.paint")||!click("asset-clear")||state.matches.size()!=2||!state.category.empty()) {
@@ -376,6 +378,8 @@ bool assetInspectorContract() {
     if (!widget("asset-preview")||!widget("asset-place")||state.selected!="paint") return false;
     catalogWorkspace=true;
     dock={1024,800};frame();frame();
+    if (!pick("asset-objects","asset-objects.Storage")||state.matches.size()!=1||
+        !widget("asset.crate")||!pick("asset-objects","asset-objects.all")||state.matches.size()!=2) return false;
     if (!pick("asset-category","asset-category.Uncategorized")||state.matches.size()!=1||
         !widget("asset.crate")||!pick("asset-category","asset-category.all")||state.matches.size()!=2) return false;
     if (!click("asset.crate")||!click("asset-place")||placed||resources.error().empty()) return false;

@@ -107,6 +107,45 @@ bool catalogNavigationContract(const std::filesystem::path& root) {
     return !browser.load("tree.json",root)&&!browser.thumbnails().atlas&&browser.records().size()==3;
 }
 
+bool largeAtlasContract(const std::filesystem::path& root) {
+    std::ofstream manifest(root/"large.json");
+    manifest<<R"({"assets":[)";
+    for (unsigned i=0;i<420;++i) {
+        if (i) manifest<<',';
+        manifest<<R"({"id":"tile_)"<<i<<R"(","kind":")"<<(i%2?"texture":"mesh")
+                <<R"(","cooked":"tile_)"<<i<<(i%2?".jpg":".glb")<<R"("})";
+    }
+    manifest<<"]}";
+    manifest.close();
+    const auto writeSheet=[&](unsigned count) {
+        std::ofstream out(root/"large.thumbnails",std::ios::binary);
+        out<<"NCTH1\n";
+        for (unsigned i=0;i<count;++i)
+            out<<"tile_"<<i<<'\n'<<std::string(40*40*3,static_cast<char>('A'+i%26));
+    };
+    AssetBrowser browser;
+    writeSheet(318);
+    if (browser.load("large.json",root)||browser.records().size()!=420||
+        browser.thumbnails().uv.contains("tile_318")) return false;
+    const auto old=browser.thumbnails().atlas;
+    writeSheet(420);
+    if (browser.load("large.json",root)) return false;
+    const auto& sheet=browser.thumbnails();
+    if (!old||!old->valid()||!sheet.atlas||!sheet.atlas->valid()||sheet.atlas==old||
+        sheet.atlas->width!=1280||sheet.atlas->height!=560||sheet.uv.size()!=420) return false;
+    for (unsigned i:{0U,317U,318U,319U,320U,419U}) {
+        const auto tile=sheet.uv.find("tile_"+std::to_string(i));
+        if (tile==sheet.uv.end()) return false;
+        const auto& uv=tile->second;
+        const auto x=static_cast<unsigned>(uv[0]*1280.F);
+        const auto y=static_cast<unsigned>(uv[1]*560.F);
+        if (x!=i%32*40||y!=i/32*40||sheet.atlas->rgba[(1280*y+x)*4]!='A'+i%26) return false;
+    }
+    writeSheet(1025);
+    return !browser.load("large.json",root)&&browser.records().size()==420&&
+           !browser.thumbnails().atlas&&browser.thumbnails().uv.empty();
+}
+
 bool categoryContract(const std::filesystem::path& root) {
     std::ofstream(root/"categories.json")<<R"({"assets":[
         {"id":"oak","kind":"mesh","cooked":"plants/oak.glb","tags":["green","category:Nature/Trees"]},
@@ -292,6 +331,7 @@ int assetBrowserTest() {
     if (ec||!fs::create_directory(root,ec)) return 1;
     struct Cleanup { fs::path root; ~Cleanup(){std::error_code e; fs::remove_all(root,e);} } cleanup{root};
     if (!catalogNavigationContract(root)) { std::cerr<<"Asset folder/thumbnail contract failed\n"; return 43; }
+    if (!largeAtlasContract(root)) { std::cerr<<"Large thumbnail atlas contract failed\n"; return 45; }
     if (!categoryContract(root)) { std::cerr<<"Asset category counts and filtering failed\n"; return 44; }
     if (!characterVisibilityContract(root)) {
         std::cerr<<"Character preview visibility contract failed\n";

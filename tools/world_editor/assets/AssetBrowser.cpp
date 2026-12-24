@@ -117,6 +117,7 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
     if (!loaded.ok()) return loaded.errors.front();
     if (candidate.recordCount()>recordLimit) return "Editor asset catalog exceeds 20000 records";
     std::vector<std::string> searchable,tags,folders,categories;
+    AssetCategoryCounts objects;
     searchable.reserve(candidate.recordCount());
     categories.reserve(candidate.recordCount());
     for (const auto& record:candidate.records()) {
@@ -129,7 +130,9 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
         for (const auto& tag:record.tags) {
             if (tag.starts_with(categoryPrefix)) continue;
             label+=" "+lower(tag);
-            tags.push_back(tag);
+            if (tag.starts_with(objectPrefix)&&tag.size()>objectPrefix.size()&&
+                tag.find("##")==tag.npos&&tag.find_first_of("\t\r\n")==tag.npos) ++objects[tag];
+            else tags.push_back(tag);
         }
         searchable.push_back(std::move(label));
     }
@@ -141,6 +144,7 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
     thumbnails_=thumbPath?CatalogThumbnails::load(*thumbPath):CatalogThumbnails{};
     manifest_=std::move(candidate); root_=std::move(root);
     folders_=std::move(folders);
+    objectCounts_=std::move(objects);
     categories_=std::move(categories);
     searchable_=std::move(searchable); tags_=std::move(tags);
     ++revision_;
@@ -148,7 +152,7 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
 }
 std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
     std::optional<assets::AssetKind> kind,std::string_view tag,std::string_view folder,
-    std::string_view category,AssetCategoryCounts* counts,const MapAssetUsage* used) const {
+    std::string_view category,AssetCategoryCounts* counts,const MapAssetUsage* used,std::string_view objectTag) const {
     const auto needle=lower(query);
     std::vector<std::string_view> terms;
     const std::string_view text=needle;
@@ -167,7 +171,8 @@ std::vector<std::size_t> AssetBrowser::filter(std::string_view query,
     for (std::size_t i=0;i<list.size();++i) {
         const auto& record=list[i];
         const auto& path=categories_[i];
-          const bool matches=(!used||used->find(record.id))&&atOrBelow(folders_[i],folder)&&(!kind||record.kind==*kind)&&
+        const bool matches=(objectTag.empty()||std::ranges::find(record.tags,objectTag)!=record.tags.end())&&
+            (!used||used->find(record.id))&&atOrBelow(folders_[i],folder)&&(!kind||record.kind==*kind)&&
             (tag.empty()||std::ranges::find(record.tags,tag)!=record.tags.end())&&
             std::ranges::all_of(terms,[&](std::string_view term) { return searchable_[i].find(term)!=std::string::npos; });
         if (counts) {
