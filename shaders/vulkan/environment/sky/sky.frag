@@ -20,9 +20,12 @@ layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 out_color;
 
 void main() {
-    float horizon = clamp(pc.parameters.x, 0.05, 0.95);
-    float power = clamp(pc.parameters.y, 0.20, 5.0);
-    float exposure = clamp(pc.parameters.z, 0.0, 4.0);
+    // The daylight basis is shared with the prefiltered environment. Its
+    // fixed shape frees three push lanes for the camera's cloud projection.
+    bool dynamicSky = pc.parameters.x >= 2.0;
+    float horizon = dynamicSky ? 0.5 : clamp(pc.parameters.x, 0.05, 0.95);
+    float power = dynamicSky ? 1.15 : clamp(pc.parameters.y, 0.20, 5.0);
+    float exposure = dynamicSky ? 1.0 : clamp(pc.parameters.z, 0.0, 4.0);
     vec2 ndc = v_uv * 2.0 - vec2(1.0);
     // Identical camera basis and FOV/aspect as the world view projection.
     vec3 ray = normalize(pc.ray_forward_haze.xyz + ndc.x * pc.ray_right_cloud.xyz + ndc.y * pc.ray_down.xyz);
@@ -39,7 +42,7 @@ void main() {
 
     float haze = clamp(pc.ray_forward_haze.w, 0.0, 1.0);
     float horizonBand = pow(1.0 - abs(ray.y), 5.0);
-    color = mix(color, pc.horizon_color.rgb * 1.12, horizonBand * haze);
+    if (!dynamicSky) color = mix(color, pc.horizon_color.rgb * 1.12, horizonBand * haze);
 
     vec3 sunDirection = normalize(pc.sun_direction_size.xyz);
     float angularRadius = max(pc.sun_direction_size.w, 0.001);
@@ -55,8 +58,10 @@ void main() {
         float aureole = 0.68 / (1.0 + distanceRatio * distanceRatio * 0.48)
                       + 0.16 / (1.0 + chord * chord * 92.0);
         vec3 solar = tint * pc.parameters.w * (disc * 2.0 + aureole);
-        color = skyScatter(color + solar, ray, sunDirection, tint,
-                           vec4(pc.ray_down.w, cloudStrength, haze, 1.0), 0.0);
+        vec3 origin = dynamicSky ? vec3(pc.parameters.x - 2.0, pc.parameters.yz) : vec3(0.0, 0.0, 1.0);
+        color = projectedSkyScatter(color + solar, ray, sunDirection, tint,
+                                    vec4(pc.ray_down.w, cloudStrength, haze, 1.0), 0.0,
+                                    dynamicSky, origin, pc.horizon_color.rgb);
     } else {
         float sunDot = clamp(dot(ray, sunDirection), -1.0, 1.0);
         float sunDisc = smoothstep(cos(angularRadius * 1.35), cos(angularRadius), sunDot);

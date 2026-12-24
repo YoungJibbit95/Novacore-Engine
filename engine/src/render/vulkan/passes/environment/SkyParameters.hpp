@@ -46,6 +46,19 @@ namespace novacore::render::detail {
         result.rayRightCloud[3] = atmosphere[1];
         result.rayForwardHaze[3] = atmosphere[2];
         result.parameters[2] = atmosphere[3];
+        if (sky.dynamicDaylight) {
+            // Fixed horizon, gradient power and exposure free three scalars
+            // within the existing 128-byte push constant range. A tagged X
+            // outside the old [0.05, 0.95] interval selects this layout.
+            const auto wrapped = [](float meters) {
+                const auto tiles = std::fmod(meters * 0.00265F, 64.F);
+                return tiles < 0.F ? tiles + 64.F : tiles;
+            };
+            result.parameters[0] = 2.F + wrapped(camera.position.x);
+            result.parameters[1] = wrapped(camera.position.z);
+            result.parameters[2] = std::clamp(1.F - (camera.position.y - lighting.heightFog.referenceHeight) *
+                                                       .001F, 0.F, 1.F);
+        }
         if (!std::isfinite(sky.sunIntensity)) result.parameters[3] = 0;
         if (!std::isfinite(sky.sunAngularRadiusDegrees)) result.sunDirectionSize[3] = renderDegreesToRadians(.27F);
     }

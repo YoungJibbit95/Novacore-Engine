@@ -378,6 +378,9 @@ struct RenderSky final {
     // The solar atmosphere uses RenderWorldLighting's sunDirection and keyRadiance.
     float cloudSeconds = 0;
     bool solarAtmosphere = false;
+    // Set by applyDaylightWeather. Uses a fixed gradient basis, a world-space
+    // cloud layer and live linear radiances instead of rebaking the sky per tick.
+    bool dynamicDaylight = false;
 };
 
 enum class RenderMeshLayer : std::uint8_t {

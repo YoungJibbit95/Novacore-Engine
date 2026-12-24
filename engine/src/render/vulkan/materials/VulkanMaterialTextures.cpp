@@ -201,7 +201,7 @@ struct VulkanMaterialTextures::Impl final {
 
     void prepareEnvironment(const RenderFrameInfo& frame, VkCommandPool pool, VkQueue queue) {
         const auto source =
-            frame.skyEnvironmentReflectionsEnabled ? detail::skyRadianceSnapshot(frame.sky) : std::nullopt;
+            frame.skyEnvironmentReflectionsEnabled ? detail::skyReflectionSnapshot(frame.sky) : std::nullopt;
         using Clock = std::chrono::steady_clock;
         const auto generate = environmentGate.observe(source, Clock::now(), !skyJob.valid());
         if (skyJob.valid() && source != jobSource &&
