@@ -1,71 +1,32 @@
-<p align="center">
-  <img src="docs/branding/hero.svg" alt="NovaCore Engine — Explicit architecture. Deterministic simulation." width="1200">
-</p>
+# NovaCore Engine
 
-<h1 align="center">NovaCore Engine</h1>
+A C++23 engine for real-time multiplayer worlds, with a Vulkan renderer and native authoring tools.
 
-<h3 align="center">A modular C++23 game engine for real-time multiplayer worlds.</h3>
-<p align="center">
-  Vulkan-first rendering · Fixed-step simulation · Server-authoritative architecture
-</p>
+[Build](#getting-started) · [Handbook](docs/wiki/Home.md) · [Wiki](https://github.com/YoungJibbit95/Novacore-Engine/wiki) · [Architecture](#architecture) · [Validation](#validation) · [Nemisis](https://github.com/YoungJibbit95/Nemisis)
 
-<p align="center">
-  <a href="https://en.cppreference.com/w/cpp/23"><img alt="C++23" src="https://img.shields.io/badge/C%2B%2B-23-8b5cf6?style=flat-square"></a>
-  <a href="https://www.vulkan.org/"><img alt="Vulkan" src="https://img.shields.io/badge/Graphics-Vulkan-6366f1?style=flat-square"></a>
-  <a href="https://www.libsdl.org/"><img alt="SDL3" src="https://img.shields.io/badge/Platform-SDL3-6366f1?style=flat-square"></a>
-  <a href="https://cmake.org/"><img alt="CMake" src="https://img.shields.io/badge/Build-CMake-475569?style=flat-square"></a>
-</p>
-<p align="center">
-  <a href="docs/recovery/PROGRESS.md"><img alt="Development status: active development" src="https://img.shields.io/badge/Status-In%20Development-a78bfa?style=flat-square"></a>
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/commits/main/"><img alt="Last commit" src="https://img.shields.io/github/last-commit/YoungJibbit95/Novacore-Engine/main?style=flat-square&amp;color=8b5cf6"></a>
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=6366f1"></a>
-</p>
+<a href="docs/screenshots/studio-world.png"><img src="docs/screenshots/studio-world.png" alt="Aurelia in NovaCore Studio with the scene hierarchy, asset drawer and world inspector" width="100%"></a>
 
-<p align="center">
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=8b5cf6"></a>
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/forks"><img alt="Forks" src="https://img.shields.io/github/forks/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=8b5cf6"></a>
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/pulls"><img alt="Open pull requests" src="https://img.shields.io/github/issues-pr/YoungJibbit95/Novacore-Engine?style=flat-square&amp;color=6366f1"></a>
-</p>
+<sub>NovaCore Studio · Aurelia market square  /  Authoring preview from <a href="https://github.com/YoungJibbit95/Novacore-Engine/pull/192">#192</a></sub>
 
-<p align="center">
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml"><img alt="Headless CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml"><img alt="Optional rigid-body CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml/badge.svg"></a>
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml"><img alt="Native editor CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml/badge.svg"></a>
-  <br><sub>Live workflow results · headless status is not GPU acceptance</sub>
-</p>
+<a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml"><img alt="Headless CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/ci.yml/badge.svg"></a> <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml"><img alt="Optional rigid-body CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/physics.yml/badge.svg"></a> <a href="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml"><img alt="Native editor CI" src="https://github.com/YoungJibbit95/Novacore-Engine/actions/workflows/editor-native.yml/badge.svg"></a>
 
-<br>
-
-<p align="center">
-  <a href="#engine-at-a-glance">Engine</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#getting-started">Build</a> ·
-  <a href="#validation">Validation</a> ·
-  <a href="docs/wiki/Home.md">Handbook</a> ·
-  <a href="https://github.com/YoungJibbit95/Novacore-Engine/wiki">Wiki tab</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="https://github.com/YoungJibbit95/Nemisis">Project Nemisis ↗</a>
-</p>
-
-
-<br>
-
-<p align="center"><img src="docs/branding/focus.svg" alt="Technology focus: rendering, simulation, worlds and multiplayer" width="1040"></p>
-
-## Explore the project
+## A scene under changing light
 
 <table>
-  <tr>
-    <td width="50%" valign="top"><h3>🚀 <a href="docs/wiki/Getting-Started.md">Get started</a></h3><p>Configure NovaCore and choose a backend.</p></td>
-    <td width="50%" valign="top"><h3>🧱 <a href="docs/wiki/World-Editor.md">World Editor</a></h3><p>Author a first map and learn the world format.</p></td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><h3>📘 <a href="docs/wiki/Home.md">Engine handbook</a></h3><p>Subsystems, public APIs and implementation references.</p></td>
-    <td width="50%" valign="top"><h3>🧭 <a href="docs/recovery/ROADMAP.md">Active roadmap</a></h3><p>Milestones, acceptance and engineering priorities.</p></td>
-  </tr>
+<tr><td width="50%"><a href="docs/screenshots/pavilion-dusk.webp"><img src="docs/screenshots/pavilion-dusk.webp" alt="Sunset reflected in the paving by the Aurelia pavilion" width="100%"></a></td><td width="50%"><a href="docs/screenshots/pavilion-snow.webp"><img src="docs/screenshots/pavilion-snow.webp" alt="The same pavilion with snow on the ground and grasses" width="100%"></a></td></tr>
+<tr><td>Low sun · dusk</td><td>Overcast · snow</td></tr>
 </table>
 
-<br>
+Both images use the same camera in the Nemisis development map. Compare the paving, the grass around the path and the pavilion roof. [Rendering](docs/wiki/Rendering.md) explains what comes from the sky, what comes from surface materials and how to measure the cost.
+
+<details>
+<summary>Inspect an operator in the animation workspace</summary>
+
+<a href="docs/screenshots/studio-animation.png"><img src="docs/screenshots/studio-animation.png" alt="Operator, skeleton hierarchy, timeline and equipped M4 in the animation workspace" width="100%"></a>
+
+This [Studio preview](docs/wiki/World-Editor.md) shows the whole operator. The first-person arms use a separate rig and attachment profile.
+
+</details>
 
 ## Engine at a glance
 

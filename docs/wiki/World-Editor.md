@@ -1,5 +1,13 @@
 # World Editor · Map Editor
 
+## Find a mesh, change it and play
+
+Start from an editable copy. Inspect the selected mesh and its uses before replacing it. Undo the operation, repeat it, save and reopen the world. Start the consumer game to validate collisions and markers.
+
+In the [expanded Studio workspace](https://github.com/YoungJibbit95/Novacore-Engine/pull/192), **From map** resolves an object's assets. **Focus in map** and **Next in map** take you back to instances. Drag a mesh onto the world or use **Place in World**. Construction groups wall or stair placement into one undo step.
+
+Hold the right mouse button or Space for camera navigation. Use WASD and Q/E, Shift for speed and C for fine movement. Release navigation before pressing F to frame a selection or Shift+F to see the map. Ctrl+1 stores a view and 1 recalls it. The Codex panel supports an explicit clipboard handoff and reviewable position changes.
+
 <p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
 <p align="center"><img src="../branding/diagrams/world-editor.svg" alt="World authoring lifecycle: Edit → Document → Save → Playtest" width="1040"></p>

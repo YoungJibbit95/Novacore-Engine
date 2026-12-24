@@ -1,5 +1,11 @@
 # Animation · Asset pipeline
 
+## Whole-body and first-person authoring
+
+The [Studio workspace](https://github.com/YoungJibbit95/Novacore-Engine/pull/192) can start a take from the current pose. Select a joint, set the playhead, edit the pose and add a key. Scrub before saving a new take. A saved motion file still needs a game import path.
+
+The [Nemisis M4 workspace](https://github.com/YoungJibbit95/Nemisis/pull/227) uses the cooked arm and rifle meshes. Inspect the grip from the eye socket and from outside the rig. Save the mount separately, restart the game and check aiming and reloads with runtime hand constraints enabled. Editing the viewmodel does not move the gameplay aim ray.
+
 <p align="center"><img src="../branding/documentation.svg" alt="NovaCore technical reference" width="1040"></p>
 
 <p align="center"><img src="../branding/diagrams/animation-and-assets.svg" alt="Asset and pose lifecycle: Author → Cook → CPU runtime → GPU resources" width="1040"></p>

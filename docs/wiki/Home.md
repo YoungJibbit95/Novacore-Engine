@@ -6,6 +6,12 @@
 
 ---
 
+## From world editing to a running frame
+
+[Inspect a mesh](./World-Editor.md) → [compare lighting](./Rendering.md) → [measure frame time](./Validation.md)
+
+[Runtime and ECS](./Runtime-and-ECS.md) covers transactional spawning. [Animation and assets](./Animation-and-Assets.md) explains the separate operator and weapon rigs. The [December change log](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/PROJECT_STATUS.md) links each change to its implementation.
+
 ## Start here
 
 | Learn | Build |
