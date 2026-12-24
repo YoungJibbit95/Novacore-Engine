@@ -29,7 +29,7 @@ struct StudioFrame {
     bool help=false;
     bool dropBlocked=true;
     Workspace workspace=Workspace::World;
-    bool workspaceChanged=false;
+    bool workspaceChanged=false,firstPerson=false;
     bool framePlayerStartRequested=false;
     bool frameSelectionRequested=false;
     StudioShading shading;
@@ -48,7 +48,8 @@ public:
     bool build(EditorSession& editor,const EditorKeymap& keys,const NativeInput& native,
                bool navigating,bool help,StudioFrame& frame,std::string& error,
                const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,
-               bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character,float dt);
+               bool placingDrag,const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& body,float dt,
+               const AssetBrowser* firstPerson=nullptr,CharacterPreview* hands=nullptr);
     void discardInput();
 private:
     struct Impl;

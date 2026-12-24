@@ -99,6 +99,67 @@ std::string bytes(const fs::path& path) {
     std::ifstream in(path,std::ios::binary);
     return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
 }
+bool anatomy(const fs::path& directory) {
+    Skeleton rig;
+    rig.name="Biped";
+    rig.joints={{"root",-1,{}},{"DEF-forearm.L",0,{{0,.3F,0}}},
+                {"DEF-forearm.R",0,{{0,.3F,0}}},{"DEF-hand.L",1,{{0,.22F,0}}},
+                {"socket_grip",3,{}},{"DEF-f_index.02.L",3,{{0,.04F,0}}}};
+    std::vector<AnimationClip> clips(1);
+    auto& clip=clips.front();
+    clip.name="Armed idle";
+    clip.duration=1;
+    auto& wrist=clip.tracks.emplace_back(3);
+    wrist.rotation.keys={{0,{1,0,0,0}},{1,{1,0,0,0}}};
+    LocalPose start;
+    if (!sampleClip(clip,rig,.5F,WrapMode::Clamp,start)) return false;
+    PoseTake take(rig,clips);
+    if (take.capture(start) || !take.capture(start,0,.5F)) return false;
+    auto moved=start;
+    moved.joints[3].translation.z+=.02F;
+    if (take.capture(moved,0,.5F) || take.capture(start,1,.5F) ||
+        take.capture(start,0,1.1F) || !take.at(3,0) || take.reference(3).rotation.x!=1.F) return false;
+    if (!take.limits(4).fixed() || take.limits(5).fixed() ||
+        take.limits(1).high.x!=take.limits(2).high.x || take.limits(1).low.z!=take.limits(2).low.z ||
+        take.limits(5).high.y>=take.limits(3).high.y) return false;
+    auto invalid=start.joints[1];
+    invalid.translation.y+=.001F;
+    if (take.key(1,invalid)) return false;
+    invalid=start.joints[1];
+    invalid.scale.x=1.1F;
+    if (take.key(1,invalid)) return false;
+    invalid=start.joints[1];
+    invalid.rotation={0,0,1,0};
+    if (take.key(1,invalid) || take.canUndo()) return false;
+    const auto limits=take.limits(1);
+    auto elbow=start.joints[1];
+    elbow.rotation=limits.rotate(elbow.rotation,{-200,-200,-200});
+    if (!take.key(1,elbow) || !take.seek(30)) return false;
+    elbow.rotation=limits.rotate(start.joints[1].rotation,{7,9,2});
+    if (!take.key(1,elbow)) return false;
+    const auto q=limits.rotate(start.joints[1].rotation,{200,200,200});
+    elbow.rotation={-q.x,-q.y,-q.z,-q.w};
+    if (!take.key(1,elbow,true) || !take.undo() || take.at(1,30) || !take.redo()) return false;
+    for (int i=0;i<=30;++i) {
+        LocalPose pose;
+        if (!take.seek(i)) return false;
+        take.sample(pose);
+        if (!limits.permits(start.joints[1],pose.joints[1])) return false;
+    }
+    if (!take.resetJoint(3) || !take.saveNew(directory,"actor","grip")) return false;
+    PoseTake opened(rig,clips);
+    if (!opened.load(directory,"actor","grip") || !opened.seek(30) ||
+        !opened.at(3,30) || std::abs(opened.at(3,30)->local.rotation.x)<.99F) return false;
+    auto data=bytes(directory/"StudioClips"/"take-grip"/"motion.nct");
+    const auto joint=data.find("\n1 0 ");
+    if (joint==std::string::npos) return false;
+    data.replace(joint+5,1,"10");
+    const auto bad=directory/"StudioClips"/"take-stretched";
+    if (!fs::create_directory(bad)) return false;
+    { std::ofstream out(bad/"motion.nct",std::ios::binary); out<<data; }
+    return !opened.load(directory,"actor","stretched") && opened.frame()==30 &&
+           opened.at(3,30) && !opened.dirty();
+}
 bool storage(const fs::path& directory) {
     const auto skeleton=rig();
     const auto start=makeBindPose(skeleton);
@@ -152,6 +213,7 @@ bool storage(const fs::path& directory) {
 int poseTakeContracts(const std::filesystem::path& directory) {
     if (!playback()) { std::cerr<<"Pose take playback or interpolation failed\n"; return 131; }
     if (!edit()) { std::cerr<<"Pose take editing or history failed\n"; return 132; }
+    if (!anatomy(directory)) { std::cerr<<"Humanoid pose limits or source recovery failed\n"; return 134; }
     if (!storage(directory)) { std::cerr<<"Pose take round-trip or rejection failed\n"; return 133; }
     return 0;
 }

@@ -62,12 +62,14 @@ bool PoseTake::saveNew(const fs::path& project,std::string_view character,std::s
     std::ostringstream bytes;
     bytes.imbue(std::locale::classic());
     bytes<<std::setprecision(std::numeric_limits<float>::max_digits10);
-    bytes<<"NOVA_TAKE 1 "<<fps<<' '<<std::quoted(std::string(character))<<' '<<rig_.joints.size()<<'\n';
+    bytes<<"NOVA_TAKE "<<(sourceClip_<0?1:2)<<' '<<fps<<' '<<std::quoted(std::string(character))<<' '<<rig_.joints.size()<<'\n';
     for (const auto& joint:rig_.joints) {
         bytes<<std::quoted(joint.name)<<' '<<joint.parent<<' ';
         writeTransform(bytes,joint.bindLocal);
         if (!bytes || bytes.view().size()>byteLimit) return fail("Rig data exceeds 4 MiB.");
     }
+    if (sourceClip_>=0)
+        bytes<<sourceClip_<<' '<<sourceTime_<<' '<<std::quoted(clips_[sourceClip_].name)<<'\n';
     bytes<<last()<<' '<<(step()?1:0)<<' '<<data_.keys.size()<<'\n';
     for (const auto& key:data_.keys) {
         bytes<<key.joint<<' '<<key.frame<<' ';
@@ -134,7 +136,7 @@ bool PoseTake::load(const fs::path& project,std::string_view character,std::stri
     std::string tag,id;
     int version{},rate{};
     std::size_t joints{};
-    if (!(input>>tag>>version>>rate>>std::quoted(id)>>joints) || tag!="NOVA_TAKE" || version!=1 || rate!=fps)
+    if (!(input>>tag>>version>>rate>>std::quoted(id)>>joints) || tag!="NOVA_TAKE" || (version!=1 && version!=2) || rate!=fps)
         return fail("Unsupported take version or frame rate.");
     if (id!=character || joints!=rig_.joints.size()) return fail("This take belongs to another rig.");
     for (const auto& joint:rig_.joints) {
@@ -144,6 +146,14 @@ bool PoseTake::load(const fs::path& project,std::string_view character,std::stri
         if (!(input>>std::quoted(bone)>>parent) || !readTransform(input,bind) ||
             joint.name!=bone || joint.parent!=parent || !equal(bind,joint.bindLocal))
             return fail("Joint order, names, parents or bind transforms differ.");
+    }
+    int clip=-1;
+    float time=0;
+    if (version==2) {
+        std::string source;
+        if (!(input>>clip>>time>>std::quoted(source)) || clip<0 ||
+            static_cast<std::size_t>(clip)>=clips_.size() || clips_[clip].name!=source)
+            return fail("The original animation clip is missing or changed.");
     }
     State candidate;
     std::size_t count{};
@@ -155,7 +165,7 @@ bool PoseTake::load(const fs::path& project,std::string_view character,std::stri
     for (auto& k:candidate.keys)
         if (!(input>>k.joint>>k.frame) || !readTransform(input,k.local)) return fail("Invalid or truncated key.");
     if (!(input>>tag) || tag!="END" || !(input>>std::ws).eof()) return fail("Unexpected trailing or incomplete data.");
-    if (!publish(std::move(candidate),true)) return false;
+    if (!initialize(std::move(candidate),clip,time)) return false;
     saved_=data_.revision;
     message_="Loaded "+std::string(name);
     return true;

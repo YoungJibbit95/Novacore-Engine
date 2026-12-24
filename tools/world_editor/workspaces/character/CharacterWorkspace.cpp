@@ -189,7 +189,7 @@ void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPrev
             ImGui::TextDisabled("%s",preview.take()?"Studio take":preview.hasWorkingPose()?"Edited preview pose":"Imported pose");
             ImGui::Checkbox("Skeleton overlay",&preview.skeletonOverlay);
             probeStudioWidget(probes,preview.skeletonOverlay?"skeleton-overlay-on":"skeleton-overlay-off");
-            if (preview.skeletonOverlay) ImGui::TextWrapped("Drag a joint in the viewport to pose it. Esc cancels the drag.");
+            if (preview.skeletonOverlay) ImGui::TextWrapped("Select a joint and press F to focus. Drag to pose. Esc cancels.");
             drawJoint(asset->skeleton,preview,probes);
             ImGui::Spacing();
             constexpr auto opened=ImGuiTreeNodeFlags_DefaultOpen;
@@ -230,7 +230,7 @@ void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPrev
                 ImGui::SliderFloat("##pitch",&preview.pitch,-80,80,"%.0f deg");
                 ImGui::TextDisabled("Camera distance");
                 ImGui::SetNextItemWidth(-1);
-                ImGui::SliderFloat("##zoom",&preview.zoom,0.6F,3,"%.2fx");
+                ImGui::SliderFloat("##zoom",&preview.zoom,0.07F,3,"%.2fx");
             }
         } else ImGui::TextWrapped("No character loaded.");
     }

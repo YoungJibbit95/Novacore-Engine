@@ -32,7 +32,7 @@ struct StudioUi::Impl {
     std::shared_ptr<const render::UiTexture> font;
     StudioPanelState panels;
     WorkspaceState workspace;
-    CharacterWorkspaceState characterState;
+    CharacterWorkspaceState characterState,handState;
     DiagnosticsWorkspaceState diagnostics;
     bool returnToWorld=false;
     bool discardedPoseInput=false,poseMouseReady=false;
@@ -113,7 +113,8 @@ void StudioFrame::readKeyboardCapture(bool popup,bool navigating,bool dragging) 
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
     const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,
-    const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& character,float dt) {
+    const render::Renderer& renderer,const StudioOptions& options,CharacterPreview& body,float dt,
+    const AssetBrowser* firstPerson,CharacterPreview* hands) {
     auto& p=*impl_;
     ImGui::SetCurrentContext(p.context);
     auto& io=ImGui::GetIO();
@@ -143,9 +144,18 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     const bool agentRequested=drawStudioHeader(e,keys,p.workspace.active,browser,preview,p.panels,accept&&!placingDrag,mapEditing);
     drawAgentDialog(p.agent,agentRequested,e,browser,p.workspace.active,options,renderer,p.assets.selected,
         p.panels,accept&&!placingDrag,mapEditing);
+    const bool wasFirstPerson=p.workspace.firstPerson;
+    p.workspace.firstPersonAvailable=firstPerson&&hands;
     drawWorkspaceTabs(p.workspace,p.panels,accept&&!placingDrag);
+    frame.firstPerson=p.workspace.firstPerson&&p.workspace.firstPersonAvailable;
+    auto& character=frame.firstPerson?*hands:body;
+    if (wasFirstPerson!=frame.firstPerson) {
+        auto& outgoing=wasFirstPerson?*hands:body;
+        outgoing.endJointDrag(true);
+        outgoing.suspend();
+    }
     frame.workspace=p.workspace.active;
-    frame.workspaceChanged=previousWorkspace!=frame.workspace;
+    frame.workspaceChanged=previousWorkspace!=frame.workspace||wasFirstPerson!=frame.firstPerson;
     if (frame.workspaceChanged) {
         if (comparing&&!catalogAction) {
             resources->cancelReplacement();
@@ -210,7 +220,8 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     } else {
         p.panels.help=false;
         if (frame.workspace==Workspace::Diagnostics) drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels,p.diagnostics);
-        else drawCharacterWorkspace(frame.workspace,browser,character,p.characterState,p.panels);
+        else drawCharacterWorkspace(frame.workspace,frame.firstPerson?firstPerson:browser,character,
+                                    frame.firstPerson?p.handState:p.characterState,p.panels);
     }
     const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     frame.help=p.panels.help;
@@ -238,12 +249,23 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     frame.viewportPixels={x,y,right-x,bottom-y};
     const bool poseSpace=frame.workspace==Workspace::Character||frame.workspace==Workspace::Animation;
     const auto& viewport=frame.viewportPixels;
-    const bool poseInput=poseSpace&&character.drawable()&&character.skeletonOverlay&&accept&&
+    const bool cameraInput=poseSpace&&character.drawable()&&accept&&
         !frame.workspaceChanged&&!p.discardedPoseInput&&sx>0&&sy>0&&viewport.w>0&&viewport.h>0;
+    const bool poseInput=cameraInput&&character.skeletonOverlay;
     p.discardedPoseInput=false;
     const bool sameViewport=p.poseWidth==native.pixelWidth&&p.poseHeight==native.pixelHeight&&
         p.poseRegion.x==viewport.x&&p.poseRegion.y==viewport.y&&p.poseRegion.w==viewport.w&&p.poseRegion.h==viewport.h;
     p.poseWidth=native.pixelWidth; p.poseHeight=native.pixelHeight; p.poseRegion=viewport;
+    if (cameraInput&&sameViewport&&!frame.dropBlocked&&!popup&&!io.WantCaptureMouse&&!io.WantTextInput&&
+        !ImGui::IsAnyItemActive()&&!character.draggingJoint()&&!native.left&&viewport.contains(native.mouseX*sx,native.mouseY*sy)) {
+        const auto dx=io.MouseDelta.x*sx,dy=io.MouseDelta.y*sy;
+        if (ImGui::IsKeyPressed(ImGuiKey_F,false)) character.focusJoint();
+        if (ImGui::IsKeyPressed(ImGuiKey_Home,false)) character.resetCamera();
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) character.orbit(dx,dy);
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+            character.pan(dx,dy,native.pixelWidth,native.pixelHeight,viewport);
+        if (io.MouseWheel!=0) character.dolly(io.MouseWheel);
+    }
     const float hitRadius=8.0F*std::min(sx,sy);
     if (!poseInput||!sameViewport||ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {
         character.endJointDrag(true);

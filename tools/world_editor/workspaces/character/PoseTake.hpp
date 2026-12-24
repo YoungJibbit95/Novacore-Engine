@@ -1,6 +1,8 @@
 #pragma once
 
 #include "novacore/animation/AnimationClip.hpp"
+#include "workspaces/character/PoseLimits.hpp"
+#include <span>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -24,11 +26,18 @@ public:
     static constexpr std::size_t maxKeys=8192, maxHistory=32;
 
     // The preview session owns both this take and its immutable skeleton.
-    explicit PoseTake(const animation::Skeleton& skeleton) : rig_(skeleton) {}
+    explicit PoseTake(const animation::Skeleton& skeleton,std::span<const animation::AnimationClip> clips={})
+        : rig_(skeleton),clips_(clips),humanoid_(humanoidRig(skeleton)) {}
+    [[nodiscard]] PoseLimits limits(animation::JointIndex i) const {
+        return poseLimits(rig_.joints[i].name,humanoid_);
+    }
+    [[nodiscard]] const animation::Transform& reference(animation::JointIndex i) const {
+        return reference_.joints.empty()?rig_.joints[i].bindLocal:reference_.joints[i];
+    }
     PoseTake(const PoseTake&)=delete;
     PoseTake& operator=(const PoseTake&)=delete;
-    bool capture(const animation::LocalPose& start);
-    bool key(animation::JointIndex joint,animation::Transform local);
+    bool capture(const animation::LocalPose& start,int clip=-1,float time=0);
+    bool key(animation::JointIndex joint,animation::Transform local,bool continuedDrag=false);
     bool resetJoint(animation::JointIndex joint);
     bool erase(animation::JointIndex joint);
     bool moveKey(animation::JointIndex joint,int destination);
@@ -70,6 +79,12 @@ private:
         int frame=0;
     };
     const animation::Skeleton& rig_;
+    std::span<const animation::AnimationClip> clips_;
+    bool humanoid_;
+    int sourceClip_=-1;
+    float sourceTime_=0;
+    animation::LocalPose reference_;
+    bool initialize(State data,int clip,float time);
     State data_;
     animation::AnimationClip compiled_;
     std::vector<std::size_t> moving_;
@@ -81,7 +96,7 @@ private:
     bool fail(std::string reason);
     bool compile(const State& data,animation::AnimationClip& result);
     void setCompiled(animation::AnimationClip clip);
-    bool publish(State data,bool initial=false);
+    bool publish(State data,bool initial=false,bool continuedDrag=false);
     bool restore(std::vector<Edit>& from,std::vector<Edit>& to);
 };
 } // namespace novacore::editor

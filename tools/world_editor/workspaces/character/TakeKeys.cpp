@@ -76,6 +76,47 @@ bool jointTools(PoseTake& take,const animation::Skeleton& skeleton,const animati
     ImGui::SameLine();
     if (halfButton("Key +1",keyed && f>0 && f<take.last(),width)) apply(take.moveKey(joint,f+1));
 
+    const auto limits=take.limits(joint);
+    if (limits.locked) {
+        if (limits.fixed()) {
+            ImGui::TextWrapped("Helper follows its parent. Select a limb or spine joint to rotate.");
+            return changed;
+        }
+        ImGui::TextWrapped("Local correction (deg). Length and scale locked.");
+        const auto source=take.reference(joint).rotation;
+        const auto offsets=limits.angles(source,current.rotation);
+        ImGui::PushID(selected);
+        ImGui::PushID(f);
+        const auto axis=[&](const char* label,float value,float lo,float hi,float math::Vec3::* component) {
+            ImGui::PushID(label);
+            ImGui::Text("%s    %+.0f to %+.0f",label,lo,hi);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            const auto group=ImGui::GetID("##key-group");
+            auto* store=ImGui::GetStateStorage();
+            const bool edited=ImGui::SliderFloat("##offset",&value,lo,hi,"%+.1f deg",ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemActivated()) store->SetBool(group,false);
+            if (edited && std::isfinite(value)) {
+                auto angle=offsets;
+                angle.*component=value;
+                auto next=current;
+                next.rotation=limits.rotate(source,angle);
+                const bool ok=take.key(joint,next,store->GetBool(group,false));
+                store->SetBool(group,ok);
+                apply(ok);
+            }
+            if (!ImGui::IsItemActive()) store->SetBool(group,false);
+            ImGui::PopID();
+        };
+        axis("X   Bend",offsets.x,limits.low.x,limits.high.x,&math::Vec3::x);
+        axis("Y   Twist",offsets.y,limits.low.y,limits.high.y,&math::Vec3::y);
+        axis("Z   Side",offsets.z,limits.low.z,limits.high.z,&math::Vec3::z);
+        ImGui::PopID();
+        ImGui::PopID();
+        if (fullButton("Reset to source pose")) apply(take.resetJoint(joint));
+        probeStudioWidget(probes,"take-reset");
+        ImGui::TextWrapped("Drag the joint up to bend or sideways to tilt. Esc cancels.");
+        return changed;
+    }
     ImGui::TextWrapped("Local position (m). Enter sets a key.");
     ImGui::PushID(selected);
     ImGui::PushID(f);

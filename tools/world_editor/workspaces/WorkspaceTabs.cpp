@@ -63,6 +63,15 @@ void drawWorkspaceTabs(WorkspaceState& workspace,StudioPanelState& probes,bool e
         ImGui::PushFont(studioHeading());
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{compact?19.F:24.F,5});
         if (ImGui::BeginTabBar("##workspace-tabs",ImGuiTabBarFlags_FittingPolicyScroll|ImGuiTabBarFlags_DrawSelectedOverline)) {
+            bool toggle=false;
+            if (workspace.firstPersonAvailable) {
+                ImGui::PushStyleColor(ImGuiCol_Text,workspaceAccent(Workspace::Animation));
+                toggle=ImGui::TabItemButton(workspace.firstPerson?"Body rig":compact?"FPV":"First Person",
+                                           ImGuiTabItemFlags_Leading);
+                ImGui::PopStyleColor();
+                probeStudioWidget(probes,"workspace.first-person");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Switch rigs. Each keeps its own pose and camera.");
+            }
             for (const auto& item:supportedWorkspaces) {
                 const auto tabFlags=workspace.initialSelection&&item.id==workspace.active?
                     ImGuiTabItemFlags_SetSelected:ImGuiTabItemFlags_None;
@@ -90,7 +99,11 @@ void drawWorkspaceTabs(WorkspaceState& workspace,StudioPanelState& probes,bool e
             }
             showPlan=ImGui::TabItemButton(compact?"Plan":"Planned workspaces",ImGuiTabItemFlags_Trailing);
             ImGui::EndTabBar();
-            workspace.initialSelection=false;
+            workspace.initialSelection=toggle;
+            if (toggle) {
+                workspace.active=Workspace::Animation;
+                workspace.firstPerson=!workspace.firstPerson;
+            } else if (workspace.active!=Workspace::Animation) workspace.firstPerson=false;
         }
         ImGui::PopStyleVar();
         ImGui::PopFont();

@@ -36,6 +36,8 @@ bool PoseTake::compile(const State& data,AnimationClip& result) {
             return fail("A key falls outside the rig or timeline.");
         if (previous && address(k)<=address(*previous)) return fail("Duplicate or unordered keys.");
         if (!validTransform(k.local)) return fail("Invalid or unbounded joint transform.");
+        if (!limits(k.joint).permits(reference(k.joint),k.local))
+            return fail("Outside local rotation limits or changed bone length/scale: "+rig_.joints[k.joint].name);
         if (!previous || k.joint!=previous->joint) {
             if (k.frame!=0) return fail("A track must start at frame zero.");
             auto& track=result.tracks.emplace_back(k.joint);
@@ -64,14 +66,14 @@ void PoseTake::setCompiled(AnimationClip clip) {
     for (std::size_t i=0;i<compiled_.tracks.size();++i)
         if (compiled_.tracks[i].translation.keys.size()>1) moving_.push_back(i);
 }
-bool PoseTake::publish(State data,bool initial) {
+bool PoseTake::publish(State data,bool initial,bool continuedDrag) {
     AnimationClip next;
     if (!compile(data,next)) return false;
     const int cursor=initial?0:frame();
     if (initial) {
         undo_.clear();
         saved_=0;
-    } else {
+    } else if (!continuedDrag || undo_.empty() || !redo_.empty() || !dirty()) {
         if (undo_.size()>=maxHistory) undo_.erase(undo_.begin());
         undo_.push_back({std::move(data_),cursor});
     }
@@ -81,21 +83,40 @@ bool PoseTake::publish(State data,bool initial) {
     setCompiled(std::move(next));
     return seek(std::min(cursor,last()));
 }
-bool PoseTake::capture(const LocalPose& start) {
+// Resolve the reference from the immutable asset. Never trust a frame-zero
+// key from disk as the reference or every key could redefine the limits.
+bool PoseTake::initialize(State data,int clip,float time) {
+    LocalPose source;
+    if (clip!=-1) {
+        if (clip<0 || static_cast<std::size_t>(clip)>=clips_.size() || !std::isfinite(time) ||
+            time<0 || time>clips_[clip].duration ||
+            !sampleClip(clips_[clip],rig_,time,WrapMode::Clamp,source))
+            return fail("The source clip or sample is unavailable.");
+    } else if (time!=0) return fail("Invalid rest pose time.");
+    std::swap(source,reference_);
+    if (!publish(std::move(data),true)) {
+        std::swap(source,reference_);
+        return false;
+    }
+    sourceClip_=clip;
+    sourceTime_=time;
+    return true;
+}
+bool PoseTake::capture(const LocalPose& start,int clip,float time) {
     if (start.joints.empty() || start.joints.size()!=rig_.joints.size() || start.joints.size()>maxKeys)
         return fail("Pose and skeleton differ.");
     State data;
     data.keys.reserve(start.joints.size());
     for (std::size_t i=0;i<start.joints.size();++i)
         data.keys.push_back({static_cast<JointIndex>(i),0,start.joints[i]});
-    return publish(std::move(data),true);
+    return humanoid_?initialize(std::move(data),clip,time):initialize(std::move(data),-1,0);
 }
 const PoseKey* PoseTake::at(JointIndex joint,int f) const {
     const auto it=findKey(data_.keys,joint,f);
     if (it==data_.keys.end() || it->joint!=joint || it->frame!=f) return nullptr;
     return &*it;
 }
-bool PoseTake::key(JointIndex joint,Transform local) {
+bool PoseTake::key(JointIndex joint,Transform local,bool continuedDrag) {
     if (joint>=rig_.joints.size() || !validTransform(local)) return fail("Invalid joint or transform.");
     const int f=frame();
     State data=data_;
@@ -103,11 +124,11 @@ bool PoseTake::key(JointIndex joint,Transform local) {
     auto it=findKey(data.keys,joint,f);
     if (it!=data.keys.end() && it->joint==joint && it->frame==f) it->local=local;
     else data.keys.insert(it,{joint,f,local});
-    return publish(std::move(data));
+    return publish(std::move(data),false,continuedDrag);
 }
 bool PoseTake::resetJoint(JointIndex joint) {
     if (joint>=rig_.joints.size()) return fail("Select a joint first.");
-    return key(joint,rig_.joints[joint].bindLocal);
+    return key(joint,limits(joint).locked?reference(joint):rig_.joints[joint].bindLocal);
 }
 bool PoseTake::erase(JointIndex joint) {
     const int f=frame();
@@ -184,6 +205,10 @@ void PoseTake::sample(LocalPose& out) const {
         joint.translation=sampleVec3Track(track.translation,time_,bind.translation);
         joint.rotation=sampleQuatTrack(track.rotation,time_,bind.rotation);
         joint.scale=sampleVec3Track(track.scale,time_,bind.scale);
+        if (humanoid_) {
+            joint.translation=reference(track.joint).translation;
+            joint.scale=reference(track.joint).scale;
+        }
     }
 }
 } // namespace novacore::editor

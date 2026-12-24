@@ -43,9 +43,9 @@ void CharacterGrip::inspect(const AssetBrowser& browser, CharacterPreview& chara
             ImGui::SliderFloat("##eyeFov",&character.eyeFov,42.F,104.F,"Vertical FOV  %.0f deg");
             ImGui::SetNextItemWidth(-1.F);
             ImGui::SliderFloat("##eyePitch",&character.pitch,-55.F,20.F,"Look  %.1f deg");
-            if (ImGui::Button("Inspect hands")) character.pitch=-21.F;
+            if (ImGui::Button("Inspect hands")) character.resetCamera();
             ImGui::SameLine();
-            if (ImGui::Button("Level")) character.pitch=0.F;
+            if (ImGui::Button("Level")) { character.pitch=0.F; character.eyeYaw=0.F; }
         }
         ImGui::TextWrapped("Ready mount / local offsets. Save, then reopen the game. ADS and runtime IK are evaluated in play.");
         if (ImGui::Button("Reset mount")) {

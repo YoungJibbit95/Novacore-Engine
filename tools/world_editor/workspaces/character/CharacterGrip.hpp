@@ -18,6 +18,7 @@ public:
     void discover(const AssetBrowser& browser);
     void prepare(const AssetBrowser& browser, std::string_view character);
     void suspend();
+    [[nodiscard]] bool dirty() const { return dirty_; }
     void inspect(const AssetBrowser& browser, CharacterPreview& character, StudioPanelState& probes);
     [[nodiscard]] std::string_view preferredCharacter() const;
     [[nodiscard]] std::optional<render::RenderMesh3D> draw(const CharacterPreview& character) const;
