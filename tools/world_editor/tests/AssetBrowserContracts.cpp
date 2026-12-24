@@ -1,5 +1,6 @@
 #include "app/EditorApplication.hpp"
 #include "assets/AssetBrowser.hpp"
+#include "assets/Meadow.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
@@ -324,7 +325,51 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
 void writeStudioTriangleFixture(const std::filesystem::path& file) { fixture(file); }
 void writeStudioSurfaceFixture(const std::filesystem::path& root) { writeSurface(root); }
 
+namespace {
+bool meadowContract() {
+    MeadowPalette palette{"base","mat",{"patchA","patchB"},{"tuftA","tuftB"},{"herbA","herbB"},8192};
+    const auto plan=makeMeadow(palette,{1,1,1,17});
+    const auto larger=makeMeadow(palette,{2,3,1,17});
+    const auto open=makeMeadow(palette,{1,1,0,17});
+    const auto dense=makeMeadow(palette,{1,1,2,17});
+    if (open.parts.size()!=12||dense.parts.size()!=28||plan.parts.size()!=19||
+        larger.parts.size()!=6*plan.parts.size()||makeMeadow(palette,{0,8,2,0}).parts.size()) return false;
+    const auto mesh=[](const auto& o)->const auto& {return std::get<world::WorldMeshInstance>(o.data);};
+    for (std::size_t i=0;i<plan.parts.size();++i) {
+        const auto& a=plan.parts[i];const auto& b=larger.parts[i];
+        if ((a.position-b.position).lengthSquared()||mesh(a).assetId!=mesh(b).assetId||
+            (mesh(a).scale-mesh(b).scale).lengthSquared()||a.position.y!=0) return false;
+    }
+    if (mesh(open.parts[6]).scale.y<=mesh(open.parts[7]).scale.y||
+        mesh(open.parts[7]).scale.y<=mesh(open.parts[8]).scale.y) return false;
+    for (std::size_t i=0;i<=16;++i)
+        if (mesh(dense.parts[i]).scale.x!=1||mesh(dense.parts[i]).scale.z!=1) return false;
+    EditorSession e;
+    const auto before=e.doc.objects.size();
+    if (!e.applyMeadow(plan,{2,1,-4},90)||e.history.size()!=1||
+        e.selectionOrder().size()!=plan.parts.size()||e.doc.schemaVersion!=2) return false;
+    const auto anchor=e.doc.objects[before].id;
+    const auto group=meadowSelection(*e.object());
+    if (!group || group->anchor!=anchor || group->settings.seed!=17) return false;
+    std::string json;
+    if (world::serializeWorldJson(e.doc,json)||world::deserializeWorldJson(json,e.doc)) return false;
+    if (!e.applyMeadow(larger,{},0,&plan)||e.doc.objects.size()!=before+larger.parts.size()||
+        e.doc.objects[before].id!=anchor||e.doc.objects.back().position.y!=1) return false;
+    if (!e.applyMeadow(open,{},0,&larger)||e.doc.objects.size()!=before+open.parts.size()) return false;
+    e.undo();e.undo();e.undo();
+    if (e.doc.objects.size()!=before||e.doc.schemaVersion!=1||e.dirty) return false;
+    e.redo();
+    auto limited=larger;
+    limited.limit=before+plan.parts.size();
+    if (e.applyMeadow(limited,{},0,&plan)||e.cursor!=1) return false;
+    e.object()->position.y+=.25F;
+    return !e.applyMeadow(larger,{},0,&plan)&&e.cursor==1&&e.object()->position.y==1.25F;
+}
+} // namespace
+
+
 int assetBrowserTest() {
+    if (!meadowContract()) { std::cerr<<"Meadow grid contract failed\n"; return 46; }
     namespace fs=std::filesystem;
     std::error_code ec;
     const auto root=fs::temp_directory_path(ec)/("novacore-asset-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

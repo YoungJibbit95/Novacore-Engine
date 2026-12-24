@@ -1,5 +1,6 @@
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
+#include "assets/Meadow.hpp"
 #include "viewport/EditorViewport.hpp"
 #include "novacore/assets/WorldSurface.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
@@ -71,6 +72,17 @@ bool WorldMeshResources::ensure(const AssetBrowser& browser,const std::string& g
     return true;
 }
 
+bool WorldMeshResources::prepareMeadow(const AssetBrowser& browser,EditorSession& e,const MeadowPlan& plan) {
+    cancelReplacement();
+    resetForCatalog(browser);
+    error_.clear();
+    generation_=~std::uint64_t{};
+    for (const auto& id:plan.assets) {
+        if (!ensure(browser,id)) { e.status=error_; return false; }
+    }
+    return !plan.assets.empty();
+}
+
 bool WorldMeshResources::arm(const AssetBrowser& browser,EditorSession& e,std::string_view id) {
     cancelReplacement();
     resetForCatalog(browser);
@@ -125,14 +137,18 @@ void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
         geometryIds.insert(geometry);
         if (!object.textureAssetId.empty()) textureIds.insert(object.textureAssetId);
     }
+    const auto* meadow=e.pendingMesh?e.pendingMesh->meadow.get():nullptr;
+    if (meadow) geometryIds.insert(meadow->assets.begin(),meadow->assets.end());
     if (!pending.empty()) geometryIds.insert(pending);
     std::erase_if(sources_,[&](const auto& it){return !geometryIds.contains(it.first);});
     std::erase_if(surfaces_,[&](const auto& it){return !textureIds.contains(it.first);});
     for (auto it=entries_.begin();it!=entries_.end();) {
-        if (it->first!=pending&&!wanted.contains(it->first)) {
+        if (it->first!=pending&&!wanted.contains(it->first)&&
+            !(meadow&&geometryIds.contains(it->first))) {
             renderer_.releaseMeshResource(it->second.handle); it=entries_.erase(it);
         } else ++it;
     }
+    if (meadow) for (const auto& id:meadow->assets) ensure(browser,id);
     if (!pending.empty()) ensure(browser,pending);
     for (const auto& [key,object]:wanted) {
         const auto& geometry=geometryId(*object);
@@ -222,6 +238,20 @@ void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& 
 bool WorldMeshResources::appendPlacementPreview(const EditorSession& e,math::Vec3 position,
     render::RenderFrameInfo& frame) const {
     if (!e.pendingMesh||e.doc.objects.size()>=world::kWorldObjectLimit) return false;
+    if (const auto& meadow=e.pendingMesh->meadow) {
+        if (meadow->parts.size()+e.doc.objects.size()>meadow->limit) return false;
+        const auto start=frame.worldMeshes.size();
+        for (auto part:meadow->parts) {
+            positionMeadowPart(part,position,e.placement.yawDegrees);
+            const auto* entry=findMesh(part);
+            auto draw=entry?render::worldMeshDraw(part,entry->handle):std::nullopt;
+            if (!draw) {frame.worldMeshes.resize(start);return false;}
+            draw->color={.68F,1.F,.76F,1.F};
+            frame.worldMeshes.push_back(std::move(*draw));
+        }
+        frame.materialTexturesEnabled=true;
+        return true;
+    }
     const auto& id=e.pendingMesh->assetId;
     const auto found=entries_.find(id);
     if (found==entries_.end()) return false;

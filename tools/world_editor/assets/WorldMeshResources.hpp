@@ -11,6 +11,7 @@
 
 namespace novacore::editor {
 struct EditorSession;
+struct MeadowPlan;
 
 // Shares static geometry and texture variants across authored instances.
 // The renderer still owns actual GPU lifetime/synchronization.
@@ -20,6 +21,7 @@ public:
     ~WorldMeshResources();
     WorldMeshResources(const WorldMeshResources&)=delete;
     WorldMeshResources& operator=(const WorldMeshResources&)=delete;
+    bool prepareMeadow(const AssetBrowser& browser,EditorSession& editor,const MeadowPlan& plan);
     bool arm(const AssetBrowser& browser,EditorSession& editor,std::string_view id);
     bool previewReplacement(const AssetBrowser& browser,EditorSession& editor,const std::string& id);
     bool applyReplacement(const AssetBrowser& browser,EditorSession& editor);

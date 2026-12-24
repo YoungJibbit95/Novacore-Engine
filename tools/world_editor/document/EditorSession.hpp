@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -37,9 +38,11 @@ struct PlacementSettings {
     float angleStep=15;
     [[nodiscard]] math::Vec3 rotation() const { return {0,yawDegrees,0}; }
 };
+struct MeadowPlan;
 struct PendingMesh {
     std::string assetId;
     float originHeight{};
+    std::shared_ptr<const MeadowPlan> meadow{};
 };
 enum class FileRequest { None, Open, SaveAs, Play };
 
@@ -96,6 +99,7 @@ struct EditorSession {
     void setMeshCollision(std::optional<bool> blocks);
     std::string newId();
     void addBox();
+    bool applyMeadow(const MeadowPlan& plan,math::Vec3 origin,float yaw,const MeadowPlan* previous=nullptr);
     bool addMesh(std::string assetId,math::Vec3 position,math::Vec3 rotationDegrees={});
     void duplicateObject();
     void deleteObject();
