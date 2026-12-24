@@ -13,6 +13,7 @@ struct EditorSession;
 struct StudioPanelState;
 struct AssetBrowserState {
     std::array<char,256> search{};
+    std::string objectTag,objectUsed;
     std::string tag,folder,category,selected,inspected;
     AssetCategoryCounts categoryCounts;
     int kind=0;

@@ -65,24 +65,28 @@ void clearFilters(AssetBrowserState& state) {
     state.inMap=false;
     state.search[0]='\0';
     state.kind=0;
+    state.objectTag.clear();
     state.tag.clear();
     state.folder.clear();
     state.category.clear();
 }
 
 void updateMatches(const AssetBrowser& browser,AssetBrowserState& state,const MapAssetUsage& usage) {
+    if (!state.objectTag.empty()&&!browser.objectCounts().contains(state.objectTag)) state.objectTag.clear();
     const auto version=state.inMap?usage.version():0;
     if (state.mapVersionUsed==version&&state.revisionUsed==browser.catalogRevision()&&state.kindUsed==state.kind&&
         state.queryUsed==state.search.data()&&state.tagUsed==state.tag&&state.folderUsed==state.folder&&
-        state.categoryUsed==state.category) return;
+        state.categoryUsed==state.category&&state.objectTag==state.objectUsed) return;
     const auto kind=state.kind==0?std::optional<assets::AssetKind>{}:kinds[state.kind-1];
     const auto* used=state.inMap?&usage:nullptr;
-    state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,state.category,&state.categoryCounts,used);
+    state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,state.category,&state.categoryCounts,used,state.objectTag);
     if (!state.categoryCounts.contains(state.category)) {
         state.category.clear();
-        state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,{},nullptr,used);
+        state.matches=browser.filter(state.search.data(),kind,state.tag,state.folder,{},nullptr,used,state.objectTag);
     }
     state.resetScroll=true;
+
+    state.objectUsed=state.objectTag;
     state.categoryUsed=state.category;
     state.folderUsed=state.folder;
     state.revisionUsed=browser.catalogRevision();
@@ -166,7 +170,7 @@ void drawBrowserFilters(const AssetBrowser& browser,AssetBrowserState& state,Stu
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
         ImGui::SetTooltip("Search words across the asset ID, path, type, category and tags in any order.");
     ImGui::SameLine();
-    ImGui::BeginDisabled(!state.inMap&&!state.search[0]&&!state.kind&&state.tag.empty()&&state.folder.empty()&&state.category.empty());
+    ImGui::BeginDisabled(!state.inMap&&!state.search[0]&&!state.kind&&state.tag.empty()&&state.folder.empty()&&state.category.empty()&&state.objectTag.empty());
     if (ImGui::Button("Clear")) clearFilters(state);
     probeStudioWidget(probes,"asset-clear");
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Clear search and all filters");
@@ -338,9 +342,16 @@ void drawCatalogItems(const AssetBrowser& browser,AssetBrowserState& state,Studi
         }
         const auto* uses=probes.mapUsage.find(item.id);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
-            if (uses && uses->meshInstances) ImGui::SetTooltip("%s\n%zu mesh instances",item.id.c_str(),uses->meshInstances);
-            else if (uses && uses->textureOverrides) ImGui::SetTooltip("%s\n%zu texture overrides",item.id.c_str(),uses->textureOverrides);
-            else ImGui::SetTooltip("%s",item.id.c_str());
+            if (ImGui::BeginTooltip()) {
+                ImGui::TextUnformatted(item.id.c_str());
+                if (uses && uses->meshInstances) ImGui::Text("%zu mesh instances",uses->meshInstances);
+                else if (uses && uses->textureOverrides) ImGui::Text("%zu texture overrides",uses->textureOverrides);
+                if (!browser.thumbnails().uv.contains(item.id))
+                    ImGui::TextDisabled("%s",browser.thumbnails().atlas
+                        ?"Missing tile. Rebuild the catalog thumbnails."
+                        :"Thumbnail atlas missing or invalid.");
+                ImGui::EndTooltip();
+            }
         }
         if (state.revealSelected&&selected) ImGui::SetScrollHereY(0.5F);
         if (tiles) {
@@ -489,6 +500,36 @@ bool focusOccurrence(EditorSession& editor,StudioPanelState& panels,const assets
 
 void drawCatalogRows(const AssetBrowser& browser,AssetBrowserState& state,StudioPanelState& probes,
                      bool canDrag,bool catalogWorkspace,std::optional<std::string>& dragAsset) {
+    if (!browser.objectCounts().empty()) {
+        const auto room=ImGui::GetContentRegionAvail().x;
+        const auto gap=ImGui::GetStyle().ItemSpacing.x;
+        const float spare=room-ImGui::CalcTextSize("In mapFind").x-3*ImGui::GetFrameHeight()-
+            2*ImGui::GetStyle().FramePadding.x-6*gap;
+        const bool inlineMenu=spare>=ImGui::GetFontSize()*6;
+        ImGui::SetNextItemWidth(inlineMenu?std::min(spare,ImGui::GetFontSize()*11):-1.F);
+        const auto prefix=AssetBrowser::objectPrefix.size();
+        const auto* label=state.objectTag.empty()?"All objects":state.objectTag.c_str()+prefix;
+        const bool open=ImGui::BeginCombo("##objects",label,ImGuiComboFlags_HeightLarge);
+        if (!open) {
+            probeStudioWidget(probes,"asset-objects");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("%s - Filter by object. Counts cover the full catalog.",label);
+        } else {
+            if (ImGui::Selectable("All objects",state.objectTag.empty())) state.objectTag.clear();
+            probeStudioWidget(probes,"asset-objects.all");
+            ImGui::Separator();
+            for (const auto& [tag,total]:browser.objectCounts()) {
+                const auto name=tag.substr(prefix);
+                const auto option=name+"  ("+std::to_string(total)+")";
+                if (ImGui::Selectable(option.c_str(),state.objectTag==tag)) state.objectTag=tag;
+                if (probes.probe) probeStudioWidget(probes,"asset-objects."+name);
+                if (state.objectTag==tag) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+            updateMatches(browser,state,probes.mapUsage);
+        }
+        if (inlineMenu) ImGui::SameLine();
+    }
     if (ImGui::Checkbox("In map",&state.inMap)) updateMatches(browser,state,probes.mapUsage);
     probeStudioWidget(probes,"asset-in-map");
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltip()) {
@@ -583,7 +624,8 @@ void drawRecord(const AssetBrowser& browser,const assets::AssetRecord& item,Asse
             if (ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+tagWidth<=right)
                 ImGui::SameLine();
             ImGui::PushID(tag.c_str());
-            if (ImGui::SmallButton(tag.c_str())) state.tag=state.tag==tag?std::string{}:tag;
+            auto& filter=browser.objectCounts().contains(tag)?state.objectTag:state.tag;
+            if (ImGui::SmallButton(tag.c_str())) filter=filter==tag?std::string{}:tag;
             ImGui::PopID();
         }
     }
