@@ -17,6 +17,8 @@ namespace novacore::editor {
 using namespace world;
 using math::Vec3;
 int selectionContracts(const std::filesystem::path& directory);
+int partitionContracts(const std::filesystem::path& directory);
+int poseTakeContracts(const std::filesystem::path& directory);
 int mapAssetContracts(const std::filesystem::path& directory);
 int meshReplacementContracts(const std::filesystem::path& directory);
 
@@ -270,6 +272,8 @@ int selfTest() {
         ~Cleanup(){ std::error_code ignored; std::filesystem::remove_all(p,ignored); }
     } cleanup{temp};
     if (const int failure=selectionContracts(temp)) return failure;
+    if (const int failure=partitionContracts(temp)) return failure;
+    if (const int failure=poseTakeContracts(temp)) return failure;
     if (const int failure=mapAssetContracts(temp)) return failure;
     if (const int failure=meshReplacementContracts(temp)) return failure;
     e.output=temp/"room.world.json";

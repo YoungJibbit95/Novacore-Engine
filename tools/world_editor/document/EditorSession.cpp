@@ -71,6 +71,9 @@ void EditorSession::commitChanges(std::vector<ObjectDelta> changes,std::string s
         after=order_;
         after.pop_back();
     }
+    commitOrdered(std::move(changes),std::move(after),std::move(message),version);
+}
+void EditorSession::commitOrdered(std::vector<ObjectDelta> changes,SelectionOrder after,std::string message,unsigned version) {
     history.erase(history.begin()+static_cast<std::ptrdiff_t>(cursor),history.end());
     Edit edit{std::move(changes),order_,std::move(after),revision,nextRevision++,doc.schemaVersion,version};
     apply(edit,true);
@@ -80,9 +83,11 @@ void EditorSession::commitChanges(std::vector<ObjectDelta> changes,std::string s
     status=std::move(message);
 }
 
-bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string message) {
+bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string message,BatchSelection selection) {
     if (drag) return false;
-    if (objects.empty()||objects.size()>kWorldObjectLimit-doc.objects.size()) { status="OBJECT LIMIT OR EMPTY BATCH"; return false; }
+    if (objects.empty()||doc.objects.size()>=kWorldObjectLimit||objects.size()>kWorldObjectLimit-doc.objects.size()) {
+        status="OBJECT LIMIT OR EMPTY BATCH"; return false;
+    }
     const auto previousId=nextId;
     unsigned version=doc.schemaVersion;
     for (auto& object:objects) {
@@ -92,12 +97,16 @@ bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string m
     if (auto error=validateWorldDocument({version,doc.id,objects})) {
         nextId=previousId; status=*error; return false;
     }
-    const auto selection=objects.front().id;
+    SelectionOrder after;
+    after.reserve(selection==BatchSelection::All?objects.size():1);
     std::vector<ObjectDelta> changes;
     changes.reserve(objects.size());
     const auto first=doc.objects.size();
-    for (auto& object:objects) changes.push_back({first+changes.size(),{},std::move(object)});
-    commitChanges(std::move(changes),selection,std::move(message),version);
+    for (auto& object:objects) {
+        if (after.empty() || selection==BatchSelection::All) after.push_back(object.id);
+        changes.push_back({first+changes.size(),{},std::move(object)});
+    }
+    commitOrdered(std::move(changes),std::move(after),std::move(message),version);
     return true;
 }
 

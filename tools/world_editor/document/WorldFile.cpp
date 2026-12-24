@@ -41,7 +41,10 @@ bool EditorSession::load(const std::filesystem::path& path) {
     doc=std::move(candidate);
     projectMapSource=std::move(original);
     source=path; select({}); firstRow=0; history.clear(); cursor=0;
-    pendingMesh.reset(); wall.cancel(); ++documentGeneration;
+    pendingMesh.reset();
+    if (wall.run) wall.leave();
+    else wall.cancel();
+    ++documentGeneration;
     revision=savedRevision=0; nextRevision=1; refreshDirty(); status="MAP LOADED"; return true;
 }
 

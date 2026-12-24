@@ -1,6 +1,7 @@
 #include "ui/studio/StudioDockLayout.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include <algorithm>
 
 namespace novacore::editor {
 
@@ -35,7 +36,11 @@ Rect drawStudioDock(bool reset,bool assetBrowser,Workspace workspace) {
         ImGuiID center=id,left=0,right=0,bottom=0;
         ImGui::DockBuilderSplitNode(center,ImGuiDir_Left,0.20F,&left,&center);
         ImGui::DockBuilderSplitNode(center,ImGuiDir_Right,0.28F,&right,&center);
-        ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,0.24F,&bottom,&center);
+        // Preserve the viewport while leaving enough room for search and
+        // a usable result row on smaller displays. Saved layouts win.
+        const float drawer=assetBrowser?std::clamp(12.F*ImGui::GetFontSize()/
+            std::max(viewport->WorkSize.y,1.F),0.24F,0.36F):0.24F;
+        ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,drawer,&bottom,&center);
         ImGui::DockBuilderDockWindow("Scene Hierarchy",left);
         ImGui::DockBuilderDockWindow("Inspector",right);
         ImGui::DockBuilderDockWindow("Project",bottom);

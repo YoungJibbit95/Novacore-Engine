@@ -84,20 +84,99 @@ void moveCamera(render::RenderCamera3D& camera,const EditorKeymap& bindings,
                 const platform::InputSnapshot& keys,float dt) {
     using A=EditorAction;
     using K=platform::InputControlKind;
+    if (!std::isfinite(dt)) return;
+    const bool precise=bindings.held(A::Precision,keys);
+    const float sensitivity=precise?0.035F:0.13F;
     camera.yawDegrees=std::remainder(camera.yawDegrees-
-        keys.axisValue({K::MouseAxis,0})*0.13F,360.0F);
+        keys.axisValue({K::MouseAxis,0})*sensitivity,360.0F);
     camera.pitchDegrees=std::clamp(camera.pitchDegrees-
-        keys.axisValue({K::MouseAxis,1})*0.13F,-89.0F,89.0F);
+        keys.axisValue({K::MouseAxis,1})*sensitivity,-89.0F,89.0F);
     auto axis=[&](A positive,A negative) {
         return static_cast<float>(bindings.held(positive,keys))-
                static_cast<float>(bindings.held(negative,keys));
     };
-    const auto basis=render::cameraFrame(camera);
+    auto travel=camera;
+    if (bindings.held(A::LevelFlight,keys)) travel.pitchDegrees=travel.rollDegrees=0;
+    const auto basis=render::cameraFrame(travel);
     auto move=basis.forward*axis(A::Forward,A::Backward)+
         basis.right*axis(A::Right,A::Left)+math::Vec3{0,axis(A::Up,A::Down),0};
-    const float speed=bindings.held(A::Boost,keys)?18.0F:6.0F;
+    const float speed=precise?0.9F:bindings.held(A::Boost,keys)?18.0F:6.0F;
     camera.position=camera.position+move*(speed*std::clamp(dt,0.0F,0.05F)/std::max(1.0F,math::length(move)));
 }
+void CameraMemory::sync(std::uint64_t current) {
+    if (current==generation) return;
+    generation=current;
+    previous.reset();
+    bookmark.reset();
+}
+bool CameraMemory::back(render::RenderCamera3D& camera) {
+    if (!previous) return false;
+    std::swap(*previous,camera);
+    return true;
+}
+bool CameraMemory::recall(render::RenderCamera3D& camera) {
+    if (!bookmark) return false;
+    previous=camera;
+    camera=*bookmark;
+    return true;
+}
+
+void ViewExtent::include(const world::WorldObject& object,const assets::StaticMeshBounds* bounds) {
+    using math::Vec3;
+    auto center=object.position;
+    Vec3 half{0.3F,0.3F,0.3F};
+    if (const auto* box=std::get_if<world::WorldBox>(&object.data)) half=box->halfExtents;
+    else if (const auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);mesh && bounds) {
+        const auto axes=gizmoBasis(object,true);
+        auto extent=[](Vec3 v) { return Vec3{std::abs(v.x),std::abs(v.y),std::abs(v.z)}; };
+        const auto s=mesh->scale,c=bounds->center,h=bounds->halfExtents;
+        center=center+axes[0]*(s.x*c.x)+axes[1]*(s.y*c.y)+axes[2]*(s.z*c.z);
+        half=extent(axes[0]*(s.x*h.x))+extent(axes[1]*(s.y*h.y))+extent(axes[2]*(s.z*h.z));
+    } else if (std::holds_alternative<world::WorldMarker>(object.data)) {
+        center.y+=0.4F;
+        half.y=0.4F;
+    }
+    const auto a=center-half,b=center+half;
+    if (!populated) { low=a; high=b; populated=true; return; }
+    low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};
+    high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};
+}
+
+bool ViewExtent::frame(render::RenderCamera3D& camera,unsigned width,unsigned height,
+                       const Rect& region,bool overhead) const {
+    if (!populated || !width || !height || !(region.w>0 && region.h>0)) return false;
+    auto next=camera;
+    if (overhead) {
+        next.yawDegrees=0;
+        next.pitchDegrees=-89;
+        next.rollDegrees=0;
+    }
+    const auto basis=render::cameraFrame(next);
+    const auto projection=render::cameraProjection(next,width,height);
+    const float w=static_cast<float>(width),h=static_cast<float>(height);
+    const float x=projection.horizontalRayScale*((2*region.x+region.w)/w-1);
+    const float y=projection.verticalRayScale*(1-(2*region.y+region.h)/h);
+    const float rx=projection.horizontalRayScale*region.w/w*0.88F;
+    const float ry=projection.verticalRayScale*region.h/h*0.88F;
+    const auto center=(low+high)*0.5F;
+    float distance=1.5F,farOffset=0;
+    // At depth d+z an off-centre dock shifts its centre by (x*z,y*z).
+    // Solve the side-plane inequalities for all eight corners, leaving a gutter.
+    for (unsigned i=0;i<8;++i) {
+        const auto v=math::Vec3{i&1?high.x:low.x,i&2?high.y:low.y,i&4?high.z:low.z}-center;
+        auto along=[&](math::Vec3 a){return v.x*a.x+v.y*a.y+v.z*a.z;};
+        const float z=along(basis.forward);
+        distance=std::max({distance,projection.nearPlane+0.1F-z,
+            std::abs(along(basis.right)-x*z)/rx-z,std::abs(along(basis.up)-y*z)/ry-z});
+        farOffset=std::max(farOffset,z);
+    }
+    next.position=center-(basis.forward+basis.right*x+basis.up*y)*distance;
+    next.farPlane=std::max(next.farPlane,distance+farOffset+10);
+    if (!std::isfinite(next.position.lengthSquared()) || !std::isfinite(next.farPlane)) return false;
+    camera=next;
+    return true;
+}
+
 void focusCamera(render::RenderCamera3D& camera,const world::WorldObject& object,
                  unsigned width,unsigned height,const assets::StaticMeshBounds* bounds,const Rect* region) {
     if (!width || !height || (region && (region->w<=0 || region->h<=0))) return;

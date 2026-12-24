@@ -22,7 +22,7 @@ public:
     ~NativeServices();
     NativeServices(const NativeServices&)=delete;
     NativeServices& operator=(const NativeServices&)=delete;
-    bool mayClose(EditorSession& editor);
+    bool mayClose(EditorSession& editor,bool unsavedTake=false);
     bool poll(EditorSession& editor);
     void dispatch(EditorSession& editor);
 private:

@@ -11,7 +11,8 @@ class EditorKeymap;
 struct EditorSession;
 struct StudioPanelState;
 
-void drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace workspace,
+// Returns true only for an explicit Codex handoff request.
+bool drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace workspace,
     const AssetBrowser* browser,AssetPreview* preview,StudioPanelState& panels,bool enabled,bool mapEditing);
 void drawStudioToolbar(EditorSession& editor,Workspace workspace,AssetPreview* preview,
     CharacterPreview& character,StudioPanelState& panels,bool enabled,bool mapEditing);

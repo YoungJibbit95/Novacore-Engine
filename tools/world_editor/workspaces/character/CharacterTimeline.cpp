@@ -38,6 +38,11 @@ void chooseClip(CharacterPreview& preview,StudioPanelState& probes) {
 }
 
 void seek(CharacterPreview& preview,float time,float duration) {
+    if (auto* take=preview.take()) {
+        const auto frame=static_cast<int>(std::round(time*PoseTake::fps));
+        if (take->seek(std::clamp(frame,0,take->last()))) (void)preview.refreshTake();
+        return;
+    }
     (void)preview.setPlaying(false);
     if (preview.loop()&&time>=duration) time=std::nextafter(duration,0.0F);
     (void)preview.chooseClip(preview.clip(),time);
@@ -96,8 +101,14 @@ void drawTracks(CharacterPreview& preview,const animation::AnimationClip& clip,f
     ImGui::Dummy({w,rulerHeight});
     const float row=ImGui::GetTextLineHeightWithSpacing()+3;
     ImGuiListClipper visible;
-    visible.Begin(static_cast<int>(clip.tracks.size()),row);
-    while (visible.Step()) for (int index=visible.DisplayStart;index<visible.DisplayEnd;++index) {
+    const auto* filter=preview.take() && !preview.showAnchors?&preview.take()->movingTracks():nullptr;
+    if (filter && filter->empty()) {
+        ImGui::TextWrapped("Choose a joint, move past frame zero and set a key. Show anchors to see the starting pose.");
+        return;
+    }
+    visible.Begin(static_cast<int>(filter?filter->size():clip.tracks.size()),row);
+    while (visible.Step()) for (int item=visible.DisplayStart;item<visible.DisplayEnd;++item) {
+        const int index=filter?static_cast<int>((*filter)[static_cast<std::size_t>(item)]):item;
         const auto& track=clip.tracks[static_cast<std::size_t>(index)];
         const auto pos=ImGui::GetCursorScreenPos();
         const bool selected=preview.selectedJoint==static_cast<int>(track.joint);
@@ -135,7 +146,39 @@ void drawCharacterTimeline(Workspace workspace,CharacterPreview& preview,StudioP
     if (ImGui::Begin(workspace==Workspace::Character?"Character Clips":"Animation Timeline",nullptr,ImGuiWindowFlags_NoCollapse)) {
         const auto* asset=preview.animationAsset();
         if (!asset) ImGui::TextDisabled("Load a character to inspect imported clips.");
-        else {
+        else if (auto* take=preview.take()) {
+            ImGui::BeginDisabled(preview.draggingJoint());
+            const float available=ImGui::GetContentRegionAvail().x;
+            if (ImGui::Button(preview.playing()?"Pause":"Play")) (void)preview.setPlaying(!preview.playing());
+            probeStudioWidget(probes,"take-play");
+            ImGui::SameLine();
+            bool loop=preview.loop();
+            if (ImGui::Checkbox("Loop",&loop)) (void)preview.setLoop(loop);
+            if (available>320) ImGui::SameLine();
+            ImGui::TextDisabled("30 fps / %.3f s / %zu keys",take->seconds(),take->keys().size());
+            if (workspace==Workspace::Animation) {
+                if (available>465) ImGui::SameLine();
+                ImGui::Checkbox("Show anchors",&preview.showAnchors);
+            }
+            int current=take->frame();
+            const float arrow=ImGui::GetFrameHeight();
+            if (ImGui::ArrowButton("##prev",ImGuiDir_Left) && take->seek(std::max(0,current-1)))
+                (void)preview.refreshTake();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(std::max(36.0F,ImGui::GetContentRegionAvail().x-arrow-ImGui::GetStyle().ItemSpacing.x));
+            if (ImGui::SliderInt("##take-frame",&current,0,take->last(),"Frame %d",ImGuiSliderFlags_AlwaysClamp) &&
+                take->seek(current)) (void)preview.refreshTake();
+            probeStudioWidget(probes,"take-time");
+            ImGui::SameLine();
+            if (ImGui::ArrowButton("##next",ImGuiDir_Right) && take->seek(std::min(take->last(),current+1)))
+                (void)preview.refreshTake();
+            if (workspace==Workspace::Animation) {
+                if (ImGui::BeginChild("##take-tracks"))
+                    drawTracks(preview,take->clip(),std::clamp(available*0.23F,65.0F,176.0F),probes);
+                ImGui::EndChild();
+            }
+            ImGui::EndDisabled();
+        } else {
             const float available=ImGui::GetContentRegionAvail().x;
             const bool narrow=available<440.0F;
             ImGui::SetNextItemWidth(narrow?-1.0F:std::max(95.0F,available-236.0F));

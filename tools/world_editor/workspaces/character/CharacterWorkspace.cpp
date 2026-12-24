@@ -1,6 +1,7 @@
 #include "workspaces/character/CharacterWorkspace.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
 #include "workspaces/character/CharacterTimeline.hpp"
+#include "workspaces/character/TakeInspector.hpp"
 #include "ui/studio/StudioPanels.hpp"
 #include "imgui.h"
 #include <algorithm>
@@ -42,7 +43,8 @@ void drawAssets(const AssetBrowser* browser,CharacterPreview& preview,CharacterW
             const auto matches=browser->filter(state.search.data(),assets::AssetKind::Mesh,"character");
             ImGui::TextDisabled("%zu tagged character assets",matches.size());
             ImGui::BeginDisabled(state.selectedAsset.empty());
-            if (ImGui::Button("Load character")) (void)preview.open(*browser,state.selectedAsset);
+            if (ImGui::Button("Load character") && !preview.open(*browser,state.selectedAsset))
+                state.selectedAsset=preview.id();
             probeStudioWidget(probes,"character-load");
             ImGui::EndDisabled();
             if (ImGui::BeginChild("##characters",{0,0})) {
@@ -53,8 +55,7 @@ void drawAssets(const AssetBrowser* browser,CharacterPreview& preview,CharacterW
                     auto label=record.id; std::replace(label.begin(),label.end(),'#','?');
                     if (ImGui::Selectable(label.c_str(),record.id==state.selectedAsset)) {
                         state.nextCandidate=state.defaultCandidates.size();
-                        state.selectedAsset=record.id;
-                        (void)preview.open(*browser,record.id);
+                        if (preview.open(*browser,record.id)) state.selectedAsset=record.id;
                     }
                     if (probes.probe) probeStudioWidget(probes,"character.asset."+record.id);
                     ImGui::PopID();
@@ -172,9 +173,11 @@ void drawJoint(const animation::Skeleton& skeleton,CharacterPreview& preview,Stu
         }
     }
 }
-void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPreview& preview,StudioPanelState& probes) {
+void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPreview& preview,
+                   CharacterWorkspaceState& state,StudioPanelState& probes) {
     const bool animationView=workspace==Workspace::Animation;
     if (ImGui::Begin(animationView?"Joint Inspector":"Character Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
+        if (preview.animationAsset()) drawTakeInspector(preview,browser,state,probes);
         if (browser) preview.grip.inspect(*browser,preview,probes);
         const auto* asset=preview.animationAsset();
         const auto* source=preview.source();
@@ -183,7 +186,7 @@ void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPrev
         if (asset&&source&&runtime&&preview.localPose().joints.size()==asset->skeleton.joints.size()&&
             preview.globalPose().joints.size()==asset->skeleton.joints.size()) {
             ImGui::TextWrapped("%.*s",static_cast<int>(preview.id().size()),preview.id().data());
-            ImGui::TextDisabled("%s",preview.hasWorkingPose()?"Edited preview pose":"Imported pose");
+            ImGui::TextDisabled("%s",preview.take()?"Studio take":preview.hasWorkingPose()?"Edited preview pose":"Imported pose");
             ImGui::Checkbox("Skeleton overlay",&preview.skeletonOverlay);
             probeStudioWidget(probes,preview.skeletonOverlay?"skeleton-overlay-on":"skeleton-overlay-off");
             if (preview.skeletonOverlay) ImGui::TextWrapped("Drag a joint in the viewport to pose it. Esc cancels the drag.");
@@ -249,7 +252,7 @@ void drawCharacterWorkspace(Workspace workspace,const AssetBrowser* browser,Char
     if (workspace==Workspace::Character) drawAssets(browser,preview,state,probes);
     else drawHierarchy(preview,state,probes);
     if (browser) preview.grip.prepare(*browser,preview.id());
-    drawInspector(workspace,browser,preview,probes);
+    drawInspector(workspace,browser,preview,state,probes);
     drawCharacterTimeline(workspace,preview,probes);
 }
 }

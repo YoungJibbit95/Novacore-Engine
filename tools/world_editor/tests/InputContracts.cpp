@@ -147,6 +147,63 @@ void routingContracts() {
     release(keys,router,map,c); c.available=false; key(keys,keyCtrl); key(keys,'S');
     require(noEdit(router.update(map,keys,c)),"active field or popup retains document shortcuts");
 }
+void navigationContracts() {
+    EditorKeymap map;
+    require(map.label(A::Overview)=="Shift+F" && map.label(A::SaveView)=="Ctrl+1","navigation defaults");
+    require(!map.parse("precision=Z\nlevel_flight=L\noverview=Alt+M\nsave_view=Ctrl+2\nrecall_view=2\n"),
+            "custom camera profile");
+    require(map.parse("precision=W\n").has_value() && map.parse("previous_view=Ctrl+S\n").has_value() &&
+            map.label(A::Overview)=="Alt+M","camera conflict rollback");
+    InputRouting router;
+    InputContext ctx{true,true,false,false,false,false};
+    Keys keys;
+    release(keys,router,map,ctx);
+    key(keys,keyAlt); key(keys,'M');
+    require(router.update(map,keys,ctx).action==A::Overview,"custom overview command");
+    keys.beginFrame();
+    require(noEdit(router.update(map,keys,ctx)),"held overview cannot repeat");
+    for (int blocked=0;blocked<3;++blocked) {
+        ctx={true,blocked!=0,false,false,false,false,blocked==1};
+        if (blocked==2) ctx.available=false;
+        release(keys,router,map,ctx);
+        key(keys,'2');
+        require(noEdit(router.update(map,keys,ctx)),"panels and dialogs suppress recall");
+    }
+    keys.clear();
+    auto c=initialCamera();
+    c.position={}; c.pitchDegrees=-89; c.yawDegrees=0;
+    key(keys,'Z'); key(keys,'L'); key(keys,keyShift); key(keys,'W');
+    keys.setAxis({K::MouseAxis,0},100,device);
+    moveCamera(c,map,keys,0.05F);
+    require(std::abs(c.position.y)<0.0001F && std::abs(math::length(c.position)-0.045F)<0.0001F &&
+            std::abs(c.yawDegrees+3.5F)<0.001F,"precision overrides boost and level flight holds altitude");
+    CameraMemory memory;
+    memory.sync(4);
+    require(!memory.recall(c) && !memory.back(c),"empty view memory");
+    memory.bookmark=c;
+    const auto at=c.position;
+    ViewExtent group;
+    const Rect dock{116,64,331,455};
+    require(!group.frame(c,1280,720,dock,true),"empty overview");
+    group.include({"west","West",{-120,2,-80},world::WorldBox{{30,2,34},true}});
+    group.include({"east","East",{140,10,90},world::WorldBox{{10,10,24},true}});
+    require(!group.frame(c,0,720,dock,true) && group.frame(c,1280,720,dock,true),"valid framing region");
+    const auto axes=render::cameraFrame(c);
+    const auto projection=render::cameraProjection(c,1280,720);
+    for (unsigned i=0;i<8;++i) {
+        const auto v=math::Vec3{i&1?150.F:-150.F,i&2?20.F:0.F,i&4?114.F:-114.F}-c.position;
+        auto dot=[&](math::Vec3 a){return v.x*a.x+v.y*a.y+v.z*a.z;};
+        const float z=dot(axes.forward);
+        require(z>c.nearPlane && z<c.farPlane &&
+            dock.contains(640*(1+dot(axes.right)/(z*projection.horizontalRayScale)),
+                          360*(1-dot(axes.up)/(z*projection.verticalRayScale))),"map fits an asymmetric dock");
+    }
+    const auto overview=c.position;
+    require(memory.recall(c) && (c.position-at).lengthSquared()==0 &&
+            memory.back(c) && (c.position-overview).lengthSquared()==0,"recall and return");
+    memory.sync(5);
+    require(!memory.back(c) && !memory.recall(c),"document change clears both views");
+}
 void cameraAndCommands() {
     EditorKeymap map; Keys keys;
     auto c=initialCamera(); c.position={}; c.yawDegrees=0; c.pitchDegrees=0;
@@ -209,7 +266,7 @@ void cameraAndCommands() {
 }
 int inputTest() {
     try {
-        keymapContracts(); routingContracts(); cameraAndCommands();
+        keymapContracts(); routingContracts(); navigationContracts(); cameraAndCommands();
         std::cout<<"World editor keymap, routing and camera: "<<checks<<" checks passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -22,7 +22,7 @@ void drawInputHints(render::RenderFrameInfo& f,const Layout& l,const EditorKeyma
     const float s=l.s;
     const auto hold=keys.label(A::Camera)+" / "+keys.label(A::CameraAlternate);
     if (navigating) {
-        text(f,8*s,l.h-l.bottom+20*s,s,white,"CAMERA MODE | RELEASE "+hold+" TO EDIT | "+keys.label(A::Boost)+" FAST");
+        text(f,8*s,l.h-l.bottom+20*s,s,white,"CAMERA | RELEASE "+hold+" TO EDIT | "+keys.label(A::Boost)+" FAST | "+keys.label(A::Precision)+" FINE | "+keys.label(A::LevelFlight)+" LEVEL");
     } else {
         text(f,8*s,l.h-l.bottom+20*s,s,muted,"EDIT | HOLD "+hold+" TO FLY | "+keys.label(A::Focus)+" FOCUS | "+keys.label(A::Help)+" SHORTCUTS");
     }
@@ -40,7 +40,10 @@ void drawInputHints(render::RenderFrameInfo& f,const Layout& l,const EditorKeyma
     text(f,x+16*s,y+78*s,1.5F*s,muted,"MOUSE LOOK");
     text(f,x+16*s,y+102*s,1.5F*s,white,keys.label(A::Forward)+"/"+keys.label(A::Left)+"/"+keys.label(A::Backward)+"/"+keys.label(A::Right)+" MOVE");
     text(f,x+16*s,y+126*s,1.5F*s,white,keys.label(A::Down)+"/"+keys.label(A::Up)+" DOWN/UP");
-    text(f,x+16*s,y+150*s,1.5F*s,white,keys.label(A::Boost)+" FAST");
+    text(f,x+16*s,y+150*s,s,white,keys.label(A::Boost)+" FAST / "+keys.label(A::Precision)+" FINE / "+keys.label(A::LevelFlight)+" LEVEL");
+    text(f,x+width*0.52F,y+78*s,s,white,keys.label(A::Overview)+" MAP / "+keys.label(A::PlayerView)+" START");
+    text(f,x+width*0.52F,y+102*s,s,white,keys.label(A::SaveView)+" STORE / "+keys.label(A::RecallView)+" RECALL");
+    text(f,x+width*0.52F,y+126*s,s,white,keys.label(A::PreviousView)+" PREVIOUS VIEW");
     text(f,x+16*s,y+184*s,1.5F*s,white,"EDITING - RELEASE CAMERA");
     const std::array<std::pair<A,std::string_view>,6> edit{{
         {A::Focus,"FOCUS SELECTION"},{A::AddBox,"ADD BOX"},{A::Duplicate,"DUPLICATE"},

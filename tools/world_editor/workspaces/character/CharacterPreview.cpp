@@ -23,6 +23,7 @@ struct CharacterPreview::Session {
     };
     assets::GltfMeshData source,skinned;
     assets::GltfAnimationAsset asset;
+    std::unique_ptr<PoseTake> take;
     animation::AnimationRuntime runtime;
     std::vector<bool> directlyWeighted;
     std::optional<WorkingPose> pose;
@@ -128,6 +129,7 @@ bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned
         if (session_->directlyWeighted[handle.joint]&&!session_->directlyWeighted[nearest->joint]) nearest=&handle;
     }
     selectedJoint=nearest->joint;
+    if (take() && playing_ && !setPlaying(false)) return false;
     playing_=false;
     const auto i=static_cast<std::size_t>(selectedJoint);
     const int parent=session_->asset.skeleton.joints[i].parent;
@@ -166,6 +168,16 @@ void CharacterPreview::endJointDrag(bool cancel) {
     if (!draggingJoint()) return;
     const auto drag=*session_->drag;
     session_->drag.reset();
+    if (!cancel && take() && session_->pose) {
+        const auto local=session_->pose->local.joints[drag.joint];
+        if ((local.translation-drag.original).lengthSquared()>0) {
+            // Mouse motion changes only the working pose. One mouse release
+            // publishes one undoable key, or restores the previous sample.
+            if (!poseReady_ || !take()->key(static_cast<animation::JointIndex>(drag.joint),local))
+                (void)refreshTake();
+        }
+        return;
+    }
     if (!cancel||!session_->pose) return;
     if (drag.hadWorkingPose) (void)applyJointTranslation(drag.joint,drag.original);
     else {
@@ -181,6 +193,7 @@ void CharacterPreview::close() {
 void CharacterPreview::suspend() {
     grip.suspend();
     endJointDrag(true);
+    if (take() && playing_) (void)setPlaying(false);
     playing_=false;
     if (session_&&session_->handle.isValid()) {
         renderer_.releaseMeshResource(session_->handle);
@@ -198,6 +211,10 @@ bool CharacterPreview::resume() {
 bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
     if (active()&&id==id_) return true;
     if (session_&&id==id_&&poseReady_) return resume();
+    if (take() && take()->dirty()) {
+        error_="Save or discard the current take before changing character.";
+        return false;
+    }
     auto next=std::make_unique<Session>();
     if (auto error=browser.loadCharacterPreview(id,next->source)) { error_=*error; return false; }
     const auto& data=*next->source.animationData;
@@ -240,7 +257,7 @@ bool CharacterPreview::updateMesh() {
     error_.clear(); poseReady_=true; return true;
 }
 bool CharacterPreview::bindPose() {
-    if (!active()) return false;
+    if (!active() || take()) return false;
     playing_=false; clip_=-1; time_=0;
     session_->drag.reset();
     session_->pose.reset();
@@ -250,6 +267,7 @@ bool CharacterPreview::bindPose() {
     return updateMesh();
 }
 bool CharacterPreview::chooseClip(int index,float time) {
+    if (take()) return false;
     if (!active()||index<0||static_cast<std::size_t>(index)>=session_->asset.clips.size()||!std::isfinite(time)) return false;
     const auto& clip=session_->asset.clips[static_cast<std::size_t>(index)];
     time=std::clamp(time,0.0F,clip.duration);
@@ -263,6 +281,11 @@ bool CharacterPreview::chooseClip(int index,float time) {
     return updateMesh();
 }
 bool CharacterPreview::setPlaying(bool enabled) {
+    if (take()) {
+        if (draggingJoint() || !active()) return false;
+        take()->play(enabled);
+        return refreshTake();
+    }
     if (!enabled) { playing_=false; return true; }
     if (!active()||session_->asset.clips.empty()) return false;
     if (clip_<0&&!chooseClip(0)) return false;
@@ -274,19 +297,66 @@ bool CharacterPreview::setPlaying(bool enabled) {
 bool CharacterPreview::setLoop(bool enabled) {
     if (loop_==enabled) return true;
     loop_=enabled;
+    if (take()) return true;
     return clip_<0||chooseClip(clip_,time_);
 }
 void CharacterPreview::advance(float dt) {
     if (!active()||draggingJoint()||!std::isfinite(dt)||dt<=0) return;
     dt=std::min(dt,0.05F);
     if (autoOrbit) yaw=std::remainder(yaw+dt*12.0F,360.0F);
-    if (!playing_||clip_<0) return;
+    if (!playing_) return;
+    if (take()) {
+        take()->advance(dt,loop_);
+        (void)refreshTake();
+        return;
+    }
+    if (clip_<0) return;
     const auto& clip=session_->asset.clips[static_cast<std::size_t>(clip_)];
     if (!session_->runtime.update(dt)) { playing_=false; poseReady_=false; error_=session_->runtime.lastError(); return; }
     session_->pose.reset();
     time_=animation::normalizeSampleTime(time_+dt,clip.duration,loop_?animation::WrapMode::Loop:animation::WrapMode::Clamp);
     if (!loop_&&time_>=clip.duration) playing_=false;
     (void)updateMesh();
+}
+PoseTake* CharacterPreview::take() { return session_?session_->take.get():nullptr; }
+const PoseTake* CharacterPreview::take() const { return session_?session_->take.get():nullptr; }
+bool CharacterPreview::startTake() {
+    if (!drawable() || draggingJoint() || take()) return false;
+    auto next=std::make_unique<PoseTake>(session_->asset.skeleton);
+    if (!next->capture(localPose())) { error_=next->message(); return false; }
+    session_->take=std::move(next);
+    return refreshTake();
+}
+bool CharacterPreview::openTake(const std::filesystem::path& project,std::string_view name) {
+    if (!active() || draggingJoint() || (take() && take()->dirty())) return false;
+    auto next=std::make_unique<PoseTake>(session_->asset.skeleton);
+    if (!next->load(project,id_,name)) { error_=next->message(); return false; }
+    session_->take=std::move(next);
+    return refreshTake();
+}
+bool CharacterPreview::closeTake(bool discard) {
+    if (!take() || draggingJoint() || (!discard && take()->dirty())) return false;
+    session_->take.reset();
+    return bindPose();
+}
+bool CharacterPreview::refreshTake() {
+    if (!take() || draggingJoint() || !active()) return false;
+    if (!session_->pose) session_->pose.emplace();
+    auto& pose=*session_->pose;
+    take()->sample(pose.local);
+    clip_=-1;
+    time_=take()->seconds();
+    playing_=take()->playing();
+    if (!session_->runtime.evaluatePose(pose.local,pose.global)) {
+        error_="Cannot evaluate this take. Undo or close it.";
+        poseReady_=false;
+        playing_=false;
+        take()->play(false);
+        return false;
+    }
+    if (updateMesh()) return true;
+    take()->play(false);
+    return false;
 }
 std::uint64_t CharacterPreview::deformationHash() const {
     if (!drawable()) return 0;

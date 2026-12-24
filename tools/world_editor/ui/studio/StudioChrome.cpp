@@ -6,6 +6,7 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "viewport/EditorCamera.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
+#include "ui/studio/StudioTheme.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <algorithm>
@@ -15,15 +16,23 @@ namespace {
 constexpr auto barFlags=ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar|
     ImGuiWindowFlags_NoScrollWithMouse;
 
-void brand() {
+void brand(Workspace workspace,float width) {
     const auto p=ImGui::GetCursorScreenPos();
     const float h=ImGui::GetTextLineHeight();
     auto* draw=ImGui::GetWindowDrawList();
-    draw->AddTriangleFilled({p.x,p.y+h},{p.x+h*.52F,p.y},{p.x+h,p.y+h},IM_COL32(133,76,216,255));
-    draw->AddTriangleFilled({p.x+h*.52F,p.y},{p.x+h,p.y+h},{p.x+h*.57F,p.y+h*.72F},
-                            IM_COL32(202,167,251,255));
+    const auto accent=ImGui::GetColorU32(workspaceAccent(workspace));
+    for (int i=3;i>0;--i)
+        draw->AddCircleFilled({p.x+h*.5F,p.y+h*.5F},h*.45F+2.F*static_cast<float>(i),
+            (accent&~IM_COL32_A_MASK)|(12U<<IM_COL32_A_SHIFT),16);
+    draw->AddQuadFilled({p.x,p.y+h},{p.x+h*.36F,p.y},{p.x+h*.58F,p.y},{p.x+h*.23F,p.y+h},accent);
+    draw->AddTriangleFilled({p.x+h*.47F,p.y+h*.62F},{p.x+h*.68F,p.y+h*.13F},
+                            {p.x+h,p.y+h},ImGui::GetColorU32(ImGuiCol_Text));
     ImGui::Dummy({h,h});
-    ImGui::TextUnformatted("NovaCore Studio");
+    if (width>=37*h) {
+        ImGui::PushFont(studioHeading());
+        ImGui::TextUnformatted("NovaCore Studio");
+        ImGui::PopFont();
+    }
 }
 
 void focusPanel(const char* label) {
@@ -45,11 +54,15 @@ void worldTools(EditorSession& editor,AssetPreview* preview,StudioPanelState& pa
     if (ImGui::Button("Redo")) (void)executeDocumentCommand(editor,A::Redo);
     ImGui::EndDisabled();
     ImGui::SameLine(0,14);
-    ImGui::BeginDisabled(editor.game.empty()||editor.source.empty()||editor.dirty);
+    const auto* unavailable=editor.game.empty()?"No game configured":editor.source.empty()?
+        "Save a map first":editor.dirty?"Save changes before playing":nullptr;
+    ImGui::BeginDisabled(unavailable!=nullptr);
     ImGui::PushStyleColor(ImGuiCol_Button,{0.11F,0.31F,0.20F,1});
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,{0.16F,0.41F,0.26F,1});
     if (ImGui::Button("Play Map")) editor.request=FileRequest::Play;
     probeStudioWidget(panels,"play-map");
+    if (unavailable&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s",unavailable);
     ImGui::PopStyleColor(2);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
@@ -86,10 +99,12 @@ void previewTools(Workspace workspace,CharacterPreview& character) {
     if (ImGui::Button(list)) ImGui::SetWindowFocus(list);
     ImGui::SameLine(0,14);
     ImGui::BeginDisabled(!character.drawable());
+    ImGui::BeginDisabled(character.take()!=nullptr);
     if (ImGui::Button("Bind pose")) (void)character.bindPose();
+    ImGui::EndDisabled();
     ImGui::SameLine();
     const auto* asset=character.animationAsset();
-    ImGui::BeginDisabled(!asset||asset->clips.empty());
+    ImGui::BeginDisabled(!asset||(!character.take()&&asset->clips.empty()));
     if (ImGui::Button(character.playing()?"Pause":"Play clip")) (void)character.setPlaying(!character.playing());
     ImGui::EndDisabled();
     ImGui::SameLine(0,14);
@@ -98,10 +113,14 @@ void previewTools(Workspace workspace,CharacterPreview& character) {
 }
 }
 
-void drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace workspace,
+bool drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace workspace,
     const AssetBrowser* browser,AssetPreview* preview,StudioPanelState& panels,bool enabled,bool mapEditing) {
-    if (!ImGui::BeginMainMenuBar()) return;
-    brand();
+    if (!ImGui::BeginMainMenuBar()) return false;
+    const float width=ImGui::GetMainViewport()->Size.x;
+    const float font=ImGui::GetFontSize();
+    const bool compact=width<font*64;
+    studioRibbon(workspace);
+    brand(workspace,width);
     ImGui::Separator();
     if (ImGui::BeginMenu("Project")) {
         if (browser) {
@@ -114,7 +133,7 @@ void drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace w
         ImGui::TextUnformatted(editor.doc.id.c_str());
         ImGui::EndMenu();
     }
-    if (browser&&ImGui::GetMainViewport()->Size.x>=1000) {
+    if (browser&&width>=font*82) {
         const auto name=browser->catalogName();
         const float width=std::min(170.F,ImGui::CalcTextSize(name.data(),name.data()+name.size()).x);
         const auto p=ImGui::GetCursorScreenPos();
@@ -123,7 +142,18 @@ void drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace w
             p.x+width,p.x+width,name.data(),name.data()+name.size(),nullptr);
     }
     ImGui::Separator();
-    if (workspace==Workspace::World) drawWorldMenus(editor,keys,panels,mapEditing,preview);
+    if (workspace==Workspace::World) {
+        if (!compact || ImGui::BeginMenu("World")) {
+            drawWorldMenus(editor,keys,panels,mapEditing,preview);
+            if (compact) ImGui::EndMenu();
+        }
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text,workspaceAccent(Workspace::Animation));
+    const bool handoff=ImGui::MenuItem("Codex",nullptr,false,enabled&&!panels.help);
+    ImGui::PopStyleColor();
+    probeStudioWidget(panels,"codex-menu");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Review context and copy a request for your coding agent.");
     ImGui::BeginDisabled(!enabled);
     const bool windowMenu=ImGui::BeginMenu("Window");
     if (!windowMenu) probeStudioWidget(panels,"window-menu");
@@ -152,6 +182,7 @@ void drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace w
     }
     ImGui::EndDisabled();
     ImGui::EndMainMenuBar();
+    return handoff;
 }
 
 void drawStudioToolbar(EditorSession& editor,Workspace workspace,AssetPreview* preview,
@@ -161,6 +192,7 @@ void drawStudioToolbar(EditorSession& editor,Workspace workspace,AssetPreview* p
     if (ImGui::BeginViewportSideBar("##studio-actions",ImGui::GetMainViewport(),ImGuiDir_Up,
         ImGui::GetFrameHeight()+8,barFlags)) {
         ImGui::BeginDisabled(!enabled);
+        studioRibbon(workspace,0.55F);
         if (workspace==Workspace::World) worldTools(editor,preview,panels,mapEditing);
         else previewTools(workspace,character);
         ImGui::EndDisabled();
@@ -174,6 +206,7 @@ void drawStudioRenderBar(StudioPanelState& panels,const render::RenderBackendFra
     if (ImGui::BeginViewportSideBar("##studio-render",ImGui::GetMainViewport(),ImGuiDir_Up,
         ImGui::GetFrameHeight()+8,barFlags)) {
         ImGui::BeginDisabled(!enabled);
+        studioRibbon(Workspace::Diagnostics,0.36F);
         drawStudioRenderControls(panels,stats);
         ImGui::EndDisabled();
     }
@@ -186,6 +219,7 @@ void drawStudioStatus(const EditorSession& editor,Workspace workspace,std::strin
     if (ImGui::BeginViewportSideBar("##studio-status",ImGui::GetMainViewport(),ImGuiDir_Down,
         ImGui::GetTextLineHeight()+6,barFlags)) {
         const auto p=ImGui::GetCursorScreenPos();
+        studioRibbon(workspace,0.62F);
         const float half=ImGui::GetTextLineHeight()*.5F;
         ImGui::GetWindowDrawList()->AddCircleFilled({p.x+4,p.y+half},3.5F,
             editor.dirty?IM_COL32(245,184,89,255):IM_COL32(115,188,149,255));

@@ -32,6 +32,7 @@ std::optional<WallSegment> wallSegment(Vec3 start,Vec3 target,float height,float
 }
 bool wallClick(EditorSession& e,Vec3 point) {
     auto& w=e.wall;
+    if (w.run) return addRunPoint(e,point);
     if (!w.active||!finite(point)||point.y!=0||std::abs(point.x)>world::kWorldCoordinateLimit||
         std::abs(point.z)>world::kWorldCoordinateLimit) return false;
     if (e.doc.objects.size()>=world::kWorldObjectLimit) { e.status="OBJECT LIMIT"; return false; }
@@ -60,6 +61,7 @@ bool wallClick(EditorSession& e,Vec3 point) {
 void drawWallPreview(const EditorSession& e,render::RenderFrameInfo& f) {
     const auto& w=e.wall;
     if (!w.active) return;
+    if (w.run) { drawRunPreview(e,f); return; }
     constexpr std::array<float,4> good{0.32F,0.95F,0.58F,1};
     constexpr std::array<float,4> bad{1,0.30F,0.27F,1};
     constexpr std::array<float,4> anchor{0.95F,0.80F,0.35F,1};

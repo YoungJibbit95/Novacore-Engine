@@ -9,6 +9,8 @@ class CharacterPreview;
 struct StudioPanelState;
 struct CharacterWorkspaceState {
     std::array<char,128> search{},jointSearch{};
+    std::array<char,49> takeName{};
+    float turnDegrees=5;
     std::string selectedAsset;
     std::vector<std::size_t> defaultCandidates;
     std::size_t catalogRevision=0,nextCandidate=0;
