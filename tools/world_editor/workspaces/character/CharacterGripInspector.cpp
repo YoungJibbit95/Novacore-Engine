@@ -3,6 +3,7 @@
 #include "imgui.h"
 
 #include <array>
+#include <algorithm>
 
 namespace novacore::editor {
 namespace {
@@ -35,6 +36,14 @@ void CharacterGrip::inspect(const AssetBrowser& browser, CharacterPreview& chara
     if (!error_.empty()) ImGui::TextWrapped("%s",error_.c_str());
     const auto* asset = character.animationAsset();
     if (!asset || !handle_.isValid()) return;
+    if (firstPerson_) {
+        ImGui::Checkbox("First person / eye socket",&character.eyeView);
+        if (character.eyeView) ImGui::SliderFloat("Vertical FOV",&character.eyeFov,42.F,104.F,"%.0f deg");
+        ImGui::TextWrapped("Ready mount / local offsets. Save, then reopen the game. ADS and runtime IK are evaluated in play.");
+        if (ImGui::Button("Reset mount")) {
+            working_.translation={};working_.rotationDegrees={};dirty_=true;
+        }
+    } else {
     if (ImGui::BeginCombo("Hand anchor",working_.handJoint.c_str())) {
         const auto choose = [&](const std::string& name) {
             if (ImGui::Selectable(name.c_str(),working_.handJoint==name)) {
@@ -65,9 +74,17 @@ void CharacterGrip::inspect(const AssetBrowser& browser, CharacterPreview& chara
         }
         ImGui::EndCombo();
     }
+    }
     if (editVector("Grip offset (m)",working_.translation,0.001F,"%.3f")) dirty_=true;
     probeStudioWidget(probes,"character-grip-offset");
     if (editVector("Pitch / yaw / roll",working_.rotationDegrees,0.25F,"%.1f deg")) dirty_=true;
+    if (firstPerson_) {
+        const auto limit=[](math::Vec3& v,float bound) {
+            v={std::clamp(v.x,-bound,bound),std::clamp(v.y,-bound,bound),std::clamp(v.z,-bound,bound)};
+        };
+        limit(working_.translation,.06F);
+        limit(working_.rotationDegrees,12.F);
+    }
     const bool mounted = draw(character).has_value();
     if (!mounted) ImGui::TextWrapped("Choose an available hand anchor and weapon socket.");
     else if (!working_.clip.empty() && (character.clip()<0 ||

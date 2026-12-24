@@ -61,6 +61,9 @@ public:
     int selectedJoint=-1;
     bool skeletonOverlay=false,showStage=true,autoOrbit=false;
     bool showAnchors=false;
+    bool eyeView=false;
+    float eyeFov=74.F;
+    [[nodiscard]] render::RenderCamera3D previewCamera(unsigned,unsigned,const Rect&) const;
     float yaw=154,pitch=-10,zoom=0.76F;
     CharacterGrip grip;
 private:

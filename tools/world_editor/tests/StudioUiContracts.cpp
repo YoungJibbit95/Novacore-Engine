@@ -414,8 +414,9 @@ bool assetInspectorContract() {
     frame();frame();
     // Resolve the map selection even when the catalog is filtered to zero.
     // The dependency "wood" has no direct map occurrence.
-    state.search[0]='z';
-    state.search[1]='\0';
+    // A one-letter query can also match the indexed file path or category.
+    constexpr char missing[]="__absent_mesh_4f920__";
+    std::copy_n(missing,sizeof(missing),state.search.begin());
     frame();frame();
     if (!state.matches.empty() || !click("asset-from-map") || state.search[0] ||
         state.selected!="bench" || state.matches.size()!=3 || !widget("asset.bench")) return false;

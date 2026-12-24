@@ -103,7 +103,7 @@ bool CharacterPreview::draggingJoint() const { return session_&&session_->drag.h
 bool CharacterPreview::hasWorkingPose() const { return session_&&session_->pose.has_value(); }
 std::vector<CharacterJointHandle> CharacterPreview::jointHandles(unsigned width,unsigned height,const Rect& region) const {
     if (!drawable()||!skeletonOverlay||!width||!height) return {};
-    const auto camera=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region).camera3D;
+    const auto camera=previewCamera(width,height,region);
     return projectJoints(globalPose(),camera,width,height,region);
 }
 bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned width,unsigned height,const Rect& region) {
@@ -134,7 +134,7 @@ bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned
     const auto i=static_cast<std::size_t>(selectedJoint);
     const int parent=session_->asset.skeleton.joints[i].parent;
     const auto transform=parent<0?animation::Mat4{}:globalPose().joints[static_cast<std::size_t>(parent)];
-    const auto camera=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region).camera3D;
+    const auto camera=previewCamera(width,height,region);
     const auto rays=render::skyRayBasis(camera,width,height);
     const auto x=parentDirection(transform,rays.right*(2*nearest->depth/width));
     const auto y=parentDirection(transform,rays.down*(2*nearest->depth/height));
@@ -245,6 +245,18 @@ bool CharacterPreview::open(const AssetBrowser& browser,std::string_view id) {
         render::MeshResourceUsage::DynamicVertices);
     if (!next->handle.isValid()) { error_="Renderer rejected character resource"; return false; }
     close(); session_=std::move(next); bounds_=*bounds; id_=id; poseReady_=true; yaw=154; pitch=-10; zoom=0.76F;
+    eyeView=false;
+    const auto* record=browser.find(id);
+    if (record && std::ranges::find(record->tags,"studio_fpv")!=record->tags.end()) {
+        eyeView=true;
+        autoOrbit=false;
+        skeletonOverlay=false;
+        for (std::size_t i=0;i<session_->asset.clips.size();++i)
+            if (session_->asset.clips[i].name.find("Armed Idle")!=std::string::npos) {
+                (void)chooseClip(static_cast<int>(i));
+                break;
+            }
+    }
     return true;
 }
 bool CharacterPreview::updateMesh() {
@@ -367,6 +379,21 @@ std::uint64_t CharacterPreview::deformationHash() const {
         }
     return hash;
 }
+render::RenderCamera3D CharacterPreview::previewCamera(unsigned width,unsigned height,const Rect& region) const {
+    auto camera=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region).camera3D;
+    if (!eyeView || !drawable()) return camera;
+    animation::Mat4 eye;
+    if (!animation::evaluateSocket(animationAsset()->skeleton,globalPose(),"socket_fps_eye",eye)) {
+        const auto joint=animation::findJoint(animationAsset()->skeleton,"socket_fps_eye");
+        if (!joint || *joint>=globalPose().joints.size()) return camera;
+        eye=globalPose().joints[*joint];
+    }
+    camera.position=animation::matrixTranslation(eye);
+    camera.nearPlane=.012F;
+    camera.yawDegrees=camera.pitchDegrees=camera.rollDegrees=0.F;
+    camera.verticalFovDegrees=std::clamp(eyeFov,42.F,104.F);
+    return camera;
+}
 render::RenderFrameInfo CharacterPreview::frame(unsigned width,unsigned height,const Rect& region) const {
     auto frame=makePreviewFrame(bounds_,yaw,pitch,zoom,width,height,region);
     frame.clearColor={0.024F,0.022F,0.041F,1};
@@ -378,7 +405,8 @@ render::RenderFrameInfo CharacterPreview::frame(unsigned width,unsigned height,c
     frame.lighting.fillIntensity=0.44F;
     frame.lighting.fillRadiance={0.79F,0.70F,1.0F};
     frame.lighting.rimIntensity=0.42F;
-    if (showStage) {
+    if (eyeView) frame.camera3D=previewCamera(width,height,region);
+    if (showStage && !eyeView) {
         const auto center=bounds_.center-math::Vec3{0,bounds_.halfExtents.y,0};
         const float radius=std::max({bounds_.halfExtents.x*1.6F,bounds_.halfExtents.z*1.6F,
                                      bounds_.halfExtents.y*0.9F,0.06F});
