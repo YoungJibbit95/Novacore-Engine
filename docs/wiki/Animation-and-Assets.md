@@ -1,5 +1,25 @@
 # Animation · Asset pipeline
 
+## First-person controls
+
+With the project preview prepared, choose **First Person** beside the workspace tabs. Select **Body rig** to return to the operator. Each view retains its own camera and working pose. **Eyes** returns to the eye socket. **Orbit** lets you inspect the attachment from outside.
+
+| Input over the viewport | Result |
+| --- | --- |
+| Right drag | Look around or orbit |
+| Middle drag | Pan in orbit mode |
+| Wheel | Change the eye field of view or orbit distance |
+| Select a joint, then F | Follow that pivot as the pose changes |
+| Home | Reset framing |
+| Drag a deform joint with Bones enabled | Apply a bounded rotation on a recognized humanoid |
+| Esc during a drag | Cancel that edit |
+
+The correction is relative to the imported sample. Segment lengths and scale stay fixed. Helpers follow their parent chain. Animated humanoid takes record the source clip and time. Older takes without a source are checked against the bind pose. Keep the original file if a take is rejected.
+
+**Save gameplay grip** writes the weapon offset separately from the animation take. Relaunch the game to test it. Verify the grip and sight alignment in play, where the runtime hand and aiming constraints run.
+
+The editor accepts an auxiliary catalog via `--first-person-manifest FILE` or discovers the prepared project file under `build/studio-first-person/assets.json`. The original world catalog remains active for map editing.
+
 ## Whole-body and first-person authoring
 
 The [Studio workspace](https://github.com/YoungJibbit95/Novacore-Engine/pull/192) can start a take from the current pose. Select a joint, set the playhead, edit the pose and add a key. Scrub before saving a new take. A saved motion file still needs a game import path.
