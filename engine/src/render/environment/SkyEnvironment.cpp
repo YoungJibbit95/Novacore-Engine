@@ -105,10 +105,33 @@ std::optional<SkyRadianceSnapshot> skyRadianceSnapshot(const RenderSky& sky) {
     result.horizonHeight = std::clamp(sky.horizonHeight, .05F, .95F);
     result.gradientPower = std::clamp(sky.gradientPower, .2F, 5.0F);
     result.exposure = std::clamp(sky.exposure, 0.0F, 4.0F);
-    result.haze = std::clamp(sky.hazeStrength, 0.0F, 1.0F);
+    // Dynamic haze already contributes to the horizon radiance and the
+    // directional scattering lobe. Keep the underlying gradient linear.
+    if (sky.dynamicDaylight && sky.solarAtmosphere) {
+        result.horizonHeight = .5F;
+        result.gradientPower = 1.15F;
+        result.exposure = 1.F;
+        result.haze = 0.F;
+    } else {
+        result.haze = std::clamp(sky.hazeStrength, 0.F, 1.F);
+    }
     result.clouds = std::clamp(bakedClouds, 0.0F, 1.0F);
     return result;
 }
+
+std::optional<SkyRadianceSnapshot> skyReflectionSnapshot(const RenderSky& sky) {
+    auto snapshot = skyRadianceSnapshot(sky);
+    if (snapshot && sky.dynamicDaylight && sky.solarAtmosphere) {
+        // GGX convolution is linear. Baking RGB basis functions once lets
+        // every mip follow the moving sun without invalidating the job.
+        snapshot->zenith = {1.F, 0.F, 0.F};
+        snapshot->horizon = {0.F, 1.F, 0.F};
+        snapshot->ground = {0.F, 0.F, 1.F};
+        snapshot->exposure = 1.F;
+    }
+    return snapshot;
+}
+
 Vec3 skyRadiance(const SkyRadianceSnapshot& sky, Vec3 ray) {
     const auto vertical = std::clamp(ray.y * .5F + .5F, 0.0F, 1.0F);
     const auto h = sky.horizonHeight;

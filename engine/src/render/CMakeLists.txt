@@ -12,6 +12,7 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/materials/MaterialImageUploader.cpp
     engine/src/render/vulkan/materials/MaterialFrame.cpp
     engine/src/render/environment/SkyEnvironment.cpp
+    engine/src/render/environment/DaylightWeather.cpp
     engine/src/render/Renderer.cpp
     engine/src/render/effects/AtmosphericParticles.cpp
     engine/src/render/vulkan/passes/effects/AtmosphericParticlePass.cpp

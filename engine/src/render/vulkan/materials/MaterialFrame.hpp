@@ -22,11 +22,18 @@ struct MaterialFrameUniforms final {
     std::array<float,4> fogColorDensity{};
     std::array<float,4> fogHeightStartPhase{};
     std::array<float,4> panorama{};
-    std::array<std::uint32_t,4> inspection{}; // x: RenderDebugView, y: solar scattering, zw: padding.
+    std::array<std::uint32_t,4> inspection{}; // x: RenderDebugView, y: solar scattering, z: daylight, w: padding.
     std::array<float,4> solarAtmosphere{-1, 0, 0, 0};
     std::array<float,4> hemisphereSlope{};
+    // Linear radiance coefficients of the dynamic, prefiltered sky.
+    std::array<float,4> skyZenith{}; // w is the box ambient intensity
+    std::array<float,4> skyHorizon{};
+    std::array<float,4> skyGround{}; // w is the cloud layer reference height
 };
-static_assert(sizeof(MaterialFrameUniforms) == 480);
+static_assert(sizeof(MaterialFrameUniforms) == 528);
+static_assert(offsetof(MaterialFrameUniforms, skyZenith) == 480);
+static_assert(offsetof(MaterialFrameUniforms, skyHorizon) == 496);
+static_assert(offsetof(MaterialFrameUniforms, skyGround) == 512);
 static_assert(offsetof(MaterialFrameUniforms, hemisphereSlope) == 464);
 static_assert(offsetof(MaterialFrameUniforms, solarAtmosphere) == 448);
 static_assert(offsetof(MaterialFrameUniforms, inspection) == 432);

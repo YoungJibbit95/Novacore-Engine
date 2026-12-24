@@ -20,5 +20,11 @@ void main() {
     float visibility = v_receives_shadow > 0.5 ? directionalVisibility(v_world_position, v_world_normal) : 1.0;
     float shade = clamp(v_ambient_diffuse.x + v_ambient_diffuse.y * visibility, 0.0, 1.0);
     vec4 fog = heightFog(v_world_position, v_to_sun);
-    out_color = vec4(blendDisplayHeightFog(v_color.rgb * shade, fog), linearHdr ? 1.0 : v_color.a);
+    vec3 lit = v_color.rgb * shade;
+    if (dynamicDaylight()) {
+        lit = v_color.rgb * (v_ambient_diffuse.x * material_frame.ambient_radiance.rgb
+            + v_ambient_diffuse.y * visibility * material_frame.key_radiance.rgb);
+        if (!linearHdr) lit /= lit + vec3(1.0);
+    }
+    out_color = vec4(blendDisplayHeightFog(lit, fog), linearHdr ? 1.0 : v_color.a);
 }

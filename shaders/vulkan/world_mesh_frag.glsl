@@ -56,15 +56,16 @@ layout(location = 7) in vec2 v_uv1;
 #ifdef MATERIAL_TEXTURES
 float cloudSunVisibility(vec3 position, vec3 sun) {
     vec4 atmosphere = material_frame.solar_atmosphere;
+    if (dynamicDaylight()) position.y -= material_frame.sky_ground.w;
     if (atmosphere.x < 0.0 || atmosphere.y <= 0.0 || sun.y <= 0.03
         || position.y >= 1000.0 || material_frame.panorama.w > 0.5) return 1.0;
     float height = cloudShadowHeight(position.y);
     // At ground level the sunward offset uses the sky's own curved-layer
     // projection. Both wind components wrap by whole 64-cell noise tiles.
-    vec2 p = position.xz * 0.00265 + sun.xz * (2.65 * height / (sun.y + 0.16))
-        + vec2(7.4, 18.2) - vec2(cloudWindX(atmosphere.x), cloudWindY(atmosphere.x));
+    vec2 p = cloudDomain(vec3(position.xz * 0.00265, height), sun, atmosphere.x);
     const mat2 octave = mat2(2.0, 1.0, -1.0, 2.0);
     float field = (0.52 * skyNoise(p) + 0.26 * skyNoise(octave * p)) / 0.78;
+    if (dynamicDaylight()) field += cloudDeckShift(atmosphere.y) / 0.78;
     float density = smoothstep(0.42, 0.68, field);
     return cloudShadowVisibility(density, atmosphere.y, sun.y, height);
 }
@@ -299,6 +300,10 @@ void main() {
 #if MESH_RECEIVER_COVER
     // The local blocker only informs the diffuse sky term, never a mirror
     // ray, the sun, local lights, emission or the air between eye and surface.
+#ifdef NOVACORE_DAYLIGHT_FRAME
+    // A below-horizon shadow map provides no information about sky access.
+    if (dynamicDaylight()) skyCover *= smoothstep(0.0, 0.12, lightDir.y);
+#endif
     indirect *= diffuseSkyAccess(skyCover, ambientVisibility, dot(normal, lightDir), dot(normal, view));
 #endif
 #ifdef MATERIAL_ENVIRONMENT
@@ -332,6 +337,13 @@ void main() {
     vec3 diffuseColor = albedo * (1.0 - metallic * 0.72);
     vec3 lit = diffuseColor * (ambient + keyDiffuse * (1.0 - ambient) + fillDiffuse);
     lit += fresnelColor * (specular + rim * 0.28);
+    if (dynamicDaylight()) {
+        vec3 key = material_frame.key_radiance.rgb;
+        vec3 bounce = material_frame.ambient_radiance.rgb;
+        lit = diffuseColor * (bounce * ambient + key * (keyDiffuse * (1.0 - ambient))
+                             + material_frame.fill_radiance.rgb * fillDiffuse);
+        lit += fresnelColor * (key * specular + bounce * (rim * 0.28));
+    }
 #endif
 #ifdef MATERIAL_TEXTURES
     vec3 emissive = material.emissive_normal_scale.rgb;

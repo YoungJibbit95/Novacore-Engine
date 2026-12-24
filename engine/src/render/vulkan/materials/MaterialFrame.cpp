@@ -68,6 +68,14 @@ void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const Rend
     world.parameters[1] = environmentPrepared ? 1.0F : 0.0F;
     world.parameters[2] = environmentPrepared ? static_cast<float>(skyCubeMipLevels - 1) : 0.0F;
     world.solarAtmosphere = solarAtmosphereParameters(frame.sky);
+    if (frame.sky.dynamicDaylight && world.solarAtmosphere[0] >= 0.F) {
+        world.inspection[2] = 1;
+        world.skyZenith = frame.sky.zenithColor;
+        world.skyZenith[3] = std::clamp(frame.lighting.ambientIntensity, .02F, .95F);
+        world.skyHorizon = frame.sky.horizonColor;
+        world.skyGround = frame.sky.groundColor;
+        world.skyGround[3] = world.fogHeightStartPhase[0];
+    }
     if (skyAvailable && frame.materialTexturesEnabled) {
         world.hemisphereSlope = hemisphereAmbientSlope(frame.sky);
     }
@@ -77,6 +85,9 @@ void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const Rend
     viewModel.parameters = world.parameters;
     viewModel.solarAtmosphere = world.solarAtmosphere;
     viewModel.inspection = world.inspection;
+    viewModel.skyZenith = world.skyZenith;
+    viewModel.skyHorizon = world.skyHorizon;
+    viewModel.skyGround = world.skyGround;
     viewModel.keyRadiance = world.keyRadiance;
     viewModel.fillRadiance = world.fillRadiance;
     viewModel.ambientRadiance = world.ambientRadiance;

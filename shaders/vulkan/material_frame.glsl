@@ -17,7 +17,13 @@ layout(set = 1, binding = 0, std140) uniform MaterialFrame {
     uvec4 inspection;
     vec4 solar_atmosphere; // cloud seconds (-1 for legacy), strength, haze, exposure
     vec4 hemisphere_slope;
+    vec4 sky_zenith;
+    vec4 sky_horizon;
+    vec4 sky_ground;
 } material_frame;
+
+#define NOVACORE_DAYLIGHT_FRAME 1
+bool dynamicDaylight() { return material_frame.inspection.z != 0u; }
 
 vec3 materialWorldPosition(vec4 camera_clip) {
     camera_clip.xy -= 2.0 * vec2(material_frame.right.w, material_frame.down.w) * camera_clip.w;

@@ -31,7 +31,7 @@ bool checkFrames(bool encode, bool environment, bool skyAvailable, bool textured
     frame.lighting.pointLights[0] = {{8, 2, 1}, 9, {1, 0.4F, 0.2F}, 2.5F};
 
     const auto stride = detail::materialFrameStride(alignment);
-    if (stride != ((480 + alignment - 1) / alignment) * alignment ||
+    if (stride != ((528 + alignment - 1) / alignment) * alignment ||
         detail::materialFrameOffset(RenderMeshLayer::World, false, stride) != 0 ||
         detail::materialFrameOffset(RenderMeshLayer::ViewModel, true, stride) != stride ||
         detail::materialFrameOffset(RenderMeshLayer::World, true, stride) != 2 * stride) return false;
@@ -54,6 +54,8 @@ bool checkFrames(bool encode, bool environment, bool skyAvailable, bool textured
            view.right[3] == 0 && view.down[3] == 0 && world.positionRadius[0] == std::array<float, 4>{8, 2, 1, 9} &&
            world.positionRadius == view.positionRadius && world.pointRadiance == panorama.pointRadiance &&
            world.inspection[0] == static_cast<unsigned>(RenderDebugView::Metallic) && world.inspection[1] == 1 &&
+           world.inspection[2] == 0 && world.skyZenith == zero && world.skyHorizon == zero &&
+           world.skyGround == zero && view.skyGround == zero && panorama.skyGround == zero &&
            world.inspection == view.inspection && world.inspection == panorama.inspection &&
            world.fogColorDensity[3] == 0.03F && view.fogColorDensity[3] == 0 && panorama.fogColorDensity[3] == 0 &&
            world.solarAtmosphere[0] == 12.5F && view.solarAtmosphere == world.solarAtmosphere &&

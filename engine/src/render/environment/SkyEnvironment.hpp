@@ -20,7 +20,7 @@ namespace novacore::render::detail {
     const auto bounded = [](float value, float maximum) {
         return std::isfinite(value) ? std::clamp(value, 0.0F, maximum) : 0.0F;
     };
-    return {seconds, bounded(sky.cloudStrength, 1), bounded(sky.hazeStrength, 1), bounded(sky.exposure, 4)};
+    return {seconds, bounded(sky.cloudStrength, 1), bounded(sky.hazeStrength, 1), sky.dynamicDaylight ? 1.F : bounded(sky.exposure, 4)};
 }
 
 // Immutable, pre-display linear radiance. No camera, direct solar disc/glow,
@@ -31,6 +31,9 @@ struct SkyRadianceSnapshot final {
     bool operator==(const SkyRadianceSnapshot&) const = default;
 };
 [[nodiscard]] std::optional<SkyRadianceSnapshot> skyRadianceSnapshot(const RenderSky& sky);
+// In daylight mode the GPU recombines prefiltered linear gradient weights
+// with this frame's radiance. Only the weights belong to the immutable bake.
+[[nodiscard]] std::optional<SkyRadianceSnapshot> skyReflectionSnapshot(const RenderSky& sky);
 [[nodiscard]] math::Vec3 skyRadiance(const SkyRadianceSnapshot& sky, math::Vec3 unitDirection);
 // Vulkan cube layer order +X,-X,+Y,-Y,+Z,-Z, with texel t increasing downward.
 [[nodiscard]] math::Vec3 skyCubeDirection(std::uint32_t face, float s, float t);

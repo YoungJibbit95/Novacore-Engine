@@ -23,6 +23,8 @@ vec4 heightFog(vec3 position, vec3 toSun) {
     float integral = slope < 0.01 ? 1.0 - 0.5 * slope + slope * slope / 6.0
                                  : (1.0 - exp(-slope)) / slope;
     float opticalDepth = density * (distance - start) * exp(max(beginExponent, endExponent)) * integral;
+    float molecular = dynamicDaylight()
+        ? molecularDepth(startHeight - baseHeight, position.y - baseHeight, distance - start) : 0.0;
     float sunVisibility = 1.0;
     if (material_frame.inspection.y != 0u && material_frame.solar_atmosphere.x >= 0.0) {
         float lengthInFog = distance - start;
@@ -30,15 +32,24 @@ vec4 heightFog(vec3 position, vec3 toSun) {
         opticalDepth *= driftingFog(material_frame.eye.xyz + direction * start,
                                     direction * lengthInFog, material_frame.solar_atmosphere.x);
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
-        sunVisibility = fogShaftVisibility(direction, start, lengthInFog, endExponent - beginExponent, opticalDepth);
+        if (!dynamicDaylight() || toSun.y > 0.0)
+            sunVisibility = fogShaftVisibility(direction, start, lengthInFog,
+                                               endExponent - beginExponent, opticalDepth + molecular);
 #endif
     }
-    float transmittance = exp(-opticalDepth);
+    float transmittance = exp(-(opticalDepth + molecular));
 
     float g = material_frame.fog_height_start_phase.w;
     float sunAngle = clamp(dot(direction, toSun), -1.0, 1.0);
     float phaseRoot = inversesqrt(max(0.04, 1.0 + g*g - 2.0*g*sunAngle));
     float phase = (1.0 - g*g) * phaseRoot * phaseRoot * phaseRoot;
+    if (dynamicDaylight()) {
+        float fraction = molecular / max(opticalDepth + molecular, 1e-8);
+        vec3 source = daylightInscatter(material_frame.fog_color_density.rgb, material_frame.sky_zenith.rgb,
+                                       material_frame.sky_ground.rgb, material_frame.key_radiance.rgb,
+                                       direction.y, sunAngle, phase, fraction, sunVisibility);
+        return vec4(source, transmittance);
+    }
     vec3 scatter = material_frame.fog_color_density.rgb *
                    (vec3(0.72) + 0.28 * phase * sunVisibility * material_frame.key_radiance.rgb);
 #if NOVACORE_REFERENCE_LOOK

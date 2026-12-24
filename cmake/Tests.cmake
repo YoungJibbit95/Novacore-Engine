@@ -99,6 +99,11 @@ foreach(contract IN ITEMS gpu_world_box gpu_mesh_draw mesh_batch mesh_hiz vulkan
     add_test(NAME novacore_${contract}_tests COMMAND novacore_${contract}_tests)
 endforeach()
 
+add_executable(novacore_daylight_weather_tests tests/daylight_weather_tests.cpp)
+target_link_libraries(novacore_daylight_weather_tests PRIVATE novacore_engine)
+novacore_copy_mingw_runtime(novacore_daylight_weather_tests)
+add_test(NAME novacore_daylight_weather_tests COMMAND novacore_daylight_weather_tests)
+
 add_executable(novacore_sky_environment_tests tests/sky_environment_tests.cpp)
 target_link_libraries(novacore_sky_environment_tests PRIVATE novacore_engine)
 novacore_copy_mingw_runtime(novacore_sky_environment_tests)

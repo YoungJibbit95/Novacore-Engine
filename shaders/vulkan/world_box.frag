@@ -16,5 +16,13 @@ void main() {
         return;
     }
     vec4 fog = heightFog(v_world_position, v_to_sun);
-    out_color = vec4(blendDisplayHeightFog(v_color.rgb, fog), linearHdr ? 1.0 : v_color.a);
+    vec3 lit = v_color.rgb;
+    if (dynamicDaylight()) {
+        float ambient = material_frame.sky_zenith.w;
+        float diffuse = max(dot(v_world_normal, v_to_sun), 0.0);
+        lit = v_base_color * (ambient * material_frame.ambient_radiance.rgb
+            + (1.0 - ambient) * diffuse * material_frame.key_radiance.rgb);
+        if (!linearHdr) lit /= lit + vec3(1.0);
+    }
+    out_color = vec4(blendDisplayHeightFog(lit, fog), linearHdr ? 1.0 : v_color.a);
 }
