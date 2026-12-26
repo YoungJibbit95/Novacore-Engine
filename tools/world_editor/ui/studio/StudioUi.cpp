@@ -23,6 +23,7 @@
 #include "imgui_impl_sdl3.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace novacore::editor {
 struct StudioUi::Impl {
@@ -110,6 +111,20 @@ void StudioFrame::readKeyboardCapture(bool popup,bool navigating,bool dragging) 
     keyboardNavigation=panelInput&&io.NavVisible;
 }
 
+void navigateStudioAssetPreview(AssetPreview& preview,Rect region) {
+    const auto& io=ImGui::GetIO();
+    const auto origin=ImGui::GetMainViewport()->Pos;
+    const auto inside=[&](ImVec2 p) { return region.contains(p.x-origin.x,p.y-origin.y); };
+    if (!preview.active() || !inside(io.MousePos) || io.WantCaptureMouse || io.WantTextInput ||
+        ImGui::IsAnyItemActive() || ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) ||
+        ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)) return;
+    if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && inside(io.MouseClickedPos[ImGuiMouseButton_Right])) {
+        preview.yaw=std::remainder(preview.yaw+io.MouseDelta.x*.35F,360.F);
+        preview.pitch=std::clamp(preview.pitch-io.MouseDelta.y*.35F,-80.F,80.F);
+    }
+    if (io.MouseWheel!=0) preview.zoom=std::clamp(preview.zoom*std::exp(-io.MouseWheel*.14F),.6F,3.F);
+}
+
 bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput& native,
     bool navigating,bool help,StudioFrame& frame,std::string& error,
     const AssetBrowser* browser,AssetPreview* preview,WorldMeshResources* resources,bool placingDrag,
@@ -140,6 +155,17 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     if (catalogAction) {
         p.workspace.active=Workspace::World;
         p.workspace.initialSelection=true;
+    }
+    // Find in Assets and From map already resolve the exact ID. Route the
+    // next frame through the regular workspace transition without changing
+    // the active map object, multi-selection, camera or undo cursor.
+    const bool reveal=std::exchange(p.assets.previewInContent,false);
+    if (reveal && previousWorkspace==Workspace::World && browser && preview && resources &&
+        !comparing && !e.pendingMesh && !e.wall.active && !e.drag && e.request==FileRequest::None) {
+        p.workspace.active=Workspace::Content;
+        p.workspace.initialSelection=true;
+        p.assets.revealSelected=true;
+        p.assets.details=true;
     }
     const bool agentRequested=drawStudioHeader(e,keys,p.workspace.active,browser,preview,p.panels,accept&&!placingDrag,mapEditing);
     drawAgentDialog(p.agent,agentRequested,e,browser,p.workspace.active,options,renderer,p.assets.selected,
@@ -209,14 +235,20 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
                 ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoDocking|
                 ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav;
             if (ImGui::Begin("##catalog-preview-label",nullptr,flags)) {
-                ImGui::TextUnformatted(preview&&preview->surfaceSample()?"Surface Preview / 1 m cube":"Asset Preview");
+                const auto& assets=p.assets;
+                const auto* label=preview&&preview->surfaceSample()?"Surface Preview / 1 m cube":
+                    preview&&preview->active()&&preview->assetId()==assets.reference.id?"A  /  Reference":
+                    preview&&preview->active()&&preview->assetId()==assets.candidate.id?"B  /  Candidate":"Asset Preview";
+                ImGui::TextUnformatted(label);
                 if (preview&&preview->active()) {
                     auto id=preview->assetId();
-                    ImGui::TextUnformatted(id.data(),id.data()+id.size());
+                    ImGui::TextWrapped("%.*s",static_cast<int>(id.size()),id.data());
+                    ImGui::TextDisabled("RMB orbit  /  Wheel zoom");
                 } else ImGui::TextWrapped("Select a cooked mesh or surface texture for a 3D preview.");
             }
             ImGui::End();
         }
+        if (preview && accept && !frame.workspaceChanged) navigateStudioAssetPreview(*preview,region);
     } else {
         p.panels.help=false;
         if (frame.workspace==Workspace::Diagnostics) drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels,p.diagnostics);

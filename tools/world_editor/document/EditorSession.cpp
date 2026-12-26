@@ -231,7 +231,7 @@ bool EditorSession::addMesh(std::string assetId,Vec3 position,Vec3 rotationDegre
     const auto id=newId();
     WorldObject mesh{id,assetId,position,WorldMeshInstance{assetId,rotationDegrees}};
     if (!valid(mesh)) return false;
-    commit(doc.objects.size(),{},std::move(mesh),id,"STATIC MESH PLACED - NONBLOCKING");
+    commit(doc.objects.size(),{},std::move(mesh),id,"STATIC MESH PLACED");
     pendingMesh.reset();
     return true;
 }

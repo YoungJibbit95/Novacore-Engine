@@ -1,4 +1,5 @@
 #include "ui/studio/StudioAssetBrowser.hpp"
+#include "ui/studio/StudioAssetBrowserComparison.hpp"
 #include "ui/studio/StudioMeshAudit.hpp"
 #include "assets/AssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
@@ -332,6 +333,7 @@ void drawCatalogItems(const AssetBrowser& browser,AssetBrowserState& state,Studi
         if (activated) {
             state.selected=item.id;
             state.details=true;
+            if (catalogWorkspace) state.inspected.clear();
         }
         if (probes.probe) probeStudioWidget(probes,"asset."+item.id);
         // Keep ownership after a genuine row drag leaves the clipped list.
@@ -725,15 +727,28 @@ bool drawReplacementAction(const AssetBrowser& browser,AssetPreview& preview,Wor
         state.editUsed=editor.revision;
         state.replacementError.clear();
         state.replaceable=0;
+        state.movement={0,0,assets::hasWorldCollisionBox(*asset)};
         for (const auto& o:editor.doc.objects) {
             const auto* mesh=std::get_if<world::WorldMeshInstance>(&o.data);
-            if (mesh && mesh->assetId!=asset->id && editor.selectionRank(o.id)) ++state.replaceable;
+            if (!mesh || mesh->assetId==asset->id || !editor.selectionRank(o.id)) continue;
+            ++state.replaceable;
+            state.movement.include(*mesh,browser.manifest());
         }
     }
-    const bool busy=editor.drag || editor.numericRow || editor.pendingMesh || editor.wall.active;
+    const bool busy=editor.drag || editor.numericRow || editor.pendingMesh || editor.wall.active ||
+        editor.request!=FileRequest::None;
     const auto* reason=asset->cookedPath.empty()?"No cooked mesh":
         !state.replaceable?"No different meshes selected":busy?"Finish the current edit first":nullptr;
     if (reason) { ImGui::TextWrapped("%s",reason); return false; }
+    if (state.movement.needsChoice()) {
+        ImGui::PushStyleColor(ImGuiCol_Text,ImVec4{1.F,.76F,.4F,1.F});
+        if (state.movement.changed)
+            ImGui::TextWrapped("New default would %s movement on %zu. Review on Apply.",
+                state.movement.targetBlocks?"block":"allow",state.movement.changed);
+        if (state.movement.unknown)
+            ImGui::TextWrapped("Unknown movement defaults on %zu. Review on Apply.",state.movement.unknown);
+        ImGui::PopStyleColor();
+    }
     const auto label="Try on "+std::to_string(state.replaceable)+(state.replaceable==1?" mesh":" meshes");
     const bool trySwap=ImGui::Button(label.c_str(),{-1,0});
     probeStudioWidget(probes,"asset-try-selection");
@@ -754,17 +769,40 @@ bool drawReplacementAction(const AssetBrowser& browser,AssetPreview& preview,Wor
 }
 
 bool revealStudioAsset(const AssetBrowser& browser,AssetBrowserState& state,std::string_view id) {
-    if (id.empty() || !browser.find(id)) return false;
+    const auto* asset=browser.find(id);
+    if (id.empty() || !asset) return false;
     state.selected=std::string(id);
     clearFilters(state);
     state.revealSelected=true;
     state.details=true;
+    state.previewInContent=!asset->cookedPath.empty() &&
+        (asset->kind==assets::AssetKind::Mesh || asset->kind==assets::AssetKind::Texture);
     return true;
 }
 
 bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
     AssetBrowserState& state,StudioPanelState& probes,bool enabled,std::optional<std::string>& dragAsset,bool catalogWorkspace) {
     bool placed=false;
+    // Invalidate before any lookup, including while the dock tab is hidden.
+    // Different project catalogs can have the same local revision number.
+    if (state.catalog!=&browser || state.catalogRevision!=browser.catalogRevision()) {
+        if (state.catalog) {
+            preview.close();
+            if (!state.reference.id.empty()) editor.status="Catalog changed. Pin a new comparison.";
+        }
+        state.catalog=&browser;
+        state.catalogRevision=browser.catalogRevision();
+        state.revisionUsed=0;
+        state.kindUsed=-1;
+        state.reference={};
+        state.candidate={};
+        state.meadowPalette=meadowPalette(browser);
+        state.inspected.clear();
+        state.previewError.clear();
+        state.replacementTarget.clear();
+        state.replacementError.clear();
+        if (!browser.find(state.selected)) state.selected.clear();
+    }
     if (ImGui::Begin(catalogWorkspace?"Content Browser":"Asset Browser",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
         probes.mapUsage.update(editor,&browser.manifest(),browser.catalogRevision());
@@ -772,12 +810,6 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         const auto width=ImGui::GetContentRegionAvail().x;
         const float gap=ImGui::GetStyle().ItemSpacing.x;
         const float buttonPadding=2*ImGui::GetStyle().FramePadding.x;
-        if (state.revisionUsed!=browser.catalogRevision()) {
-            state.meadowPalette=meadowPalette(browser);
-            state.inspected.clear();
-            state.replacementError.clear();
-            if (state.revisionUsed) preview.close();
-        }
         const auto* selected=browser.find(state.selected);
         if (!selected) state.details=false;
         const bool narrow=width<ImGui::GetFontSize()*30;
@@ -802,8 +834,10 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
         if (details) {
             ImGui::BeginDisabled(!selected||(!texture&&selected->kind!=assets::AssetKind::Mesh)||selected->cookedPath.empty());
             if (browserButton(previewLabel,size,inspecting)&&selected) {
-                if (inspecting) preview.close();
-                else if (preview.open(browser,selected->id)) editor.pendingMesh.reset();
+                if (inspecting) {
+                    preview.close();
+                    state.previewError.clear();
+                } else if (catalog::show(browser,preview,state,*selected)) editor.pendingMesh.reset();
             }
             probeStudioWidget(probes,"asset-preview");
             ImGui::EndDisabled();
@@ -845,18 +879,24 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
             ImGui::EndChild();
             if (!narrow) ImGui::SameLine();
         }
+        const bool selectionChanged=state.inspected!=state.selected;
+        if (selectionChanged) {
+            state.inspected=state.selected;
+            state.replacementError.clear();
+            state.previewError.clear();
+            if (catalogWorkspace && !placed) catalog::inspect(browser,preview,state);
+        }
         if (details && ImGui::BeginChild("##asset-details",{0,0},ImGuiChildFlags_Borders)) {
-            if (state.inspected!=state.selected) {
-                ImGui::SetScrollY(0);
-                state.inspected=state.selected;
-                state.replacementError.clear();
-                if (catalogWorkspace && !placed) {
+            if (selectionChanged) ImGui::SetScrollY(0);
+            if (catalogWorkspace) {
+                if (ImGui::Button("Back to World",{-1,0})) {
                     preview.close();
-                    const auto* asset=browser.find(state.selected);
-                    if (asset && !asset->cookedPath.empty() &&
-                        (asset->kind==assets::AssetKind::Mesh || asset->kind==assets::AssetKind::Texture))
-                        (void)preview.open(browser,asset->id);
+                    placed=true;
                 }
+                probeStudioWidget(probes,"asset-back-world");
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                    ImGui::SetTooltip("Return to the same selection and World camera.");
+                catalog::compare(browser,preview,state,probes);
             }
             ImGui::PushID(state.selected.c_str());
             const auto* current=browser.find(state.selected);
@@ -883,7 +923,8 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
                 } else ImGui::TextWrapped("Select a mesh or box in World to apply this texture.");
             }
             if (!resources.error().empty()) ImGui::TextWrapped("%s",resources.error().c_str());
-            if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());
+            if (!state.previewError.empty()) ImGui::TextWrapped("%s",state.previewError.c_str());
+            else if (!preview.error().empty()) ImGui::TextWrapped("%s",std::string(preview.error()).c_str());
             if (editor.pendingMesh)
                 ImGui::TextWrapped("Place on %s | %.0f deg | Esc cancels",editor.placement.surface?"surface":"grid",editor.placement.yawDegrees);
             if (preview.active()) drawPreviewControls(preview,catalogWorkspace);

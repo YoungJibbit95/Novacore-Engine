@@ -6,8 +6,18 @@
 #include <string>
 #include <vector>
 
+namespace novacore::assets { class AssetManifest; }
 namespace novacore::editor {
 struct EditorSession;
+
+// Only inherited movement flags can change meaning during a mesh swap.
+struct MovementImpact {
+    std::size_t changed{},unknown{};
+    bool targetBlocks{};
+    [[nodiscard]] bool needsChoice() const { return changed || unknown; }
+    void include(const world::WorldMeshInstance& source,const assets::AssetManifest& catalog);
+};
+enum class MovementChoice { Unreviewed, KeepBlockingState, InheritTarget };
 
 // A proposed edit. No preview object enters the document or save stream.
 class MeshReplacement {
@@ -15,6 +25,8 @@ public:
     [[nodiscard]] bool prepare(EditorSession& editor,const std::string& target);
     [[nodiscard]] bool current(const EditorSession& editor) const;
     [[nodiscard]] bool commit(EditorSession& editor);
+    [[nodiscard]] MovementImpact movementImpact(const assets::AssetManifest& catalog) const;
+    [[nodiscard]] bool commit(EditorSession& editor,const assets::AssetManifest& catalog,MovementChoice choice);
     [[nodiscard]] const std::string& target() const { return target_; }
     [[nodiscard]] const std::vector<ObjectDelta>& changes() const { return changes_; }
     [[nodiscard]] std::size_t skipped() const { return skipped_; }

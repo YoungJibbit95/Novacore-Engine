@@ -6,7 +6,24 @@ Choose **All objects** in the Content Browser or the map drawer to filter by wha
 
 Start from an editable copy. Inspect the selected mesh and its uses before replacing it. Undo the operation, repeat it, save and reopen the world. Start the consumer game to validate collisions and markers.
 
-In the [expanded Studio workspace](https://github.com/YoungJibbit95/Novacore-Engine/pull/192), **From map** resolves an object's assets. **Focus in map** and **Next in map** take you back to instances. Drag a mesh onto the world or use **Place in World**. Construction groups wall or stair placement into one undo step.
+### Compare models from the catalog
+
+1. Select the objects you want to edit in World. In the Inspector, choose **Find in Assets** to open the active object's cooked model in Content. **From map** also lets you choose its base color override. On a narrow dock, switch between **Assets** and **Details**.
+2. Choose **Pin A to compare**. Search by name, path or tags, then select a second mesh for **B**. Change the search or filters to try more candidates. The pinned model stays available.
+3. Use **A** and **B** to switch the 3D view and the asset used by **Place** and **Try on** together. Drag with the right mouse button to orbit and use the wheel to zoom. The camera keeps its angle and relative zoom. Each model fits the preview separately. Compare the X, Y and Z dimensions in metres, catalog size estimates when available and default movement collision before placing. World instance scale and overrides are separate.
+4. **Back to World** preserves the current World camera and ordered selection. **Focus in map**, **Prev** and **Next in map** deliberately select and frame another instance. **Unpin** ends the comparison. Reloading the catalog clears both comparison slots.
+
+### Place or replace
+
+Drag a cooked mesh from the World drawer onto the map, or use **Place in World** in Content and click the destination. Escape cancels. A new mesh inherits the catalog's movement setting. Construction groups wall or stair placement into one undo step.
+
+Choose **Try on** to preview a replacement on the selected meshes. Compare **Original** and **Replacement** in World. **Cancel** or Escape leaves the map untouched. **Apply** keeps names, transforms, texture overrides, tiling and explicit blocking settings in one undo step. Non-mesh objects and instances already using the target are skipped.
+
+If the new model would change inherited movement blocking, choose **Keep blocking state** to write overrides only on affected instances. This requires map schema 4. **Use default** adopts the new model's catalog setting. When an original catalog entry is missing, its prior default is unknown and **Keep blocking state** is unavailable. **Back to preview** returns without committing.
+
+The replacement model supplies its collision bounds and project-defined surface properties under either choice. Nemisis uses the new asset's `wallrun` tag to determine whether a blocking surface supports a wall run. Verify clearances and movement in the game.
+
+**Saving object IDs.** World JSON preserves the object IDs across replacement and reopening. Project-specific map formats may convert records on save. In a Nysa `.map`, replacing a native model moves it to the Studio overlay with an ID such as `studio.nysa.model.3`. Other native IDs can be renumbered when the map reopens.
 
 Hold the right mouse button or Space for camera navigation. Use WASD and Q/E, Shift for speed and C for fine movement. Release navigation before pressing F to frame a selection or Shift+F to see the map. Ctrl+1 stores a view and 1 recalls it. The Codex panel supports an explicit clipboard handoff and reviewable position changes.
 
