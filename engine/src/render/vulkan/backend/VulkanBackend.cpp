@@ -14,6 +14,7 @@
 #include "../passes/environment/EnvironmentPass.hpp"
 #include "../passes/effects/AtmosphericParticlePass.hpp"
 #include "../passes/mesh/MeshPass.hpp"
+#include "../passes/reflection/PlanarReflectionPass.hpp"
 #include "../passes/mesh/GpuMeshDraws.hpp"
 #include "../passes/mesh/MeshHiZ.hpp"
 #include "../passes/mesh/MeshInstanceStream.hpp"
@@ -180,6 +181,7 @@ struct VulkanBackend::Impl final {
     VkPipeline worldMeshPipeline = VK_NULL_HANDLE;
     VulkanDirectionalShadowMap directionalShadowMap;
     VulkanMaterialTextures materialTextureOwner;
+    detail::PlanarReflectionPass reflections;
     bool materialTextureOwnerInitialized = false;
     RendererCreateInfo createInfo{};
     bool materialTexturesPrepared = false;
@@ -424,11 +426,6 @@ struct VulkanBackend::Impl final {
         lastSkyEnvironmentDrawCount = 0;
         materialTexturesPrepared = materialTextureOwner.prepare(frame, swapchainResources.format(), commandPool, deviceContext.graphicsQueue(),
                                                                 skyPipeline != VK_NULL_HANDLE);
-        if (frame.camera3D.enabled) {
-            materialTextureOwner.updateFrame(currentFrame, frame, renderTargets.worldExtent(), swapchainResources.format(),
-                                             skyPipeline != VK_NULL_HANDLE, worldHistory.jitter(),
-                                             swapchainResources.extent().height);
-        }
         materialTexturesReady = false;
         materialDraws = {};
         if (!materialTexturesPrepared) {
@@ -515,6 +512,16 @@ struct VulkanBackend::Impl final {
 
         const auto worldViewProjection = frame.camera3D.enabled
             ? worldHistory.projection(viewProjectionForCamera(frame.camera3D, renderTargets.worldExtent())) : Mat4{};
+        const auto reflection = reflections.record(deviceContext, pipelineBuildCounters, commandBuffer,
+            renderTargets.worldExtent(), frame, worldViewProjection, meshStore.resources(), materialTextureOwner,
+            currentFrame, frameSerial, skyEnvironmentPrepared);
+        // Current fence slot is writable until submit. Capture and world use
+        // the same camera rays, temporal jitter and dynamic light snapshot.
+        if (frame.camera3D.enabled) {
+            materialTextureOwner.updateFrame(currentFrame, frame, renderTargets.worldExtent(), swapchainResources.format(),
+                                             skyPipeline != VK_NULL_HANDLE, worldHistory.jitter(),
+                                             swapchainResources.extent().height, reflection);
+        }
         const auto* boxShadows = directionalShadowsPrepared ? &directionalShadowMap : nullptr;
         const bool indirectBoxes = worldBoxPipeline && frame.camera3D.enabled && frame.gpuDrivenWorldBoxes &&
             gpuWorldBoxes.dispatch(deviceContext, pipelineBuildTarget(), commandBuffer, currentFrame, frame,
@@ -668,6 +675,7 @@ struct VulkanBackend::Impl final {
         gpuMeshDraws.destroy(deviceContext);
         meshInstances.destroy(deviceContext);
         meshInstancePipelines.destroy(deviceContext.device());
+        reflections.destroy(deviceContext.device(), materialTextureOwner);
         worldHistory.destroy(deviceContext.device());
         gtao.destroy(deviceContext.device());
         postProcess.destroy(deviceContext.device());
@@ -1288,6 +1296,9 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.lastMaterialAnisotropicDrawCount = impl_->materialDraws.anisotropic;
     stats.skyEnvironmentReflectionsReady = impl_->skyEnvironmentReflectionsReady;
     stats.lastSkyEnvironmentDrawCount = impl_->lastSkyEnvironmentDrawCount;
+    stats.planarReflectionDraws = impl_->reflections.draws();
+    stats.planarReflectionIndices = impl_->reflections.indices();
+    stats.planarReflectionBytes = impl_->reflections.bytes();
     stats.directionalShadowsReady = impl_->directionalShadowsReady;
     stats.directionalShadowResolution = impl_->directionalShadowsReady ? impl_->directionalShadowMap.resolution() : 0;
     stats.lastDirectionalShadowCasterDrawCount = impl_->lastDirectionalShadowCasterDrawCount;

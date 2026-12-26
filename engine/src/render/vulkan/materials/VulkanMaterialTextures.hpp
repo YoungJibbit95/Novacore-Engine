@@ -3,6 +3,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "novacore/render/Renderer.hpp"
 #include <vulkan/vulkan.h>
+#include <optional>
 
 namespace novacore::render {
 
@@ -28,7 +29,10 @@ class VulkanMaterialTextures final {
     bool prepare(const RenderFrameInfo& frame, VkFormat outputFormat,
                  VkCommandPool pool, VkQueue queue, bool skyAvailable);
     void updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent, VkFormat outputFormat,
-                     bool skyAvailable, std::array<float, 2> worldJitter, std::uint32_t outputHeight);
+                     bool skyAvailable, std::array<float, 2> worldJitter, std::uint32_t outputHeight,
+                     std::optional<float> reflectionHeight);
+    // Attach once before first capture, detach after completion on resize.
+    void setReflectionView(VkImageView view);
     // Keep progress with the mesh until all descriptors are ready. Retry only
     // on deferral. No partially populated set is ever returned to a draw.
     [[nodiscard]] std::shared_ptr<Asset> upload(const assets::GltfMeshData& mesh, std::shared_ptr<Stream>& progress,

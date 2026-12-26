@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace novacore::render::detail {
 
@@ -12,7 +13,7 @@ struct MaterialFrameUniforms final {
     std::array<float, 4> right{};
     std::array<float, 4> down{};
     std::array<float, 4> forward{};
-    std::array<float, 4> eye{};
+    std::array<float, 4> eye{}; // w: horizontal reflection plane height
     std::array<float, 4> parameters{}; // manual sRGB encoding, sky IBL enabled, maximum sky mip, local light count
     std::array<float, 4> keyRadiance{1,1,1,0};
     std::array<float, 4> fillRadiance{1,1,1,0};
@@ -22,7 +23,7 @@ struct MaterialFrameUniforms final {
     std::array<float,4> fogColorDensity{};
     std::array<float,4> fogHeightStartPhase{};
     std::array<float,4> panorama{};
-    std::array<std::uint32_t,4> inspection{}; // x: RenderDebugView, y: solar scattering, z: daylight, w: padding.
+    std::array<std::uint32_t,4> inspection{}; // x: RenderDebugView, y: solar scattering, z: daylight, w: current planar capture.
     std::array<float,4> solarAtmosphere{-1, 0, 0, 0};
     std::array<float,4> hemisphereSlope{};
     // Linear radiance coefficients of the dynamic, prefiltered sky.
@@ -65,6 +66,7 @@ void setMaterialFrameLights(MaterialFrameUniforms& frame, const RenderWorldLight
 // Only shader-visible bytes are written. Alignment gaps belong to the caller.
 void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const RenderFrameInfo& frame,
                         std::uint32_t width, std::uint32_t height, bool encode, bool environmentPrepared,
-                        bool skyAvailable, std::array<float, 2> worldJitter = {}, std::uint32_t outputHeight = 0);
+                        bool skyAvailable, std::array<float, 2> worldJitter = {}, std::uint32_t outputHeight = 0,
+                        std::optional<float> reflectionHeight = {});
 
 } // namespace novacore::render::detail

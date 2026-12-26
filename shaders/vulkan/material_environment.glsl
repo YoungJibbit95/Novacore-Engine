@@ -4,7 +4,7 @@
 #define NOVACORE_REFERENCE_LOOK 1
 #endif
 
-// Khronos split-sum GGX specular IBL. Scene-global sky radiance only.
+// Khronos split-sum GGX specular IBL. Filtered sky with optional planar visibility.
 layout(set = 2, binding = 0) uniform samplerCube sky_environment;
 layout(set = 2, binding = 1) uniform sampler2D sky_brdf;
 
@@ -55,13 +55,21 @@ vec4 materialSkyEnvironment(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 alb
         radiance = skyScatter(radiance, reflection, sun, solarTint(material_frame.key_radiance.rgb),
                               material_frame.solar_atmosphere, roughness);
     }
+#ifdef NOVACORE_WATER_LIGHTING
+    radiance = planarRadiance(radiance, view, mirror, roughness);
+#endif
     vec2 ab = textureLod(sky_brdf, vec2(nv, roughness), 0.0).rg;
     vec4 reflectance = environmentReflectance(albedo, ab);
     vec3 specular = mix(vec3(reflectance.a), reflectance.rgb, metallic);
     float visibility = materialHorizonVisibility(dot(reflection, surfaceNormal));
 #if NOVACORE_REFERENCE_LOOK
+#ifdef NOVACORE_WATER_LIGHTING
+    if (waterCoverage > 0.0) {
+        float water = waterCoverage;
+#else
     if (v_material_response.x > 0.5 && surfaceNormal.y > 0.48) {
         float water = smoothstep(0.48, 0.88, surfaceNormal.y);
+#endif
         // The LUT already accounts for the shading hemisphere. Only mask the
         // extra part hidden by the geometric horizon when a crest tilts away.
         // A flat sheet therefore retains its full grazing Fresnel response.

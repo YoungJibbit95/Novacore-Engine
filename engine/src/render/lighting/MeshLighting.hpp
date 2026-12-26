@@ -74,10 +74,10 @@ struct MeshNormalTransform final {
 }
 
 // The textured pipeline uses GGX and has no legacy rim/specular multipliers.
-// Reuse their two lanes. Water has low=1 and high=phase. Solids
+// Reuse their two lanes. Water has low=1-depth/8 and high=phase. Solids
 // reserve low=0..0.25 for exposure to rain and high=0..1 for snow.
 // The gap below 0.5 holds terrain and foliage with 12-bit wetness.
-// Keep the ordinary, water and fallback encodings bit-identical.
+// Zero optical depth preserves the original water encoding.
 [[nodiscard]] inline std::uint32_t packMeshSurfaceResponse(
     const RenderMesh3D& mesh, bool textured, float rim, float specular) {
     if (!textured) return packUnitPair(rim, specular);
@@ -96,7 +96,9 @@ struct MeshNormalTransform final {
         return packUnitPair(0.25F * wet, mesh.surfaceSnow);
     }
     constexpr float period = 32.0F;
-    return packUnitPair(1.0F, std::fmod(clock, period) / period);
+    const float depth = std::isfinite(mesh.waterDepthMeters) ?
+        std::clamp(mesh.waterDepthMeters, 0.F, 3.75F) : 0.F;
+    return packUnitPair(1.0F - depth * 0.125F, std::fmod(clock, period) / period);
 }
 
 // Octahedral unit-direction packing. Both hemispheres and zero components

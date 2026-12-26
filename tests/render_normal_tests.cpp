@@ -1,4 +1,5 @@
 #include "../engine/src/render/lighting/MeshLighting.hpp"
+#include "../engine/src/render/vulkan/passes/reflection/PlanarView.hpp"
 #include "../engine/src/render/vulkan/passes/mesh/MeshDrawConstants.hpp"
 #include "../engine/src/render/vulkan/passes/mesh/MeshDrawMath.hpp"
 
@@ -232,6 +233,91 @@ void testOutdoorSurfaceResponse() {
            "leaf sun shares the diffuse budget and respects incident side, snow and metal");
 }
 
+void testPlanarReflection() {
+    using namespace novacore::render;
+    namespace planar = detail::planar;
+    static_assert(planar::dimension(0) == 0 && planar::dimension(1) == 1 &&
+                  planar::dimension(1921) == 481 && planar::dimension(1080) == 270);
+    RenderCamera3D camera{};
+    camera.position = {-114, 1.7F, -48};
+    camera.pitchDegrees = -12;
+    RenderMesh3D lake;
+    lake.surfaceRippleSeconds = 12.F;
+    const auto phase = detail::packMeshSurfaceResponse(lake, true, 0, 0) >> 16;
+    for (float depth : {-1.F, 0.F, .42F, .85F, 4.F, std::numeric_limits<float>::infinity()}) {
+        lake.waterDepthMeters = depth;
+        const auto word = detail::packMeshSurfaceResponse(lake, true, 0, 0);
+        const auto expected = std::isfinite(depth) ? std::clamp(depth, 0.F, 3.75F) : 0.F;
+        expect((word >> 16) == phase && (word & 65535) > 32768 &&
+               std::abs(8.F * (1.F - float(word & 65535) / 65535.F) - expected) < 0.00007F,
+               "optical depth stays in the water band and never changes the clock");
+    }
+    const detail::CameraBounds pond{{-114, .03318F, -29}, {18.0324F, .01418F, 10.508F}, true};
+    const auto frustum = detail::cameraFrustum(detail::cameraViewProjection(camera, 1921, 1081));
+    planar::Receiver receiver;
+    receiver.consider(lake, {}, frustum, camera.position);
+    receiver.consider(lake, pond, frustum, {-114, 0, -48});
+    auto hidden = pond;
+    hidden.center.z = -80;
+    receiver.consider(lake, hidden, frustum, camera.position);
+    expect(receiver.score == 0, "missing, hidden and underwater receivers skip capture");
+    RenderMesh3D wet;
+    wet.surfaceWetness = 1;
+    wet.surfaceProfile = RenderSurfaceProfile::ThinFoliage;
+    expect(!planar::receiver(wet), "leaves never select a rain mirror");
+    wet.surfaceProfile = RenderSurfaceProfile::Terrain;
+    receiver.consider(wet, pond, frustum, camera.position);
+    expect(receiver.score > 0 && !receiver.lake, "wet paving can request one plane");
+    receiver.consider(lake, pond, frustum, camera.position);
+    receiver.consider(wet, pond, frustum, camera.position);
+    expect(receiver.lake && std::abs(receiver.height - .04736F) < .00001F,
+           "visible water has priority and uses transformed top");
+    lake.layer = RenderMeshLayer::ViewModel;
+    expect(!planar::receiver(lake), "camera models excluded");
+    lake.layer = RenderMeshLayer::World;
+    lake.skyPanorama = true;
+    expect(!planar::receiver(lake), "sky excluded");
+
+    expect(!receiver.overlaps({{-114, 1, -46}, {1, 1, 1}, true}, camera.position) &&
+           receiver.overlaps({{-97, .132F, -29}, {1.834F, .132F, 6.02F}, true}, camera.position),
+           "foreground shrub misses the lake and bridge intersects it");
+    planar::Candidates visible;
+    const float h = receiver.height;
+    const auto mirror = planar::reflectView(detail::cameraViewProjection(camera, 1921, 1081), h);
+    const auto reflected = detail::cameraFrustum(mirror);
+    RenderMesh3D solid;
+    visible.consider(solid, {{-114, -3, -29}, {1, 1, 1}, true}, reflected, camera.position, receiver);
+    visible.consider(lake, pond, reflected, camera.position, receiver);
+    expect(visible.count == 0, "no submerged geometry or recursion");
+    for (int i = 0; i < 6174; ++i) {
+        const float radius = 0.5F + i * 0.0001F;
+        visible.consider(solid, {{-114, 2, -29}, {radius, 1, 1}, true}, reflected, camera.position, receiver);
+    }
+    visible.prioritize();
+    expect(visible.count == planar::maxDraws && visible.items.front().order == 6173 &&
+           visible.items.back().order == 6174 - planar::maxDraws, "bounded stable selection retains largest projections");
+
+    for (int i = 0; i < 120; ++i) {
+        camera.position.x += .03F;
+        camera.pitchDegrees = i * 1.5F - 90.F;
+        camera.rollDegrees = i * 3.F;
+        camera.yawDegrees = 125.F - i * 2.F;
+        auto vp = detail::cameraViewProjection(camera, 1919, 1079);
+        for (int j = 0; j < 4; ++j) vp.at(0, j) += .00023F * vp.at(3, j);
+        const auto reflectedVp = planar::reflectView(vp, h);
+        const Vec3 point{-110.F, 2.3F, -33.F};
+        const Vec3 virtualPoint{point.x, 2 * h - point.y, point.z};
+        for (int row = 0; row < 4; ++row) {
+            const auto clip = [row](const detail::Mat4& projection, Vec3 p) {
+                return projection.at(row, 0) * p.x + projection.at(row, 1) * p.y +
+                       projection.at(row, 2) * p.z + projection.at(row, 3);
+            };
+            expect(std::abs(clip(reflectedVp, point) - clip(vp, virtualPoint)) < .00005F,
+                   "the reflected camera preserves roll, jitter and homogeneous depth");
+        }
+    }
+}
+
 void testSurfaceRipplePacking() {
     using namespace novacore::render;
     RenderMesh3D mesh;
@@ -411,6 +497,7 @@ int main() {
     testMeshLayerLighting();
     testMeshDrawConstants();
     testSurfaceRipplePacking();
+    testPlanarReflection();
     testOutdoorSurfaceResponse();
     std::cout << "maximum packed direction error: " << maximumDirectionErrorDegrees
               << " degrees; scalar error: " << maximumScalarError << '\n';

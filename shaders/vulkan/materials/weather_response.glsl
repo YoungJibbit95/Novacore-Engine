@@ -76,6 +76,9 @@ void applySurfaceWeather(vec3 position, vec3 geometryNormal, float visibility, v
     albedo = mix(albedo, powder, cover);
     roughness = mix(roughness, 0.78 + 0.12 * detail, cover);
     metallic *= 1.0 - cover;
+#ifdef NOVACORE_WATER_LIGHTING
+    poolCoverage = pool * (1.0 - cover) * (1.0 - metallic);
+#endif
     float infill = mix(0.10 * film + 0.54 * pool, 0.48, cover);
     vec3 softened = mix(normal, geometryNormal, infill);
     float len2 = dot(softened, softened);
