@@ -73,6 +73,32 @@ std::optional<DatagramEndpoint> DatagramEndpoint::parse(std::string_view numeric
     return DatagramEndpoint{address, port};
 }
 
+std::optional<DatagramEndpoint> DatagramEndpoint::destination(std::string_view text, std::uint16_t defaultPort) {
+    constexpr std::string_view spaces = " \t\r\n";
+    const auto first = text.find_first_not_of(spaces);
+    if (first == std::string_view::npos) return {};
+    text = text.substr(first, text.find_last_not_of(spaces) - first + 1);
+    const auto separator = text.find(':');
+    auto port = defaultPort;
+    if (separator != std::string_view::npos) {
+        const auto digits = text.substr(separator + 1);
+        if (digits.empty() || digits.size() > 5) return {};
+        const auto* end = digits.data() + digits.size();
+        const auto [next, error] = std::from_chars(digits.data(), end, port);
+        if (error != std::errc{} || next != end) return {};
+    }
+    const auto result = parse(text.substr(0, separator), port);
+    if (!result || !port || (result->address >> 24) == 0 || (result->address >> 24) >= 224) return {};
+    return result;
+}
+
+std::string DatagramEndpoint::host() const {
+    return std::to_string(address >> 24) + "." + std::to_string((address >> 16) & 255U) + "." +
+           std::to_string((address >> 8) & 255U) + "." + std::to_string(address & 255U);
+}
+
+std::string DatagramEndpoint::toString() const { return host() + ":" + std::to_string(port); }
+
 struct DatagramSocket::Impl {
     Handle handle = invalid;
     std::uint16_t port = 0;
