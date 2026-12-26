@@ -30,6 +30,8 @@ layout(location = 6) in vec3 v_world_position;
 #ifdef MATERIAL_TEXTURES
 #include "material_textures.glsl"
 #include "materials/surface_ripples.glsl"
+#define NOVACORE_WATER_LIGHTING 1
+#include "materials/water_light.glsl"
 #ifndef NOVACORE_REFERENCE_LOOK
 #define NOVACORE_REFERENCE_LOOK 1
 #endif
@@ -114,6 +116,10 @@ vec3 meshDirectLighting(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
         direct = (materialTransmittedSun > 0.0 ? albedo * materialTransmittedSun
                : materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared, prepared, keyCosine))
             * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+#ifdef NOVACORE_WATER_LIGHTING
+        direct += albedo * (waterBedFocus * keyCosine * (1.0 - ambient) * keyVisibility)
+             * material_frame.key_radiance.rgb;
+#endif
     }
     if (hasFill) {
         direct += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared, prepared, fillCosine)
@@ -190,6 +196,10 @@ void main() {
     // the normal-dependent slope mask so edge pixels have valid footprints.
     if (v_material_response.x > 0.5) {
         normal = rippleSurfaceNormal(normal, geometricY, v_world_position.xz, v_material_response.y, mapVariance);
+        waterCoverage = smoothstep(0.48, 0.88, geometricY);
+        float depth = clamp(8.0 * (1.0 - v_material_response.x), 0.0, 3.75);
+        waterBedFocus = waterFocus(v_world_position.xz, fwidth(v_world_position.xz), lightDir,
+                                   depth, v_material_response.y) * waterCoverage;
     }
     float normalVariance = geometryVariance + mapVariance;
     float sampledOcclusion = 1.0;
@@ -214,8 +224,6 @@ void main() {
 #if NOVACORE_REFERENCE_LOOK
     vec3 surfaceAlbedo = materialBaseColor(v_color.rgb, uv_base);
     const float waterRatio = (1.333 - 1.0) / (1.333 + 1.0);
-    float waterMask = v_material_response.x > 0.5 ? smoothstep(0.48, 0.88, geometricY) : 0.0;
-    surfaceDielectricF0 = mix(0.04, waterRatio * waterRatio, waterMask);
     bool thinFoliage = materialThinFoliage(v_material_response.x);
     if (materialTerrain(v_material_response.x))
         applyTerrainDetail(v_world_position.xz, geometricY, metallic, surfaceAlbedo, normal, roughness);
@@ -224,6 +232,8 @@ void main() {
         applySurfaceWeather(v_world_position, surfaceNormal, ambientVisibility, weather,
                             surfaceAlbedo, normal, roughness, metallic);
     }
+    if (!thinFoliage) waterCoverage = max(waterCoverage, poolCoverage);
+    surfaceDielectricF0 = mix(0.04, waterRatio * waterRatio, waterCoverage);
     // Thin opaque sheets are rasterized from both sides. Orient the entire
     // mapped frame together after weather, whose deposition is world-up.
     if (thinFoliage && dot(surfaceNormal, material_frame.eye.xyz - v_world_position) < 0.0) {
@@ -231,6 +241,9 @@ void main() {
         normal = -normal;
     }
 #endif
+    // Lambertian concentration on the bed only. Opaque material AO
+    // and the same directional/cloud visibility as the primary sun apply.
+    waterBedFocus *= (1.0 - metallic) * ambientVisibility * 0.318309886;
     normalVariance += materialRoughnessVariance(roughness, roughnessGradientSquared);
     float alphaSquared = materialGgxAlphaSquared(roughness, normalVariance);
 #endif
@@ -302,6 +315,10 @@ void main() {
             lit = (materialTransmittedSun > 0.0 ? albedo * materialTransmittedSun
                  : materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared))
                 * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+#ifdef NOVACORE_WATER_LIGHTING
+            lit += albedo * (waterBedFocus * max(dot(normal, lightDir), 0.0) * (1.0 - ambient) * keyVisibility)
+                 * material_frame.key_radiance.rgb;
+#endif
         }
     }
     lit += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared)
@@ -397,6 +414,10 @@ void main() {
         hint = filteredRoughness;
 #elif defined(MATERIAL_TEXTURES)
         hint = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
+#endif
+#if defined(NOVACORE_WATER_LIGHTING) && defined(MATERIAL_ENVIRONMENT)
+        // The history SSR path stops at 0.83. Leave misses unchanged.
+        hint = mix(hint, 1.0, planarHit);
 #endif
         if (material_frame.panorama.w > 0.5) hint = 1.0;
         // A negative alpha excludes deforming vertices from both sides of

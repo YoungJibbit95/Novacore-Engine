@@ -133,7 +133,9 @@ struct VulkanMaterialTextures::Impl final {
     detail::MaterialImageUploader imageUploader;
     VkDescriptorSetLayout environmentLayout{};
     VkDescriptorPool environmentPool{};
-    VkDescriptorSet environmentSet{};
+    VkDescriptorSet environmentSet{}, reflectionSet{};
+    VkImageView reflectionView{};
+    bool reflectionActive{};
     VkSampler environmentSampler{}, brdfSampler{};
     std::shared_ptr<TextureImage> environmentImage, brdfImage;
     std::optional<detail::SkyRadianceSnapshot> environmentSource;
@@ -149,9 +151,10 @@ struct VulkanMaterialTextures::Impl final {
 
     bool createEnvironmentDescriptors() {
         if (!environmentLayout) {
-            const std::array<VkDescriptorSetLayoutBinding, 2> bindings{
+            const std::array<VkDescriptorSetLayoutBinding, 3> bindings{
                 {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-                 {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}};
+                 {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                 {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}};
             VkDescriptorSetLayoutCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
             info.bindingCount = static_cast<std::uint32_t>(bindings.size());
@@ -176,10 +179,10 @@ struct VulkanMaterialTextures::Impl final {
             }
         }
         if (!environmentPool) {
-            const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
+            const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6};
             VkDescriptorPoolCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-            info.maxSets = 1;
+            info.maxSets = 2;
             info.poolSizeCount = 1;
             info.pPoolSizes = &size;
             if (vkCreateDescriptorPool(device, &info, nullptr, &environmentPool) != VK_SUCCESS) {
@@ -190,13 +193,33 @@ struct VulkanMaterialTextures::Impl final {
             VkDescriptorSetAllocateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
             info.descriptorPool = environmentPool;
-            info.descriptorSetCount = 1;
-            info.pSetLayouts = &environmentLayout;
-            if (vkAllocateDescriptorSets(device, &info, &environmentSet) != VK_SUCCESS) {
-                return false;
-            }
+            const std::array layouts{environmentLayout, environmentLayout};
+            info.descriptorSetCount = 2;
+            info.pSetLayouts = layouts.data();
+            VkDescriptorSet pending[2]{};
+            if (vkAllocateDescriptorSets(device, &info, pending) != VK_SUCCESS) return false;
+            environmentSet = pending[0];
+            reflectionSet = pending[1];
         }
         return true;
+    }
+
+    void writeEnvironment(VkDescriptorSet set, VkImageView capture) {
+        // The permanent fallback also has a valid 2D image at binding 2.
+        const VkDescriptorImageInfo infos[]{
+            {environmentSampler, environmentImage->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {brdfSampler, brdfImage->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {brdfSampler, capture ? capture : brdfImage->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        std::array<VkWriteDescriptorSet, 3> writes{};
+        for (std::uint32_t i = 0; i < writes.size(); ++i) {
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[i].pImageInfo = &infos[i];
+        }
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
     void prepareEnvironment(const RenderFrameInfo& frame, VkCommandPool pool, VkQueue queue) {
@@ -287,20 +310,9 @@ struct VulkanMaterialTextures::Impl final {
         // uploadPixels returned only after graphics queue completion. Every old
         // set/image use has finished before updating the immutable global set or
         // releasing its old image; no wait-OOM path can reach this replacement.
-        const std::array<VkDescriptorImageInfo, 2> infos{
-            {{environmentSampler, image->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-             {brdfSampler, brdfImage->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}}};
-        std::array<VkWriteDescriptorSet, 2> writes{};
-        for (std::uint32_t i = 0; i < writes.size(); ++i) {
-            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[i].dstSet = environmentSet;
-            writes[i].dstBinding = i;
-            writes[i].descriptorCount = 1;
-            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            writes[i].pImageInfo = &infos[i];
-        }
-        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
         environmentImage = image;
+        writeEnvironment(environmentSet, VK_NULL_HANDLE);
+        writeEnvironment(reflectionSet, reflectionView);
         environmentSource = source;
         environmentGate.finishAttempt(true);
         environmentPrepared = true;
@@ -658,11 +670,13 @@ bool VulkanMaterialTextures::prepare(const RenderFrameInfo& frame, VkFormat outp
 
 void VulkanMaterialTextures::updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent,
                                          VkFormat outputFormat, bool skyAvailable, std::array<float, 2> worldJitter,
-                                         std::uint32_t outputHeight) {
+                                         std::uint32_t outputHeight, std::optional<float> reflectionHeight) {
+    impl_->reflectionActive = reflectionHeight.has_value() && impl_->reflectionView && impl_->environmentPrepared;
     const bool encode = outputFormat != VK_FORMAT_B8G8R8A8_SRGB && outputFormat != VK_FORMAT_R8G8B8A8_SRGB;
     auto* destination = static_cast<std::byte*>(impl_->frames[slot]->mapped);
     detail::writeMaterialFrame(destination, impl_->cameraStride, frame, extent.width, extent.height,
-                               encode, impl_->environmentPrepared, skyAvailable, worldJitter, outputHeight);
+                               encode, impl_->environmentPrepared, skyAvailable, worldJitter, outputHeight,
+                               impl_->reflectionActive ? reflectionHeight : std::nullopt);
 }
 
 std::shared_ptr<VulkanMaterialTextures::Asset> VulkanMaterialTextures::upload(
@@ -866,9 +880,15 @@ VkDescriptorSetLayout VulkanMaterialTextures::emptyLayout() const { return impl_
 VkDescriptorSetLayout VulkanMaterialTextures::frameLayout() const { return impl_->frameLayout; }
 VkDescriptorSetLayout VulkanMaterialTextures::environmentLayout() const { return impl_->environmentLayout; }
 bool VulkanMaterialTextures::environmentReady() const { return impl_->environmentPrepared; }
+void VulkanMaterialTextures::setReflectionView(VkImageView view) {
+    // The fallback set may still be in flight on first use. Never edit it here.
+    impl_->reflectionActive = false;
+    impl_->reflectionView = view;
+    impl_->writeEnvironment(impl_->reflectionSet, view);
+}
 void VulkanMaterialTextures::bindEnvironment(VkCommandBuffer command, VkPipelineLayout pipeline) const {
-    vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline, 2, 1, &impl_->environmentSet, 0,
-                            nullptr);
+    const auto set = impl_->reflectionActive ? impl_->reflectionSet : impl_->environmentSet;
+    vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline, 2, 1, &set, 0, nullptr);
 }
 void VulkanMaterialTextures::bindFrame(VkCommandBuffer command, VkPipelineLayout pipeline, std::uint32_t slot,
                                        RenderMeshLayer layer, bool skyPanorama) const {

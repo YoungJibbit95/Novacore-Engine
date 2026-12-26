@@ -20,6 +20,7 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/vulkan/passes/DebugOverlayPass.cpp
     engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
     engine/src/render/vulkan/passes/mesh/MeshPass.cpp
+    engine/src/render/vulkan/passes/reflection/PlanarReflectionPass.cpp
     engine/src/render/vulkan/passes/mesh/GpuMeshDraws.cpp
     engine/src/render/vulkan/passes/mesh/MeshInstanceStream.cpp
     engine/src/render/vulkan/passes/mesh/MeshHiZ.cpp

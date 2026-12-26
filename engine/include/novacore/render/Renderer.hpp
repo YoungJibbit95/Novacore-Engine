@@ -203,6 +203,10 @@ struct RenderBackendFrameStats final {
     std::size_t completedGpuMeshCompactedDraws = 0;
     std::size_t completedGpuMeshOcclusionRejects = 0;
     bool menuBackdropBlurActive = false;
+    // Recorded work and current target allocation for the single mirrored view.
+    std::uint32_t planarReflectionDraws = 0;
+    std::uint32_t planarReflectionIndices = 0;
+    std::uint64_t planarReflectionBytes = 0;
 };
 
 struct MeshResourceView final {
@@ -438,6 +442,10 @@ struct RenderMesh3D final {
     float surfaceWetness = 0.0F;
     float surfaceSnow = 0.0F;
     RenderSurfaceProfile surfaceProfile = RenderSurfaceProfile::Standard;
+#define NOVACORE_RENDER_HAS_PLANAR_WATER 1
+    // Optical depth to the diffuse bed represented by this opaque water
+    // material. Zero disables focusing. Ignored unless ripples are enabled.
+    float waterDepthMeters = 0.0F;
 };
 
 struct RenderContactShadow3D final {
@@ -528,6 +536,9 @@ struct RenderFrameInfo final {
     // Gaussian scene blur before overlays on readable Vulkan swapchains.
     // 0 disables the filter, 1 selects its full radius.
     float menuBackdropBlur = 0.0F;
+    // Share one horizontal reflected view between visible water and nearby
+    // coplanar pools. Requires the textured environment lighting path.
+    bool planarReflectionsEnabled = false;
 };
 
 class Renderer final {

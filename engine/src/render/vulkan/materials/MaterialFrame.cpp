@@ -52,7 +52,8 @@ void setMaterialFrameLights(MaterialFrameUniforms& frame, const RenderWorldLight
 
 void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const RenderFrameInfo& frame,
                         std::uint32_t width, std::uint32_t height, bool encode, bool environmentPrepared,
-                        bool skyAvailable, std::array<float, 2> worldJitter, std::uint32_t outputHeight) {
+                        bool skyAvailable, std::array<float, 2> worldJitter, std::uint32_t outputHeight,
+                        std::optional<float> reflectionHeight) {
     // Frame slots are world, viewmodel and unfogged world (distant sky geometry).
     auto world = materialFrameUniforms(frame.camera3D, width, height, encode);
     // World clip coordinates include temporal jitter. Viewmodel coordinates do not.
@@ -79,7 +80,13 @@ void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const Rend
     if (skyAvailable && frame.materialTexturesEnabled) {
         world.hemisphereSlope = hemisphereAmbientSlope(frame.sky);
     }
+    if (reflectionHeight && environmentPrepared && std::isfinite(*reflectionHeight)) {
+        world.eye[3] = *reflectionHeight;
+        world.inspection[3] = 1;
+    }
     std::memcpy(destination, &world, sizeof(world));
+    world.eye[3] = 0;
+    world.inspection[3] = 0;
 
     auto viewModel = materialFrameUniforms(viewModelCamera(frame.camera3D), width, height, encode);
     viewModel.parameters = world.parameters;

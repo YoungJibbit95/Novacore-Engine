@@ -2,6 +2,7 @@
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "../passes/mesh/MeshInstanceStream.hpp"
 #include "../VulkanObjectHandle.hpp"
+#include "../resources/CreateDeviceObject.hpp"
 #include "ShaderModule.hpp"
 #include "../diagnostics/VulkanDiagnostics.hpp"
 #include "novacore/core/Log.hpp"
@@ -17,13 +18,14 @@
 namespace novacore::render::detail {
 
 [[nodiscard]] bool createWorldMeshPipeline(PipelineBuildTarget build, bool shadowed, bool textured, bool environment,
-    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline, bool instanced) {
+    const std::array<VkDescriptorSetLayout, 3>& layouts, VkPipelineLayout& outputLayout, VkPipeline& outputPipeline, bool instanced, bool reflection) {
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
     const std::string stem = textured ? (shadowed ? "world_mesh_textured_shadowed" : "world_mesh_textured")
                                       : (shadowed ? "world_mesh_shadowed" : "world_mesh");
     const auto vertexShaderBytes = readBinaryFile(shaderDirectory / (stem + (instanced ? "_instanced.vert.spv" : ".vert.spv")));
-    const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (stem + (environment ? "_environment.frag.spv" : ".frag.spv")));
+    const auto fragmentShaderBytes = readBinaryFile(shaderDirectory / (reflection
+        ? "planar_capture.frag.spv" : stem + (environment ? "_environment.frag.spv" : ".frag.spv")));
     if (vertexShaderBytes.empty() || fragmentShaderBytes.empty()) {
         build.skipPipelineCreate();
         core::logWarning("render", "Vulkan world mesh pipeline skipped because shader binaries are missing");
@@ -160,7 +162,7 @@ namespace novacore::render::detail {
     pipelineLayoutInfo.pSetLayouts = layouts.data();
     pipelineLayoutInfo.pushConstantRangeCount = 1;
     pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-    if (!vkOk(vkCreatePipelineLayout(build.device(), &pipelineLayoutInfo, nullptr, &outputLayout),
+    if (!vkOk(createDeviceObject(build.device(), pipelineLayoutInfo, outputLayout, vkCreatePipelineLayout),
               "vkCreatePipelineLayout(worldMesh)")) {
         vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
         vkDestroyShaderModule(build.device(), vertexShader, nullptr);
@@ -185,14 +187,16 @@ namespace novacore::render::detail {
     pipelineInfo.renderPass = build.renderPass;
     pipelineInfo.subpass = 0;
 
+    VkPipeline pending{};
     const bool success =
-        vkOk(vkCreateGraphicsPipelines(build.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &outputPipeline),
+        vkOk(vkCreateGraphicsPipelines(build.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pending),
              "vkCreateGraphicsPipelines(worldMesh)");
 
     vkDestroyShaderModule(build.device(), fragmentShader, nullptr);
     vkDestroyShaderModule(build.device(), vertexShader, nullptr);
 
     if (success) {
+        outputPipeline = pending;
         build.setObjectName(vulkanObjectHandle(outputPipeline), VK_OBJECT_TYPE_PIPELINE, "NovaCore WorldMesh Pipeline");
         core::logInfo("render", "Vulkan world mesh graphics pipeline created");
     }

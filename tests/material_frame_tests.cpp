@@ -67,6 +67,16 @@ bool checkFrames(bool encode, bool environment, bool skyAvailable, bool textured
 
 int main() {
     std::array<detail::MaterialFrameUniforms, 3> layers{};
+    for (const auto plane : {std::optional<float>(-2.F), std::optional<float>{},
+                             std::optional<float>(std::numeric_limits<float>::infinity())}) {
+        for (bool ready : {false, true}) {
+            detail::writeMaterialFrame(reinterpret_cast<std::byte*>(layers.data()), sizeof(layers[0]), {},
+                                       1921, 1081, false, ready, true, {}, 1081, plane);
+            const bool active = ready && plane && *plane == -2.F;
+            if (layers[0].inspection[3] != unsigned(active) || layers[0].eye[3] != (active ? -2.F : 0.F) ||
+                layers[1].inspection[3] || layers[2].inspection[3] || layers[1].eye[3] || layers[2].eye[3]) return 1;
+        }
+    }
     const auto bias = [&](unsigned height, std::array<float, 2> jitter) {
         detail::writeMaterialFrame(reinterpret_cast<std::byte*>(layers.data()), sizeof(layers[0]), {},
                                    1536, height, false, false, true, jitter, 1080);
