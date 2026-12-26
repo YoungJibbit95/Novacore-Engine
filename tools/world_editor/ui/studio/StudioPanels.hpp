@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "ui/EditorPanels.hpp"
+#include "document/BuildingSelection.hpp"
 #include "assets/MapAssetUsage.hpp"
 #include "ui/studio/SceneHierarchyFilter.hpp"
 #include "ui/studio/StudioShading.hpp"
@@ -27,6 +28,8 @@ struct StudioPanelState {
     bool frameSelectionRequested=false;
     bool resetLayout=false;
     bool help=false;
+    Passage passage;
+    float buildingScale=1.F;
     StudioShading shading;
     bool openRenderSettings=false;
     bool framePlayerStartRequested=false;

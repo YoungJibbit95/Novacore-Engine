@@ -38,6 +38,7 @@ struct PlacementSettings {
     float angleStep=15;
     [[nodiscard]] math::Vec3 rotation() const { return {0,yawDegrees,0}; }
 };
+struct Passage;
 struct MeadowPlan;
 struct PendingMesh {
     std::string assetId;
@@ -113,6 +114,7 @@ struct EditorSession {
     void reload();
 
 private:
+    friend bool openPassage(EditorSession&,Passage);
     std::uint64_t selectionVersion_{};
     SelectionOrder order_;
     std::unordered_map<std::string,std::size_t> ranks_;

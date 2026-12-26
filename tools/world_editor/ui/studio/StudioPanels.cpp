@@ -6,6 +6,7 @@
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
+#include "document/BuildingSelection.hpp"
 #include "input/EditorCommands.hpp"
 #include "input/EditorKeymap.hpp"
 #include "imgui.h"
@@ -137,6 +138,54 @@ void surfaceControls(EditorSession& e,const AssetBrowser& browser,WorldMeshResou
         probeStudioWidget(state,"texture-tiling");
     }
 }
+bool buildingControls(EditorSession& e,StudioPanelState& state,const BuildingParts& parts) {
+    ImGui::SeparatorText("Building parts");
+    ImGui::TextWrapped("%s  +  %s%s",parts.model->id.c_str(),parts.core->id.c_str(),
+                       parts.lintel?" + jamb + lintel":"");
+    ImGui::BeginDisabled(!buildingEditable(e));
+    if (ImGui::Button(parts.lintel?"Select whole building":"Select model + core",{-1,0}))
+        selectBuilding(e,parts);
+    probeStudioWidget(state,"building-select");
+    const float half=(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5F;
+    if (ImGui::Button("Model only",{half,0})) e.select(parts.model->id);
+    ImGui::SameLine();
+    if (ImGui::Button(parts.lintel?"First jamb":"Core only",{-1,0})) e.select(parts.core->id);
+    probeStudioWidget(state,"building-core");
+    bool cut=false;
+    const bool edit=ImGui::TreeNode("Edit whole building");
+    probeStudioWidget(state,"building-transform-menu");
+    if (edit) {
+        ImGui::TextWrapped("Pivot at model origin. Quarter turns keep collision boxes aligned.");
+        if (ImGui::Button("-90 deg")) transformBuilding(e,-1,1);
+        ImGui::SameLine();
+        if (ImGui::Button("+90 deg")) transformBuilding(e,1,1);
+        probeStudioWidget(state,"building-turn");
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*.5F);
+        ImGui::InputFloat("Factor",&state.buildingScale,0,0,"%.3f");
+        if (ImGui::Button("Scale all parts",{-1,0}) && transformBuilding(e,0,state.buildingScale))
+            state.buildingScale=1;
+        ImGui::TreePop();
+    }
+    const bool passage=!parts.lintel && ImGui::TreeNode("Through passage");
+    if (!parts.lintel) probeStudioWidget(state,"building-passage-menu");
+    if (passage) {
+        auto& p=state.passage;
+        ImGui::TextWrapped("Splits the textured core and turns off mesh collision. Use only with a visible opening in the model.");
+        if (ImGui::RadioButton("Travel X",!p.alongZ)) p.alongZ=false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Travel Z",p.alongZ)) p.alongZ=true;
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.48F);
+        ImGui::InputFloat("Width (m)",&p.width,0,0,"%.2f");
+        ImGui::InputFloat("Height (m)",&p.height,0,0,"%.2f");
+        ImGui::InputFloat(p.alongZ?"X offset":"Z offset",&p.offset,0,0,"%.2f");
+        ImGui::PopItemWidth();
+        cut=ImGui::Button("Cut through core",{-1,0});
+        probeStudioWidget(state,"building-passage");
+        ImGui::TreePop();
+    }
+    ImGui::EndDisabled();
+    return cut;
+}
 void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const AssetBrowser* browser,WorldMeshResources* resources,AssetBrowserState* browserState) {
     if (ImGui::Begin("Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
@@ -146,13 +195,23 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
             if (e.selectionOrder().size()>1) {
                 ImGui::Text("%zu selected  /  Active object",e.selectionOrder().size());
                 probeStudioWidget(state,"inspector-selection");
-                ImGui::TextWrapped("Position moves the group relative to this object. Other edits affect this object only.");
+                ImGui::TextWrapped("Position moves the group relative to this object. Individual transform fields affect only the active part.");
                 ImGui::Separator();
             }
             ImGui::TextWrapped("%s",object->name.c_str());
             probeStudioWidget(state,"inspector-name");
             labelValue("Persistent ID",object->id);
             probeStudioWidget(state,"inspector-id");
+            const auto parts=buildingParts(e.doc,*object);
+            const bool cut=parts && buildingControls(e,state,*parts);
+            // Switching between a box and a mesh changes the inspector row count.
+            // Rebuild its fields next frame before reading any active components.
+            if (e.selected!=object->id) {
+                ImGui::PopID();
+                ImGui::EndDisabled();
+                ImGui::End();
+                return;
+            }
             drawMeshAudit(e,state,*object,browser,browserState,resources);
             ImGui::Separator();
             std::string_view assetId;
@@ -210,6 +269,8 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
                 labelValue("Marker type",marker->type);
             }
             ImGui::PopID();
+            // Appending jambs can reallocate the object vector.
+            if (cut) openPassage(e,state.passage);
         } else {
             ImGui::TextWrapped("Select an object in the hierarchy or viewport to edit its properties.");
         }
