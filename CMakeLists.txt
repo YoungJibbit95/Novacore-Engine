@@ -27,6 +27,11 @@ option(NOVACORE_BUILD_TESTS "Build NovaCore contract and integration test suites
 option(NOVACORE_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 set(NOVACORE_SDL3_FETCH_TAG "release-3.2.22" CACHE STRING "SDL3 git tag used by the CMake FetchContent fallback")
 set(NOVACORE_SHADER_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/novacore/shaders")
+option(NOVACORE_PORTABLE_SHADERS "Read staged SPIR-V from shaders/ under the application working directory" OFF)
+set(novacore_runtime_shaders "${NOVACORE_SHADER_BINARY_DIR}")
+if(NOVACORE_PORTABLE_SHADERS)
+    set(novacore_runtime_shaders "shaders")
+endif()
 
 function(novacore_copy_mingw_runtime target_name)
     if(NOT MINGW)
@@ -152,7 +157,7 @@ target_compile_definitions(novacore_engine
         NOVACORE_HAS_SDL3=${NOVACORE_HAS_SDL3}
         NOVACORE_HAS_VULKAN=${NOVACORE_HAS_VULKAN}
         NOVACORE_PROJECT_VERSION="${PROJECT_VERSION}"
-        NOVACORE_SHADER_BINARY_DIR="${NOVACORE_SHADER_BINARY_DIR}"
+        NOVACORE_SHADER_BINARY_DIR="${novacore_runtime_shaders}"
 )
 
 if(NOVACORE_BUILD_SERVER)
