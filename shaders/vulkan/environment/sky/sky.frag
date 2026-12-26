@@ -59,9 +59,12 @@ void main() {
                       + 0.16 / (1.0 + chord * chord * 92.0);
         vec3 solar = tint * pc.parameters.w * (disc * 2.0 + aureole);
         vec3 origin = dynamicSky ? vec3(pc.parameters.x - 2.0, pc.parameters.yz) : vec3(0.0, 0.0, 1.0);
-        color = projectedSkyScatter(color + solar, ray, sunDirection, tint,
+#if !NOVACORE_REFERENCE_LOOK
+        color += solar;
+#endif
+        color = projectedSkyScatter(color, ray, sunDirection, tint,
                                     vec4(pc.ray_down.w, cloudStrength, haze, 1.0), 0.0,
-                                    dynamicSky, origin, pc.horizon_color.rgb);
+                                    dynamicSky, origin, pc.horizon_color.rgb, pc.zenith_color.rgb, solar);
     } else {
         float sunDot = clamp(dot(ray, sunDirection), -1.0, 1.0);
         float sunDisc = smoothstep(cos(angularRadius * 1.35), cos(angularRadius), sunDot);

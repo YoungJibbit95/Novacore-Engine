@@ -160,6 +160,7 @@ struct VulkanBackend::Impl final {
     detail::PostProcessPass postProcess;
     detail::GtaoPass gtao;
     detail::WorldHistoryPass worldHistory;
+    detail::MeshLodHistory meshLodHistory;
     detail::GpuWorldBoxes gpuWorldBoxes;
     detail::GpuMeshDraws gpuMeshDraws;
     detail::MeshInstancePipelines meshInstancePipelines;
@@ -579,7 +580,7 @@ struct VulkanBackend::Impl final {
         const detail::MeshPassInputs meshInputs{frame, renderTargets.worldExtent(), swapchainResources.extent(),
             currentFrame, frameSerial, directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
         const detail::MeshPassResources meshResources{
-            meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes, instances, hiZ};
+            meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes, instances, hiZ, &meshLodHistory};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
             materialDraws, loggedInvalidMeshTransform, loggedTexturedViewModel};
 
@@ -613,7 +614,8 @@ struct VulkanBackend::Impl final {
             meshDiagnostics, {contactShadowPipeline, contactShadowPipelineLayout});
         lastGpuDrivenMeshDrawCount = indirectMeshes ? indirectMeshes->count() - lastGpuDrivenShadowMeshDrawCount : 0;
         if (hiZ) {
-            detail::finishMeshHiZ(*hiZ);
+            worldMeshVisibility.hiZCoveredTiles = detail::finishMeshHiZ(*hiZ);
+            worldMeshVisibility.hiZOccluders = hiZ->header[3];
             indirectMeshes->setHiZ(*hiZ);
         }
         if (indirectMeshes) indirectMeshes->finish();
@@ -677,6 +679,7 @@ struct VulkanBackend::Impl final {
         meshInstancePipelines.destroy(deviceContext.device());
         reflections.destroy(deviceContext.device(), materialTextureOwner);
         worldHistory.destroy(deviceContext.device());
+        meshLodHistory = {};
         gtao.destroy(deviceContext.device());
         postProcess.destroy(deviceContext.device());
         atmosphericParticles.destroy(deviceContext);

@@ -103,7 +103,26 @@ void illuminate(DaylightSample& s, float seaLevel) noexcept {
     // Low-order sky view. Sunlight reaches upper layers after ground sunset.
     // Use a shorter slant path there. A diffuse return from the cloud deck
     // shifts the zenith toward the horizon and reduces directional contrast.
-    const Vec3 upperBeam = transport(airMass(std::max(.075F, y)), haze * .32F).beam;
+    // At 6 km the blue column is shorter and most aerosols are below us.
+    // When the sun dips, the ray first descends to its tangent altitude.
+    // Subtract the outward segment from two tangent half-columns. Keep
+    // the stratospheric ozone column above this low scattering layer.
+    const auto upperBeam = [&] {
+        constexpr float altitude = 6.F;
+        const auto outward = airMass(std::abs(y));
+        const float depression = std::min(y, 0.F);
+        const float tangent = altitude - 6377.F * depression * depression /
+            (1.F + std::sqrt(std::max(0.F, 1.F - depression * depression)));
+        const auto grazing = airMass(0.F);
+        const auto column = [&](float mass, float horizontal, float scale) {
+            const float up = mass * std::exp(-altitude / scale);
+            return y >= 0.F ? up : 2.F * horizontal * std::exp(-std::max(tangent, 0.F) / scale) - up;
+        };
+        const auto path = detail::daylight::AirMass{
+            column(outward.molecular, grazing.molecular, 8.F),
+            column(outward.aerosol, grazing.aerosol, 1.2F), outward.ozone};
+        return transport(path, haze).beam * smooth(0.F, 1.5F, tangent);
+    }();
     const Vec3 night{.012F, .023F, .052F};
     const Vec3 sunset = upperBeam * (twilight * (1.F - .48F * deck));
     const float daylightEnergy = s.daylight * (.29F + .71F * high);
@@ -115,7 +134,7 @@ void illuminate(DaylightSample& s, float seaLevel) noexcept {
     const float rainLoss = 1.F - .46F * w.precipitation;
     const Vec3 zenith = (night * (1.F - s.daylight) +
                          blend(scattered, {.46F, .54F, .62F}, deck) * daylightEnergy +
-                         sunset * .045F) * rainLoss;
+                         sunset * .045F + Vec3{.012F, .041F, .095F} * twilight) * rainLoss;
     const Vec3 horizon = (night * (1.65F * (1.F - s.daylight)) +
                           blend(veil, {.68F, .73F, .77F}, deck) * daylightEnergy +
                           sunset * .78F) * rainLoss;
@@ -139,8 +158,11 @@ void illuminate(DaylightSample& s, float seaLevel) noexcept {
     l.fillDirection = fill * (1.F / std::sqrt(fill.lengthSquared()));
     l.ambientIntensity = .36F + .16F * deck;
     l.fillIntensity = .16F * (1.F - .6F * deck);
-    l.ambientRadiance = zenith * .77F + horizon * .76F + ground * .48F;
-    l.fillRadiance = zenith * .55F + horizon * .45F;
+    // Low sunlight lights a narrow horizon band. Keep the opposite fill
+    // and diffuse hemisphere cooler than the sun-facing air.
+    l.ambientRadiance = zenith * (.77F + .29F * twilight) +
+                        horizon * (.76F - .29F * twilight) + ground * .48F;
+    l.fillRadiance = blend(zenith, horizon, .45F - .28F * twilight);
     l.contactShadowOpacity = .42F * direct;
     auto& fog = l.heightFog;
     fog.radiance = horizon;

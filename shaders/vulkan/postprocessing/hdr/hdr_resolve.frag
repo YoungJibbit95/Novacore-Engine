@@ -57,11 +57,11 @@ vec3 bloomTap(vec2 coords, float threshold) {
     return bloomHighlight(textureLod(world, coords, 0.0).rgb, threshold);
 }
 
-// Compact 5x5 binomial footprint. One filtered read at 1.2 texels combines
-// weights 4 and 1 on each side. All taps use the linear world before tone
-// mapping, including emission that reached the camera through the fog.
+// A 5x5 footprint with a narrow core and longer tails. The bilinear
+// weights on each side split 5:3 between the first and second neighbours.
+// Preserve the centre weight and total energy at the same eight reads.
 vec3 worldBloom(vec2 coords, vec3 center, float threshold) {
-    vec2 d = 1.2 / vec2(textureSize(world, 0));
+    vec2 d = 1.375 / vec2(textureSize(world, 0));
     vec3 axial = bloomTap(coords + vec2(d.x, 0), threshold) + bloomTap(coords - vec2(d.x, 0), threshold)
                + bloomTap(coords + vec2(0, d.y), threshold) + bloomTap(coords - vec2(0, d.y), threshold);
     vec3 diagonal = bloomTap(coords + d, threshold) + bloomTap(coords - d, threshold)
@@ -75,8 +75,14 @@ vec3 filmicDisplay(vec3 color) {
     // Retain some scene chromaticity above diffuse white. The neutral ramp,
     // black and the brightest channel retain their original calibration.
     float peak = peakRadiance(color);
-    vec3 chroma = color * (peakRadiance(mapped) / max(peak, 0.0001));
-    return mix(mapped, chroma, 0.45 * smoothstep(1.0, 4.0, peak));
+    // Compress the colour along the original hue line in the shoulder.
+    // Preserve the lowest channel as a mix of the film curve and the
+    // scene-linear chroma. In particular orange cannot drift to yellow.
+    float base = min(color.r, min(color.g, color.b));
+    float high = peakRadiance(mapped);
+    float low = mix(min(mapped.r, min(mapped.g, mapped.b)), base * high / max(peak, 0.0001), 0.45);
+    vec3 shoulder = high - (peak - color) * ((high - low) / max(peak - base, 0.0001));
+    return mix(mapped, shoulder, smoothstep(1.0, 4.0, peak));
 }
 
 void main() {

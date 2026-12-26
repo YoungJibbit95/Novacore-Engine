@@ -168,6 +168,11 @@ void checkOutput() {
     vec3 emissive = {16.F, 4.F, .25F};
     auto mapped = filmicDisplay(emissive);
     check(mapped.x < 1 && mapped.y / mapped.x < .67F && mapped.z < .15F, "colored highlights retain chroma");
+    const auto hue = [](vec3 c) { return (c.y - c.z) / (c.x - c.z); };
+    check(abs(hue(mapped) - hue(emissive)) < .00001F, "fire retains hue across the shoulder");
+    auto neon = filmicDisplay(emissive.zyx);
+    check(abs(neon.x - mapped.z) + abs(neon.y - mapped.y) + abs(neon.z - mapped.x) < .00001F,
+          "blue and amber signs receive identical channel treatment");
     float previous = -1;
     for (float t : {0.F, .001F, .018F, .18F, 1.F, 2.F, 4.F, 16.F, 65504.F, 131008.F}) {
         vec3 neutral = filmicDisplay(vec3(t));
@@ -187,6 +192,8 @@ void checkOutput() {
     float left  = worldBloom(centerUv - vec2(1.F/imageSize, 0), vec3(0), threshold).r;
     float right = worldBloom(centerUv + vec2(1.F/imageSize, 0), vec3(0), threshold).r;
     check(left > .4F && abs(left - right) < .0001F, "isolated HDR emitter spreads symmetrically onto dark neighbors");
+    float outer = worldBloom(centerUv + vec2(2.F/imageSize, 0), vec3(0), threshold).r;
+    check(outer > .35F && outer < right, "soft outer halo with a brighter inner core");
     uv = centerUv + vec2(1.F/imageSize, 0);
     gl_FragCoord = vec4(middle + 1.5F, middle + .5F, 0, 1);
     for (bool scaled : {false, true}) {

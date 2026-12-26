@@ -32,6 +32,7 @@ vec3 make3(float x, float y, float z) { return {x, y, z}; }
 float dot(vec2 a, vec2 b) { return a.x * b.x + a.y * b.y; }
 float dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 vec3 sin(vec3 a) { return {std::sin(a.x), std::sin(a.y), std::sin(a.z)}; }
+vec3 exp(vec3 a) { return {std::exp(a.x), std::exp(a.y), std::exp(a.z)}; }
 vec3 fract(vec3 a) { return a - __builtin_elementwise_floor(a); }
 vec3 abs(vec3 a) { return __builtin_elementwise_abs(a); }
 vec2 min(vec2 a, vec2 b) { return __builtin_elementwise_min(a, b); }
@@ -104,6 +105,23 @@ void checkFocus() {
     std::printf("4096 water samples, %d changed, peak %.5f\n", changes, peak);
 }
 
+void checkWaterColumn() {
+    const vec3 bed{.43F,.43F,.43F};
+    auto dry = lakeDiffuse(bed, 0, .4F, .1F);
+    check(dry.x == bed.x && dry.y == bed.y && dry.z == bed.z, "zero optical depth is neutral");
+    const auto overhead = lakeDiffuse(bed, .85F, 1, 1);
+    const auto low = lakeDiffuse(bed, .85F, .1F, .05F);
+    check(low.x < overhead.x && low.y < overhead.y && low.z < overhead.z &&
+          low.x < low.y && low.y < low.z, "refraction length and selective extinction");
+    for (int i = 0; i <= 100; ++i) {
+        const float h = float(i) / 100;
+        auto value = lakeDiffuse(bed, 3.75F, h, 1-h);
+        auto reverse = lakeDiffuse(bed, 3.75F, 1-h, h);
+        check(value.x >= .016F && value.y >= .064F && value.z >= .076F && value.z <= bed.z &&
+              value.y == reverse.y, "bounded reciprocal transport through the bed");
+    }
+}
+
 void checkBlend() {
     const vec3 sky{.2F, .4F, .8F}, mirror{0, .25F, 1}, view{0, .25F, -1};
     auto blend = [&] { return planarRadiance(sky, view, mirror, .12F); };
@@ -125,6 +143,7 @@ void checkBlend() {
 
 int main() {
     checkCamera();
+    checkWaterColumn();
     checkFocus();
     checkBlend();
 }

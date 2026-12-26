@@ -57,6 +57,50 @@ Vec3 unpackDirection(std::uint32_t word) {
     return v * (1.F / length(v));
 }
 
+void twilight() {
+    using namespace transport;
+    require(twilightWeight(-.2F) == 0 && twilightWeight(.5F) == 0 &&
+            twilightWeight(0) == 1, "twilight bounded at night and noon");
+    render::DaylightCycle cycle{.startHour = 0, .dayDurationSeconds = 86400,
+                                .latitudeDegrees = 0, .solarDeclinationDegrees = 0};
+    for (float cover : {0.F, .45F, 1.F}) {
+        render::WeatherTransition weather;
+        weather.to.cloudCover = cover;
+        const auto at = [&](double hour) { return sampleDaylightWeather(cycle, weather, hour * 3600); };
+        auto prior = at(5);
+        for (int step = 1; step <= 7200; ++step) {
+            const auto s = at(5.0 + step / 3600.0);
+            const auto horizon = rgb(s.sky.horizonColor);
+            require(length(horizon - rgb(prior.sky.horizonColor)) < .003F &&
+                    length(s.lighting.ambientRadiance - prior.lighting.ambientRadiance) < .003F,
+                    "continuous upper atmosphere and diffuse fill");
+            require(length(horizon - s.lighting.heightFog.radiance) == 0, "fog and sky share the horizon");
+            prior = s;
+        }
+        const auto dawn = at(6), dusk = at(18), after = at(18.05);
+        require(length(rgb(dawn.sky.horizonColor) - rgb(dusk.sky.horizonColor)) < .0001F &&
+                dawn.lighting.sunDirection.x * dusk.lighting.sunDirection.x < -.99F,
+                "east and west follow solar azimuth");
+        const auto horizon = rgb(after.sky.horizonColor);
+        const float arc = twilightWeight(after.lighting.sunDirection.y) * (1.F - .52F * cover);
+        const auto sunward = twilightAir(horizon, 1, 0, arc);
+        const auto away = twilightAir(horizon, -1, 0, arc);
+        require(after.lighting.keyRadiance.lengthSquared() == 0 && sunward.x > away.x && sunward.z < away.z &&
+                horizon.x > horizon.z, "warm sunset persists without a subterranean direct beam");
+    }
+    for (float ray : {.02F, .25F, .5F, 1.F}) {
+        require(cloudOpacity(0, 1, ray) == 0 && cloudOpacity(1, 0, ray) == 0, "clear sky");
+        float previous = 0;
+        for (int i = 1; i <= 100; ++i) {
+            const float opacity = cloudOpacity(i * .01F, .8F, ray);
+            require(previous < opacity && opacity <= 1, "cloud extinction");
+            previous = opacity;
+        }
+    }
+    require(cloudOpacity(.5F, .8F, .15F) > cloudOpacity(.5F, .8F, .9F), "longer low cloud path");
+    std::cout << "21600 twilight samples and 400 cloud depths passed\n";
+}
+
 void orbit() {
     render::DaylightCycle c{.startHour = 0, .dayDurationSeconds = 86400,
                             .latitudeDegrees = 0, .solarDeclinationDegrees = 0};
@@ -309,6 +353,7 @@ void air() {
 } // namespace
 
 int main() {
+    twilight();
     orbit();
     weather();
     frameContract();

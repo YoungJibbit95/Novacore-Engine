@@ -13,15 +13,40 @@ namespace {
 constexpr auto colorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr auto depthFormat = VK_FORMAT_D32_SFLOAT;
 
-GpuMeshAsset* resident(const RenderMesh3D& mesh, GpuMeshResourceMap& meshes, std::uint32_t slot) {
-    if (!mesh.mesh.isValid() || mesh.layer != RenderMeshLayer::World || mesh.skyPanorama ||
-        !finiteVec3(mesh.position) || !meshInverseScale(mesh)) return nullptr;
-    auto it = meshes.find(resourceKey(mesh.mesh));
-    if (it == meshes.end()) return nullptr;
-    auto& asset = it->second;
-    if (asset.state != GpuMeshState::Resident || !asset.materialTextures || asset.hasGpuPose(slot)) return nullptr;
-    return &asset;
-}
+// Valid only during one recording. Adjacent placements often share a
+// resource, but never trust a bound from an earlier pose or frame slot.
+struct ReflectionBounds {
+    const GpuMeshResourceMap& meshes;
+    std::uint32_t slot;
+    MeshResourceHandle previous{};
+    const GpuMeshAsset* asset{};
+
+    [[nodiscard]] CameraBounds get(const RenderMesh3D& mesh, bool receiver) {
+        if (!mesh.mesh.isValid() || mesh.layer != RenderMeshLayer::World || mesh.skyPanorama ||
+            !finiteVec3(mesh.position) || !meshInverseScale(mesh)) return {};
+        if (previous != mesh.mesh) {
+            previous = mesh.mesh;
+            const auto it = meshes.find(resourceKey(previous));
+            asset = it == meshes.end() ? nullptr : &it->second;
+            if (asset && (asset->state != GpuMeshState::Resident || !asset->materialTextures ||
+                          asset->hasGpuPose(slot))) asset = nullptr;
+        }
+        if (!asset) return {};
+        const auto& local = asset->cameraBounds[slot];
+        if (mesh.pitchDegrees == 0 && mesh.rollDegrees == 0) {
+            // Yaw cannot flatten a tall prop into a rain receiver.
+            const auto y = std::abs(mesh.scale.y) * local.extent.y;
+            if (receiver && y > planar::maxReceiverHalfHeight) return {};
+            if (mesh.yawDegrees == 0) {
+                const auto& s = mesh.scale;
+                const auto& c = local.center;
+                return {{s.x*c.x + mesh.position.x, s.y*c.y + mesh.position.y, s.z*c.z + mesh.position.z},
+                        {std::abs(s.x)*local.extent.x, y, std::abs(s.z)*local.extent.z}, local.valid};
+            }
+        }
+        return worldCameraBounds(local, mesh_draw::modelMatrixForMesh(mesh));
+    }
+};
 
 } // namespace
 
@@ -152,11 +177,10 @@ std::optional<float> PlanarReflectionPass::record(VulkanDeviceContext& context, 
     const auto eye = frame.camera3D.position;
     planar::Receiver receiver;
     const auto view = cameraFrustum(clip);
+    ReflectionBounds bounds{meshes, slot};
     for (const auto& mesh : frame.worldMeshes) {
-        if (!planar::receiver(mesh)) continue;
-        const auto* asset = resident(mesh, meshes, slot);
-        if (asset) receiver.consider(mesh, worldCameraBounds(asset->cameraBounds[slot],
-            mesh_draw::modelMatrixForMesh(mesh)), view, eye);
+        if (!planar::receiver(mesh) || (receiver.lake && !planar::water(mesh))) continue;
+        receiver.consider(mesh, bounds.get(mesh, true), view, eye);
     }
     if (!receiver.score) return std::nullopt;
     const auto reflection = planar::reflectView(clip, receiver.height);
@@ -164,10 +188,9 @@ std::optional<float> PlanarReflectionPass::record(VulkanDeviceContext& context, 
     if (!frustum.valid) return std::nullopt;
     planar::Candidates candidates;
     for (const auto& mesh : frame.worldMeshes) {
-        const auto* asset = resident(mesh, meshes, slot);
-        if (!asset || planar::water(mesh)) continue;
-        candidates.consider(mesh, worldCameraBounds(asset->cameraBounds[slot],
-            mesh_draw::modelMatrixForMesh(mesh)), frustum, eye, receiver, asset->indexCount);
+        if (planar::water(mesh)) continue;
+        const auto box = bounds.get(mesh, false);
+        if (box.valid) candidates.consider(mesh, box, frustum, eye, receiver, bounds.asset->indexCount);
     }
     if (!candidates.count) return std::nullopt;
     candidates.prioritize();

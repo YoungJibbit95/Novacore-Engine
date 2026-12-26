@@ -5,6 +5,21 @@ float poolCoverage = 0.0;
 float waterCoverage = 0.0;
 float planarHit = 0.0;
 
+// Two refracted segments through the opaque asset's virtual water column.
+// The return colour represents diffuse in-scattering, so it remains subject
+// to the actual scene lighting and cannot glow in darkness. Lengths in m.
+vec3 lakeDiffuse(vec3 bed, float depth, float sunY, float eyeY) {
+    const float eta2 = 1.0 / (1.333 * 1.333);
+    float towardLight = max(sunY, 0.0);
+    float towardEye = max(eyeY, 0.0);
+    float path = depth * (1.0 / sqrt(1.0 - eta2 + eta2 * towardLight * towardLight)
+                        + 1.0 / sqrt(1.0 - eta2 + eta2 * towardEye * towardEye));
+    // Effective extinction and limiting colour of a shallow, clear lake.
+    vec3 through = exp(-vec3(0.68, 0.29, 0.22) * path);
+    vec3 scatter = vec3(0.016, 0.064, 0.076);
+    return bed * through + scatter * (1.0 - through);
+}
+
 // Three resolved wind modes from surface_ripples.glsl. Approximate focusing
 // with the height curvature along each mode at the refracted sun footprint.
 // The source clock wraps at 32 s. Zero depth is the legacy surface.

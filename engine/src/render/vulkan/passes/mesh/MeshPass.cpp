@@ -45,6 +45,8 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
     const auto layerLighting = packMeshLayerLighting(frame.lighting);
     const bool shadowed = inputs.directionalShadowsPrepared && layer == RenderMeshLayer::World;
     const bool world = layer == RenderMeshLayer::World;
+    auto* history = world ? resources.lodHistory : nullptr;
+    if (history) history->beginWorld(frame, inputs.frameSerial, inputs.displayExtent.width, inputs.displayExtent.height);
     const bool cull = world && frame.worldMeshFrustumCulling;
     const auto worldFrustum = cull ? detail::cameraFrustum(viewProjection) : detail::CameraFrustum{};
     detail::VulkanMeshBindings bindings;
@@ -103,7 +105,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         const auto& worldVariant = meshPipeline(pipelines, prepared && inputs.skyEnvironmentPrepared, prepared, shadowed);
         const bool canBatchAsset = batchWorld && worldVariant.instanced;
         const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
-                                                    inputs.extent, &clip, lodPixelsAtOneMeter, inputs.displayExtent)
+                                                    inputs.extent, &clip, lodPixelsAtOneMeter, inputs.displayExtent, history)
                                : detail::GeometryLod::Full;
 
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
@@ -249,6 +251,11 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
     if (world) {
         diagnostics.visibility.pipelineBinds = bindings.pipelineBinds;
         diagnostics.visibility.descriptorBinds = bindings.descriptorBinds;
+        if (history) {
+            diagnostics.visibility.lodHistoryMatches = history->matches;
+            diagnostics.visibility.lodHeldInstances = history->held;
+            diagnostics.visibility.lodChangedInstances = history->changed;
+        }
     }
 }
 
