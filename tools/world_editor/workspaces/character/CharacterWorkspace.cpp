@@ -16,8 +16,10 @@ void loadInitialCharacter(const AssetBrowser& browser,CharacterPreview& preview,
         state.nextCandidate=0;
         state.defaultCandidates=browser.filter({},assets::AssetKind::Mesh,"character");
         const auto rank=[&](std::size_t index) {
-            if (browser.records()[index].id==preview.grip.preferredCharacter()) return -1;
             const auto& tags=browser.records()[index].tags;
+            // A dedicated first-person catalog also contains the project's body rigs.
+            if (std::ranges::find(tags,"studio_fpv")!=tags.end()) return -2;
+            if (browser.records()[index].id==preview.grip.preferredCharacter()) return -1;
             if (std::ranges::find(tags,"third_person")==tags.end()) return 2;
             return std::ranges::find(tags,"operator")!=tags.end()?0:1;
         };
