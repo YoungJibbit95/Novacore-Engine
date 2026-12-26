@@ -1,5 +1,7 @@
 # NovaCore Engine · Rendering und GPU-Ressourcen
 
+[R54 · Rendering, 165 FPS und die zwölf Vergleichsszenarien](../RENDERING_165.md)
+
 [Gemeinsame Integration](../../README.md) · [NovaCore Engine](../README.md) · [Nemisis](https://github.com/YoungJibbit95/Nemisis/blob/main/docs/development/nexus/README.md) · [NovaCore Studio](../../studio/README.md)
 
 24 Aufgaben · [Reihenfolge](../../ORDER.md) · [Nemisis](https://github.com/YoungJibbit95/Nemisis/blob/main/docs/development/nexus/tasks/RND.md) · [NovaCore Studio](../../studio/tasks/RND.md)

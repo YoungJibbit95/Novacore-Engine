@@ -1,5 +1,7 @@
 # NovaCore Engine · Architekturplan
 
+[R54 · Rendering, 165 FPS und die zwölf Vergleichsszenarien](RENDERING_165.md)
+
 [Gemeinsame Integration](../README.md) · **NovaCore Engine** · [Nemisis](https://github.com/YoungJibbit95/Nemisis/blob/main/docs/development/nexus/README.md) · [NovaCore Studio](../studio/README.md)
 
 [Entwicklung](reference/Entwicklung.md) · [Roadmap](reference/Roadmap.md) · [Befunde](reference/Befunde.md) · [Ideen](reference/Ideen.md) · [Abnahme](reference/Abnahme.md) · [Verlauf](reference/Verlauf.md)
