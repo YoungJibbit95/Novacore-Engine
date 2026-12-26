@@ -1,6 +1,7 @@
 #include "app/EditorApplication.hpp"
 #include "document/EditorSession.hpp"
 #include "project/PlaytestLaunch.hpp"
+#include "tests/ProjectMapContracts.hpp"
 #include "ui/EditorPanels.hpp"
 #include "viewport/EditorCamera.hpp"
 #include "viewport/EditorViewport.hpp"
@@ -271,6 +272,7 @@ int selfTest() {
         std::filesystem::path p;
         ~Cleanup(){ std::error_code ignored; std::filesystem::remove_all(p,ignored); }
     } cleanup{temp};
+    if (!projectMapContracts(temp)) return 541;
     if (const int failure=selectionContracts(temp)) return failure;
     if (const int failure=partitionContracts(temp)) return failure;
     if (const int failure=poseTakeContracts(temp)) return failure;

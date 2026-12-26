@@ -20,6 +20,7 @@
 #include "platform/StudioEventQueue.hpp"
 #include "novacore/platform/Window.hpp"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_sdl3.h"
 #include <algorithm>
 #include <cmath>
@@ -220,7 +221,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         p.panels.help=false;
         if (browser&&preview&&resources) {
             p.returnToWorld=drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
-                accept&&!frame.workspaceChanged,frame.dragAsset,true);
+                accept&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset,true);
         } else {
             if (ImGui::Begin("Content Browser",nullptr,ImGuiWindowFlags_NoCollapse))
                 ImGui::TextWrapped("Open a project with an asset catalog to browse its content.");
@@ -240,6 +241,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
                     preview&&preview->active()&&preview->assetId()==assets.reference.id?"A  /  Reference":
                     preview&&preview->active()&&preview->assetId()==assets.candidate.id?"B  /  Candidate":"Asset Preview";
                 ImGui::TextUnformatted(label);
+                ImGui::TextWrapped("Drag a mesh to open World. Esc cancels.");
                 if (preview&&preview->active()) {
                     auto id=preview->assetId();
                     ImGui::TextWrapped("%.*s",static_cast<int>(id.size()),id.data());
@@ -274,6 +276,43 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     if (operationClosed) frame.pointerBlocked=frame.keyboardBlocked=true;
     const float sx=native.width?static_cast<float>(native.pixelWidth)/native.width:0;
     const float sy=native.height?static_cast<float>(native.pixelHeight)/native.height:0;
+    if (frame.dragAsset || placingDrag) {
+        frame.cancelAssetDrag=!accept || popup || frame.help || !browser || !resources || !preview ||
+            e.request!=FileRequest::None || ImGui::IsKeyPressed(ImGuiKey_Escape,false);
+        const auto up=std::ranges::find(leftButtons,SDL_EVENT_MOUSE_BUTTON_UP,&SDL_MouseButtonEvent::type);
+        if (up!=leftButtons.end()) {
+            // SDL may already report a later motion or a fresh press. Test the
+            // actual release point against the same dock holes and floating
+            // windows as ImGui, even if the pointer has since left that panel.
+            frame.cancelAssetDrag|=native.left || leftButtons.size()!=1;
+            const auto origin=ImGui::GetMainViewport()->Pos;
+            ImGuiWindow *hovered=nullptr,*under=nullptr;
+            ImGui::FindHoveredWindowEx({origin.x+up->x,origin.y+up->y},true,&hovered,&under);
+            frame.dropBlocked=frame.help || popup || hovered;
+            frame.assetReleasePixels=math::Vec2{up->x*sx,up->y*sy};
+        }
+        if (frame.dragAsset) {
+            if (!native.left || comparing) frame.dragAsset.reset();
+            else if (!frame.cancelAssetDrag) {
+                // Arm exactly once before requesting World. A bad resource stays
+                // in Content with its error and the prior A/B preview intact.
+                e.pendingMesh.reset();
+                if (resources->arm(*browser,e,*frame.dragAsset)) {
+                    preview->close();
+                    p.returnToWorld=frame.workspace==Workspace::Content;
+                    e.status="DRAG TO TARGET / RELEASE TO PLACE / ESC CANCEL";
+                }
+            }
+        }
+        if (placingDrag && native.left && e.pendingMesh && !frame.cancelAssetDrag &&
+            frame.workspace==Workspace::World && (frame.workspaceChanged || frame.dropBlocked)) {
+            if (ImGui::BeginTooltip()) {
+                ImGui::TextUnformatted(e.pendingMesh->assetId.c_str());
+                ImGui::TextDisabled("Move into the map  /  Esc cancels");
+                ImGui::EndTooltip();
+            }
+        }
+    }
     const float x=std::clamp(region.x*sx,0.0F,static_cast<float>(native.pixelWidth));
     const float y=std::clamp(region.y*sy,0.0F,static_cast<float>(native.pixelHeight));
     const float right=std::clamp((region.x+region.w)*sx,x,static_cast<float>(native.pixelWidth));

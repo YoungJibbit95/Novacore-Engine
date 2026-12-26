@@ -34,6 +34,8 @@ struct StudioFrame {
     bool frameSelectionRequested=false;
     StudioShading shading;
     std::optional<std::string> dragAsset;
+    std::optional<math::Vec2> assetReleasePixels;
+    bool cancelAssetDrag=false;
     std::vector<StudioWidgetProbe> probes;
     void readKeyboardCapture(bool popup,bool navigating,bool dragging);
 };

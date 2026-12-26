@@ -9,6 +9,8 @@
 #include "ui/studio/StudioNumericField.hpp"
 #include "ui/studio/StudioUi.hpp"
 #include "ui/studio/StudioPanels.hpp"
+#include "tests/ProjectMapUiContracts.hpp"
+#include "tests/StudioAssetDragContracts.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorKeymap.hpp"
 #include "input/InputRouting.hpp"
@@ -435,7 +437,10 @@ bool assetInspectorContract() {
     io.AddMousePosEvent(x,y);frame();
     io.AddMouseButtonEvent(0,true);frame();
     io.AddMousePosEvent(x+18,y);frame();
-    if (drag) return false;
+    // Native Content now emits the same payload as the World drawer. A
+    // missing cooked file must still fail validation before World opens.
+    if (drag!="crate" || resources.arm(browser,editor,*drag) || editor.pendingMesh || resources.error().empty())
+        return false;
     io.AddMouseButtonEvent(0,false);frame();
     if (!pick("asset-category","asset-category.Surfaces")) return false;
     // Replacing a catalog under unchanged filters must invalidate the result indices.
@@ -518,6 +523,10 @@ bool assetInspectorContract() {
         !click("asset-try-selection") || state.replacementError.empty() || resources.replacement() ||
         editor.cursor || editor.dirty || editor.history.size()!=2) return false;
     writeStudioTriangleFixture(root/"spare.glb");
+    if (!studioAssetDragContract(browser,renderer)) {
+        std::cerr<<"Content drag changed the map on cancel or lost the single placement edit\n";
+        return false;
+    }
     if (!click("asset-preview") || !preview.active() || !click("asset-place") || !editor.pendingMesh ||
         preview.active() || !placed) return false;
     operation=true;
@@ -855,6 +864,10 @@ int studioUiTest() {
     if (!committedFieldShortcutContract()) {
         std::cerr<<"Keyboard navigation swallowed a document shortcut or leaked a scene command\n";
         return 14;
+    }
+    if (!projectMapUiContract()) {
+        std::cerr<<"Project map picker, filtering or dirty-document guard failed\n";
+        return 54;
     }
     if (!sceneHierarchyInteractionContract()) {
         std::cerr<<"Scene hierarchy filtering, clearing or double-click framing failed\n";

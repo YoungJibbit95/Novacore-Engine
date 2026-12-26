@@ -6,6 +6,7 @@
 #include "ui/InputHints.hpp"
 #if NOVACORE_EDITOR_IMGUI
 #include "ui/studio/StudioUi.hpp"
+#include "ui/studio/StudioAssetBrowserDrag.hpp"
 #include "assets/AssetPreview.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
@@ -59,7 +60,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     CharacterPreview body(renderer),hands(renderer);
     AssetBrowser firstPerson;
     WorldMeshResources mapMeshes(renderer);
-    MeshPlacementGesture meshDrag;
+    StudioAssetDrag meshDrag;
     std::size_t reportedInstances=0;
     std::string lastPlacementReport;
     std::string reportedAsset;
@@ -152,11 +153,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         if (blockedByDialog||!drawable) {
 #if NOVACORE_EDITOR_IMGUI
             if (studio) studio->discardInput();
-            if (meshDrag.active()) {
-                editor.pendingMesh.reset();
-                (void)meshDrag.advance(n.left,false,true);
-                editor.status="ASSET DRAG CANCELLED";
-            }
+            if (meshDrag.active()) meshDrag.cancel(editor,n.left);
 #endif
             controls.update(window,editor,camera,shownCamera,n,editorKeys,l,false,shownW,shownH,dt);
             std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue;
@@ -211,43 +208,14 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         bool dragFrame=false;
         const float mx=n.width?n.mouseX*static_cast<float>(n.pixelWidth)/n.width:0;
         const float my=n.height?n.mouseY*static_cast<float>(n.pixelHeight)/n.height:0;
-        if (studio&&worldWorkspace) {
-            if (studioFrame.dragAsset&&n.left&&n.focused&&!meshDrag.active()&&!controls.navigating()) {
-                editor.pendingMesh.reset();
-                const bool armed=mapMeshes.arm(assetBrowser,editor,*studioFrame.dragAsset);
-                meshDrag.begin(armed);
-                if (armed) {
-                    assetPreview.close();
-                    editor.status="DRAG TO TARGET / RELEASE TO PLACE / ESC CANCEL";
-                }
-            }
-            // Suppress normal routing on every drag frame, including release
-            // and cancelled holds. A release is not a fresh selection click.
-            dragFrame=meshDrag.active();
-            if (dragFrame) {
-                mapInput=false;
-                const bool abort=!n.focused||n.relative||studioFrame.help||
-                    editorKeys.wasPressed({platform::InputControlKind::KeyboardKey,keyEscape});
-                if (abort&&meshDrag.previewAllowed()) {
-                    editor.pendingMesh.reset();
-                    editor.status="ASSET DRAG CANCELLED";
-                }
-                if (!abort&&meshDrag.previewAllowed()&&editor.pendingMesh&&
-                    editor.doc.objects.size()<world::kWorldObjectLimit&&
-                    matchingRegion&&shownW==n.pixelWidth&&shownH==n.pixelHeight&&
-                    !studioFrame.dropBlocked&&l.viewport().contains(mx,my)) {
-                    dragPoint=meshPlacementPosition(editor,&mapMeshes,shownCamera,shownW,shownH,mx,my);
-                }
-                const auto outcome=meshDrag.advance(n.left,dragPoint.has_value(),abort);
-                if (outcome==MeshPlacementGesture::Result::Place&&editor.pendingMesh&&dragPoint) {
-                    (void)editor.addMesh(editor.pendingMesh->assetId,*dragPoint,editor.placement.rotation());
-                    editor.pendingMesh.reset();
-                } else if (outcome==MeshPlacementGesture::Result::Cancel&&editor.pendingMesh) {
-                    editor.pendingMesh.reset();
-                    editor.status="ASSET DROP CANCELLED - NO VALID PLACEMENT TARGET";
-                }
-                if (!n.left||!meshDrag.previewAllowed()) dragPoint.reset();
-            }
+        // Consume release and cancelled holds as well as the Content source
+        // frame. None of these are fresh scene clicks.
+        dragFrame=studio && (meshDrag.active() || studioFrame.dragAsset);
+        if (dragFrame) {
+            mapInput=false;
+            dragPoint=meshDrag.update(editor,mapMeshes,studioFrame,n,shownCamera,
+                matchingRegion && shownW==n.pixelWidth && shownH==n.pixelHeight,
+                editorKeys.wasPressed({platform::InputControlKind::KeyboardKey,keyEscape}));
         }
 #endif
         controls.update(window,editor,camera,shownCamera,n,editorKeys,l,
@@ -280,7 +248,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             else {
                 mapMeshes.append(editor,frame);
                 placementPreviewDrawn=dragPoint&&mapMeshes.appendPlacementPreview(editor,*dragPoint,frame);
-                if ((clickPreview||(dragFrame&&n.left))&&matchingRegion&&l.viewport().contains(mx,my)&&!studioFrame.dropBlocked) {
+                if ((clickPreview||meshDrag.previewAllowed())&&!studioFrame.workspaceChanged&&matchingRegion&&
+                    l.viewport().contains(mx,my)&&!studioFrame.dropBlocked) {
                     // The same framebuffer coordinates as picking. The
                     // cross indicates validity even for a ray that misses Y=0.
                     const std::array<float,4> color=placementPreviewDrawn?
@@ -305,6 +274,9 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         renderer.beginFrame(frame); renderer.endFrame();
         const auto stats=renderer.backendFrameStats();
         if (stats.submittedFrames>before) {
+#if NOVACORE_EDITOR_IMGUI
+            meshDrag.submitted(placementPreviewDrawn);
+#endif
             shownCamera=camera; shownW=stats.swapchainWidth; shownH=stats.swapchainHeight;
             shownViewport=l.viewport();
         }
