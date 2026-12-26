@@ -6,12 +6,10 @@
 
 <p align="center"><img src="../../docs/branding/diagrams/world-editor.svg" alt="Conceptual world-editor system flow; see detailed technical text below" width="1040"></p>
 
-This is a Phase A development candidate, not a release or a playable Nemisis map
-loader. The executable uses the existing SDL3 window and Vulkan world renderer;
-it refuses the null and SDL debug fallbacks. The compact dark hierarchy,
-inspector and toolbar follow the starter concept, using the renderer's current
-bitmap overlay rather than adding an unvalidated GUI dependency. Panels overlay
-the full camera framebuffer (not an independent docked viewport).
+The native Studio workspace combines a docked map viewport with project maps,
+the content catalog and editing tools. Use the project build for the game's
+map adapter and asset catalog. The older standalone sample and its graphical
+acceptance instructions below cover the primitive editor.
 
 ## Windows graphical build (separate worktree)
 
@@ -31,7 +29,7 @@ For a headless compile and CPU contract check (not a graphical test):
     cmake --build --preset local-debug-no-deps --target novacore_world_editor
     ctest --test-dir build/local-debug-no-deps -R novacore_world_editor --output-on-failure
 
-## Manual graphical acceptance (not yet executed)
+## Standalone primitive editor acceptance
 
 1. Launch the candidate. Confirm the actual Vulkan backend is logged, the
    floor, wall, partition, crate and marker are visible, and the grid is drawn.
@@ -56,6 +54,31 @@ asset placement, rotation gizmos, Unicode bitmap UI or true docked viewport is
 implemented. Native dialogs and subprocess launch require actual interactive acceptance. Do not publish as usable
 release until independent visual/technical review and real GPU acceptance.
 
+
+## Project maps in Studio
+
+1. Start the project editor from the project root. For Nemisis, build
+   `nemisis_studio_dev` with the CLion `playtest-vulkan` preset and run
+   `Launch/Aurelia - World Studio.cmd`. Use **Map & World → Project → Project Maps**.
+   The same picker is in **File** and the **Project** dock.
+2. Filter by path or world ID. **Refresh** scans `configs/maps` and `assets/maps`,
+   including subdirectories. Select a row to check its path and access.
+   **Read only** explains why a file cannot open for editing. The project
+   build supports World JSON and the layouts recognized by its map adapter.
+   In Nemisis those include the Nysa prototype and development layouts.
+   Match settings and the other prototype layouts stay read-only.
+3. **Open map** loads the file and authorizes **Save** at that exact path.
+   **Save As** creates a separate copy and switches future saves to it.
+   If a JSON file was opened with `--map` alone or the native picker, edit
+   it and select its **Current** row to enable **Save to source**.
+4. Save the current document before switching maps, or check **Discard on open**
+   and then choose **Open map**. Cancel and failed opens keep the current edits.
+   **File → Reload** reads the latest disk version of a clean document.
+5. Studio compares the source bytes with the last open or successful save.
+   If the file changed or disappeared, save your edits to a *new* file.
+   Reopen the original to inspect the external version. There is no automatic
+   merge or inter-process lock. Play Map validates the saved path using the
+   configured game.
 
 ## Save/open and Play Map
 
@@ -241,23 +264,24 @@ available height. An explicit choice lasts for the Studio session across
 both browsers. The drawer uses the catalog's optional `.thumbnails` atlas
 and shows a placeholder when no tile exists. Hover for the full ID. Search
 and filters apply to both views. **Clear filters** restores an empty search.
-Small docks separate Assets and Details. Only the World drawer starts a
-drag into the map. Content Browser uses **Place in World**.
+Small docks separate Assets and Details. Both the World drawer and Content
+Browser support dragging a cooked static mesh into the map.
 
 Open Content Browser from the workspace strip or pass `--workspace content`.
 The World workspace also retains its Asset Browser drawer. Filter by asset ID,
 type or tag. Search terms may be entered in any order and are matched across the asset ID, cooked path, type, category and tags. Selecting a record reveals its paths, tags and dependencies.
 Choose Preview to inspect the registered static mesh in the native 3D viewport.
 Place in World arms placement, which can be cancelled with Esc before clicking
-a target. Dragging a mesh from the World drawer uses the same placement rules.
+a target. Dragging a mesh uses the same placement rules.
 
 
 ## Static mesh placement (schema 2)
 
-Choose a registered static GLB and press Place, or drag its World drawer
-row into the viewport. The submitted preview follows the current grid or
-surface target. Release on a valid target to finish a drag. Esc or a release
-over a panel cancels it. Click placement uses the same grid and surface
+Choose a registered static GLB and press Place, or hold the left mouse button
+and drag a tile or list row. Content switches to World while you hold.
+Move into the map viewport and wait for the ghost at a grid or surface target.
+Release on a valid target to commit one undoable placement. Escape, losing
+focus, releasing before a preview appears or releasing over a panel cancels it. Click placement uses the same grid and surface
 rules. The first mesh placement upgrades the document to schema 2 in the
 existing undo history. Position, pitch/yaw/roll, scale, duplicate, delete
 and the transform gizmo operate on the selected instance. The viewport and

@@ -110,6 +110,7 @@ struct EditorSession {
     void updateRotationDrag(float degrees);
     void finishDrag(bool cancel);
     bool load(const std::filesystem::path& path);
+    bool openProjectMap(const struct ProjectMapEntry& entry,bool discardChanges=false);
     bool save();
     void reload();
 
@@ -118,6 +119,8 @@ private:
     std::uint64_t selectionVersion_{};
     SelectionOrder order_;
     std::unordered_map<std::string,std::size_t> ranks_;
+    // Separate from the original project projection, which owns native object IDs.
+    std::shared_ptr<const struct MapBinding> savedMap_;
     void restoreSelection(const SelectionOrder& order);
     void commitOrdered(std::vector<ObjectDelta> changes,SelectionOrder after,std::string message,unsigned version);
     [[nodiscard]] std::vector<ObjectDelta> translationTargets();

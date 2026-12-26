@@ -2,6 +2,14 @@
 
 Choose **All objects** in the Content Browser or the map drawer to filter by what the item represents. Trees, bushes, hedges, other plants, rocks, props, paving, walls and facade pieces are separate from file kinds. Combine that filter with search or **In map**. Clear filters before looking for an asset in another family.
 
+## Open a project map
+
+In **Map & World**, choose **Project → Project Maps**. Search by path or world ID. **Refresh** rescans `configs/maps` and `assets/maps`. Select a read-only row for its diagnostic. World JSON and supported project layouts open at their real paths. The Nemisis adapter accepts Nysa layouts and leaves other prototypes and match settings read-only.
+
+**Open map** makes that file the Save destination. Use **Save As** for a separate copy. If you already edited a JSON map opened with `--map` alone, select its **Current** row and choose **Save to source**.
+
+Save current edits before switching, or explicitly enable **Discard on open**. Cancel keeps the current document. **File → Reload** requires a clean map. If Studio detects an external change or deletion, use **Save As** with a new filename to keep your work before inspecting the changed original.
+
 ## Find a mesh, change it and play
 
 Start from an editable copy. Inspect the selected mesh and its uses before replacing it. Undo the operation, repeat it, save and reopen the world. Start the consumer game to validate collisions and markers.
@@ -15,7 +23,7 @@ Start from an editable copy. Inspect the selected mesh and its uses before repla
 
 ### Place or replace
 
-Drag a cooked mesh from the World drawer onto the map, or use **Place in World** in Content and click the destination. Escape cancels. A new mesh inherits the catalog's movement setting. Construction groups wall or stair placement into one undo step.
+Drag a cooked mesh tile or row from the World drawer or Content Browser. Keep holding while Content switches to World. Move into the viewport and wait for the placement preview. Release on the grid or a valid surface to add one mesh. Undo restores the previous selection. Escape, losing focus or dropping on a panel cancels. Alternatively, choose **Place in World** and click the destination. A new mesh inherits the catalog's movement setting. Construction groups wall or stair placement into one undo step.
 
 Choose **Try on** to preview a replacement on the selected meshes. Compare **Original** and **Replacement** in World. **Cancel** or Escape leaves the map untouched. **Apply** keeps names, transforms, texture overrides, tiling and explicit blocking settings in one undo step. Non-mesh objects and instances already using the target are skipped.
 

@@ -1,5 +1,6 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "ui/studio/StudioConstruction.hpp"
+#include "ui/studio/StudioProjectMaps.hpp"
 #include "ui/studio/StudioNumericField.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
 #include "ui/studio/StudioMeshAudit.hpp"
@@ -320,6 +321,8 @@ void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,b
         ImGui::SameLine(); ImGui::TextDisabled("| %zu objects",e.doc.objects.size());
         ImGui::TextWrapped("%s",pathLabel(e.source).c_str());
         ImGui::BeginDisabled(!enabled);
+        if (ImGui::Button("Project Maps...")) state.maps.requested=true;
+        probeStudioWidget(state,"project-maps");
         if (ImGui::Button("Add Box")) (void)executeDocumentCommand(e,A::AddBox);
         probeStudioWidget(state,"add-box");
         ImGui::SameLine();
@@ -381,6 +384,7 @@ void shortcuts(const EditorKeymap& keys,StudioPanelState& state) {
 void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,bool enabled,AssetPreview* preview) {
     ImGui::BeginDisabled(!enabled||state.help);
     if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("Project Maps...")) state.maps.requested=true;
         menuCommand(e,keys,A::Open,"Open...");
         menuCommand(e,keys,A::Save,"Save");
         menuCommand(e,keys,A::SaveAs,"Save As...");
@@ -527,6 +531,7 @@ void drawStudioPanels(EditorSession& e,const EditorKeymap& keys,StudioPanelState
     hierarchy(e,state,edit);
     inspector(e,state,edit,browser,resources,browserState);
     project(e,keys,state,edit,navigating);
+    drawProjectMaps(e,state,edit);
     shortcuts(keys,state);
 }
 

@@ -339,13 +339,17 @@ void drawCatalogItems(const AssetBrowser& browser,AssetBrowserState& state,Studi
         // Keep ownership after a genuine row drag leaves the clipped list.
         if (canDrag&&item.kind==assets::AssetKind::Mesh&&!item.cookedPath.empty()&&
             ImGui::IsItemActive()&&ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-            state.selected=item.id;
+            // A Content drag is independent of the pinned comparison. Don't
+            // load a second GLB or replace the selected A/B sample on hover.
+            if (!catalogWorkspace) state.selected=item.id;
             dragAsset=item.id;
         }
         const auto* uses=probes.mapUsage.find(item.id);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
             if (ImGui::BeginTooltip()) {
                 ImGui::TextUnformatted(item.id.c_str());
+                if (canDrag && item.kind==assets::AssetKind::Mesh && !item.cookedPath.empty())
+                    ImGui::TextDisabled("Drag into World to place  /  Esc cancels");
                 if (uses && uses->meshInstances) ImGui::Text("%zu mesh instances",uses->meshInstances);
                 else if (uses && uses->textureOverrides) ImGui::Text("%zu texture overrides",uses->textureOverrides);
                 if (!browser.thumbnails().uv.contains(item.id))
@@ -886,9 +890,14 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
             ImGui::EndDisabled();
         }
         updateMatches(browser,state,probes.mapUsage);
+        if (narrow&&!details&&!resources.error().empty()&&editor.status==resources.error()) {
+            // The Details pane is hidden while dragging from a compact list.
+            ImGui::TextColored({1,0.75F,0.35F,1},"Cannot place mesh");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",resources.error().c_str());
+        }
         if (!narrow || !details) {
             if (ImGui::BeginChild("##asset-list",{narrow?0:(width-gap)*0.56F,0},ImGuiChildFlags_Borders))
-                drawCatalogRows(browser,state,probes,enabled&&!catalogWorkspace,catalogWorkspace,dragAsset);
+                drawCatalogRows(browser,state,probes,enabled,catalogWorkspace,dragAsset);
             ImGui::EndChild();
             if (!narrow) ImGui::SameLine();
         }

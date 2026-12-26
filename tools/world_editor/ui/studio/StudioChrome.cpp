@@ -148,6 +148,10 @@ bool drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace w
         ImGui::Separator();
         ImGui::TextDisabled("World document");
         ImGui::TextUnformatted(editor.doc.id.c_str());
+        if (ImGui::MenuItem("Project Maps...",nullptr,false,workspace==Workspace::World&&mapEditing&&!panels.help))
+            panels.maps.requested=true;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Open a map at its project path from the World workspace.");
         ImGui::EndMenu();
     }
     if (browser&&width>=font*82) {

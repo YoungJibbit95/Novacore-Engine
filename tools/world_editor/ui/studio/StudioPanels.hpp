@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "ui/EditorPanels.hpp"
+#include "project/ProjectMaps.hpp"
 #include "document/BuildingSelection.hpp"
 #include "assets/MapAssetUsage.hpp"
 #include "ui/studio/SceneHierarchyFilter.hpp"
@@ -16,6 +17,14 @@ class WorldMeshResources;
 struct AssetBrowserState;
 
 struct StudioWidgetProbe { std::string id; Rect logicalRect; };
+
+struct ProjectMapPicker {
+    ProjectMapList list;
+    std::array<char,128> search{};
+    std::string selection;
+    bool requested=false;
+    bool confirmDiscard=false;
+};
 
 struct StudioPanelState {
     std::array<char,256> search{};
@@ -35,6 +44,7 @@ struct StudioPanelState {
     bool framePlayerStartRequested=false;
     bool probe=false;
     std::vector<StudioWidgetProbe> probes;
+    ProjectMapPicker maps;
 };
 
 void probeStudioWidget(StudioPanelState& state,std::string id);
