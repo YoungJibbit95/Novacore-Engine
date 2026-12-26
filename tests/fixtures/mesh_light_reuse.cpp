@@ -237,6 +237,26 @@ void checkCases() {
     surfaceDielectricF0=.02037f;
     check(compare(in).output.r<ordinary.r, "water Fresnel not wired");
     surfaceDielectricF0=.04f;
+
+    in.key = vec3(0,0,-1);
+    in.fill = 0;
+    in.visibility = 0;
+    const auto opaque = compare(in);
+    check(opaque.output.g == 0 && opaque.b.shadows == 0, "opaque backside cannot transmit sunlight");
+    const float fraction = materialLeafTransmission(.8f, 0, 0);
+    in.albedo *= 1.f - fraction;
+    materialTransmittedSun = materialBacklight(dot(in.normal, in.key), fraction);
+    const auto leaf = compare(in);
+    check(leaf.output.g > 0 && leaf.b.shadows == 1 && leaf.b.clouds == 1,
+          "backlit foliage uses one sun visibility sample");
+    cloud = .5f;
+    check(compare(in).output.g == .5f * leaf.output.g, "clouds attenuate transmitted sunlight");
+    shadow = 0;
+    const auto blocked = compare(in);
+    check(blocked.output.g == 0 && blocked.b.shadows == 1 && blocked.b.clouds == 0,
+          "an occluder blocks the leaf lobe before cloud work");
+    materialTransmittedSun = 0;
+    shadow = cloud = 1;
 }
 
 void checkSweep() {

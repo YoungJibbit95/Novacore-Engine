@@ -70,6 +70,10 @@ float cloudSunVisibility(vec3 position, vec3 sun) {
     return cloudShadowVisibility(density, atmosphere.y, sun.y, height);
 }
 
+#if NOVACORE_REFERENCE_LOOK
+#include "materials/outdoor.glsl"
+#endif
+
 #if NOVACORE_MESH_LIGHT_REUSE
 // Double-sided geometry can present a closed shading hemisphere even
 // when a triangle is visible. Only the direct lobes vanish in that case.
@@ -88,13 +92,14 @@ vec3 meshDirectLighting(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
     if (!(nv > 0.0)) return vec3(0.0);
 
     float keyCosine = clamp(dot(normal, lightDir), 0.0, 1.0);
-    float keyVisibility = keyCosine > 0.0 ? 1.0 : 0.0;
+    float keyVisibility = max(keyCosine, materialTransmittedSun) > 0.0 ? 1.0 : 0.0;
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
+    vec3 receiver = materialTransmittedSun > 0.0 ? -surfaceNormal : surfaceNormal;
     if (keyVisibility > 0.0)
 #if MESH_RECEIVER_COVER
-        keyVisibility = directionalVisibility(v_world_position, surfaceNormal, skyCover);
+        keyVisibility = directionalVisibility(v_world_position, receiver, skyCover);
 #else
-        keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
+        keyVisibility = directionalVisibility(v_world_position, receiver);
 #endif
 #endif
     float fillCosine = clamp(dot(normal, fillDir), 0.0, 1.0);
@@ -106,7 +111,8 @@ vec3 meshDirectLighting(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
     vec3 direct = vec3(0.0);
     if (keyVisibility > 0.0) {
         keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
-        direct = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared, prepared, keyCosine)
+        direct = (materialTransmittedSun > 0.0 ? albedo * materialTransmittedSun
+               : materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared, prepared, keyCosine))
             * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
     }
     if (hasFill) {
@@ -187,10 +193,13 @@ void main() {
     }
     float normalVariance = geometryVariance + mapVariance;
     float sampledOcclusion = 1.0;
+    float roughnessGradientSquared = 0.0;
     if (material.enabled_maps.y > 0.5) {
         vec4 mr = texture(metallic_roughness_map, uv_mr);
         metallic = clamp(metallic * mr.b, 0.0, 1.0);
         roughness = clamp(roughness * mr.g, 0.04, 1.0);
+        vec2 roughnessGradient = vec2(dFdx(roughness), dFdy(roughness));
+        roughnessGradientSquared = dot(roughnessGradient, roughnessGradient);
         if (material.occlusion.y == 1.0) {
             sampledOcclusion = mr.r;
         }
@@ -207,12 +216,22 @@ void main() {
     const float waterRatio = (1.333 - 1.0) / (1.333 + 1.0);
     float waterMask = v_material_response.x > 0.5 ? smoothstep(0.48, 0.88, geometricY) : 0.0;
     surfaceDielectricF0 = mix(0.04, waterRatio * waterRatio, waterMask);
-    vec2 weather = clamp(v_material_response.xy * vec2(4.0, 1.0), 0.0, 1.0);
+    bool thinFoliage = materialThinFoliage(v_material_response.x);
+    if (materialTerrain(v_material_response.x))
+        applyTerrainDetail(v_world_position.xz, geometricY, metallic, surfaceAlbedo, normal, roughness);
+    vec2 weather = vec2(materialProfileWetness(v_material_response.x), v_material_response.y);
     if (v_material_response.x < 0.5 && any(greaterThan(weather, vec2(0.0)))) {
         applySurfaceWeather(v_world_position, surfaceNormal, ambientVisibility, weather,
                             surfaceAlbedo, normal, roughness, metallic);
     }
+    // Thin opaque sheets are rasterized from both sides. Orient the entire
+    // mapped frame together after weather, whose deposition is world-up.
+    if (thinFoliage && dot(surfaceNormal, material_frame.eye.xyz - v_world_position) < 0.0) {
+        surfaceNormal = -surfaceNormal;
+        normal = -normal;
+    }
 #endif
+    normalVariance += materialRoughnessVariance(roughness, roughnessGradientSquared);
     float alphaSquared = materialGgxAlphaSquared(roughness, normalVariance);
 #endif
 
@@ -245,6 +264,13 @@ void main() {
     albedo = clamp(albedo, vec3(0.0), vec3(1.0));
 
 #ifdef MATERIAL_TEXTURES
+#if NOVACORE_REFERENCE_LOOK
+    if (thinFoliage) {
+        float fraction = materialLeafTransmission(roughness, metallic, weather.y);
+        materialTransmittedSun = materialBacklight(dot(normal, lightDir), fraction);
+        albedo *= 1.0 - fraction;
+    }
+#endif
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
 #if MESH_RECEIVER_COVER
     float skyCover = 0.0;
@@ -261,18 +287,20 @@ void main() {
     // only its shadow gathers and cloud field. Fog and indirect light are
     // independent, and all material derivatives have already been evaluated.
     vec3 lit = vec3(0.0);
-    if (dot(normal, lightDir) > 0.0 && dot(normal, view) > 0.0) {
+    if ((dot(normal, lightDir) > 0.0 || materialTransmittedSun > 0.0) && dot(normal, view) > 0.0) {
         float keyVisibility = 1.0;
+        vec3 receiver = materialTransmittedSun > 0.0 ? -surfaceNormal : surfaceNormal;
 #if MESH_RECEIVER_COVER
-        keyVisibility = directionalVisibility(v_world_position, surfaceNormal, skyCover);
+        keyVisibility = directionalVisibility(v_world_position, receiver, skyCover);
 #elif defined(DIRECTIONAL_SHADOW_RECEIVER)
-        keyVisibility = directionalVisibility(v_world_position, surfaceNormal);
+        keyVisibility = directionalVisibility(v_world_position, receiver);
 #endif
         // A completely blocked sun has no cloud or direct BRDF term.
         // Keep every positive penumbra value, however small.
         if (keyVisibility > 0.0) {
             keyVisibility *= cloudSunVisibility(v_world_position, lightDir);
-            lit = materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared)
+            lit = (materialTransmittedSun > 0.0 ? albedo * materialTransmittedSun
+                 : materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared))
                 * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
         }
     }
@@ -302,7 +330,7 @@ void main() {
     // ray, the sun, local lights, emission or the air between eye and surface.
 #ifdef NOVACORE_DAYLIGHT_FRAME
     // A below-horizon shadow map provides no information about sky access.
-    if (dynamicDaylight()) skyCover *= smoothstep(0.0, 0.12, lightDir.y);
+    skyCover *= mix(1.0, smoothstep(0.0, 0.12, lightDir.y), dynamicDaylight());
 #endif
     indirect *= diffuseSkyAccess(skyCover, ambientVisibility, dot(normal, lightDir), dot(normal, view));
 #endif

@@ -402,6 +402,11 @@ struct RenderLine3D final {
     std::array<float, 4> color{0.80F, 0.95F, 1.0F, 1.0F};
 };
 
+#define NOVACORE_RENDER_HAS_SURFACE_PROFILE 1
+// Optional response for opaque world materials. Select only on draws whose
+// primitives share a substrate. Water, panoramas and camera models ignore it.
+enum class RenderSurfaceProfile : std::uint8_t { Standard, Terrain, ThinFoliage };
+
 struct RenderMesh3D final {
     MeshResourceHandle mesh{};
     std::string assetId;
@@ -432,6 +437,7 @@ struct RenderMesh3D final {
     // Water takes precedence. Neither value changes gameplay or bounds.
     float surfaceWetness = 0.0F;
     float surfaceSnow = 0.0F;
+    RenderSurfaceProfile surfaceProfile = RenderSurfaceProfile::Standard;
 };
 
 struct RenderContactShadow3D final {
