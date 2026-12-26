@@ -86,6 +86,7 @@ CharacterSweepResult PhysicsWorld::sweepCharacter(CharacterSweepQuery query) con
     math::Vec3 remaining = query.desiredDisplacement;
     math::Vec3 rejectedDisplacement{};
     const bool startedGrounded = start.grounded;
+    const StaticCollider* lastStep = nullptr;
     result.startedGrounded = startedGrounded;
     result.startPosition = position;
     std::vector<SweepHitCandidate> clipPlanes;
@@ -122,6 +123,7 @@ CharacterSweepResult PhysicsWorld::sweepCharacter(CharacterSweepQuery query) con
                 remainingTimeSeconds *= 1.0F - hit.fraction;
                 remaining.y = std::max(0.0F, remaining.y);
                 result.stepped = true;
+                lastStep = hit.collider;
                 result.stepHeight = std::max(result.stepHeight, stepHeight);
                 result.iterationCount = static_cast<std::size_t>(iteration + 1);
                 continue;
@@ -216,6 +218,15 @@ CharacterSweepResult PhysicsWorld::sweepCharacter(CharacterSweepQuery query) con
     result.endedGrounded = result.resolve.grounded;
     result.resolve.stepped = result.resolve.stepped || result.stepped;
     result.resolve.stepHeight = std::max(result.resolve.stepHeight, result.stepHeight);
+    // The sweep already raised the feet. Preserve that event only on the
+    // support actually stepped onto, before sorting and hashing contacts.
+    if (lastStep && result.resolve.groundColliderId == lastStep->id) {
+        for (auto& contact : result.resolve.contacts) {
+            if (contact.role == CharacterContactRole::Ground && contact.colliderId == lastStep->id) {
+                contact.role = CharacterContactRole::Step;
+            }
+        }
+    }
     result.appliedDisplacement = result.resolve.position - result.startPosition;
     for (const auto& contact : result.sweepContacts) {
         appendContact(result.resolve, contact);

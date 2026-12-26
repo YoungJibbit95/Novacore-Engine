@@ -162,7 +162,10 @@ void resolveGroundSurfaces(
             bestHeight = height;
             bestNormal = normal;
             bestCollider = &collider;
-            bestStepped = collider.kind == SurfaceKind::Cover && height > 0.001F;
+            // The second support pass starts at the corrected height. Compare
+            // against the original feet so only an actual rise emits a step.
+            bestStepped = query.enableStepUp && collider.kind == SurfaceKind::Cover &&
+                height - query.position.y > 0.001F;
         }
     }
 
