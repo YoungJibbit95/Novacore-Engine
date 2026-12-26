@@ -279,6 +279,40 @@ void testStepClearanceAndTelemetry() {
         "rejected step cannot tunnel beneath low ceiling");
 }
 
+void testStepContactIsRelativeToFeet() {
+    using namespace novacore::physics;
+    for (const float y : {-8.F, 0.F, 12.F}) {
+        PhysicsWorld world;
+        world.setImplicitBoundaryCollision(false);
+        world.addStaticCollider({"deck", SurfaceKind::Floor, {0, y - .5F, 0}, {3, .5F, 3}});
+        world.addStaticCollider({"curb", SurfaceKind::Cover, {0, y + .16F, 1}, {1, .16F, .4F}});
+        const auto rise = world.resolveCharacter(CharacterQuery{{0, y, 1}});
+        expect(rise.stepped && near(rise.stepHeight, .32F) &&
+            hasContact(rise.contacts, "curb", CharacterContactRole::Step),
+            "a resolved rise is a step even below the origin");
+        CharacterSweepQuery query;
+        query.startPosition = {0, y, 0};
+        query.desiredDisplacement = {0, 0, 1};
+        const auto entry = world.sweepCharacter(query);
+        expect(entry.stepped && entry.resolve.stepped && near(entry.resolve.stepHeight, .32F) &&
+            hasContact(entry.resolve.contacts, "curb", CharacterContactRole::Step),
+            "swept rise retains the step role at every elevation");
+        query.startPosition = entry.resolve.position;
+        query.desiredDisplacement = {.1F, 0, 0};
+        const auto across = world.sweepCharacter(query);
+        expect(across.endedGrounded && !across.stepped && !across.resolve.stepped &&
+            near(across.resolve.stepHeight, 0.F) && hasContact(across.resolve.contacts, "curb", CharacterContactRole::Ground),
+            "crossing the top retains support without repeating the step");
+        query.startPosition = {0, y + .62F, 1};
+        query.desiredDisplacement = {0, -.5F, 0};
+        query.enableStepUp = false;
+        const auto landed = world.sweepCharacter(query);
+        expect(landed.hit && landed.endedGrounded && !landed.resolve.stepped &&
+            hasContact(landed.resolve.contacts, "curb", CharacterContactRole::Ground),
+            "descending onto cover is a landing, not a step");
+    }
+}
+
 void testRampSnapDistance() {
     using namespace novacore::physics;
     for (const auto kind : {SurfaceKind::Ramp, SurfaceKind::Slide}) {
@@ -645,6 +679,7 @@ int main() {
     testColliderRelativeSweptFootprint();
     testRoundedCornerSweep();
     testStepClearanceAndTelemetry();
+    testStepContactIsRelativeToFeet();
     testUnwalkableSlopeBlocksClimb();
     testRaisedPlatformVerticalSweeps();
     testMovingSupportIntegrationAndJumpInheritance();
