@@ -51,9 +51,23 @@ inline bool projectMapContracts(const std::filesystem::path& directory) {
     if (recovery.save()||read(recovery.output)!="{}") return false;
     recovery.output=root/"configs/maps/recovered.world.json";
     if (!recovery.save()||recovery.dirty||read(b)!=external||recovery.source!=recovery.output) return false;
-    fs::remove(b);
+    const auto held=root/"held.json";
+    fs::rename(b,held);
     if (editor.save()||fs::exists(b)) return false;
     { std::ofstream(b,std::ios::binary)<<original; }
+    if (editor.save()||!editor.dirty||read(b)!=original) return false;
+    fs::remove(b);
+    fs::rename(held,b);
+    { std::ofstream(b,std::ios::binary)<<original; }
+    // Same file ID and bytes, but a different containing directory.
+    const auto oldFolder=root/"previous";
+    fs::rename(b.parent_path(),oldFolder);
+    fs::create_directory(b.parent_path());
+    fs::rename(oldFolder/b.filename(),b);
+    if (editor.save()||!editor.dirty||read(b)!=original||editor.selected!=selected) return false;
+    fs::rename(b,oldFolder/b.filename());
+    fs::remove(b.parent_path());
+    fs::rename(oldFolder,b.parent_path());
     if (!editor.save()||editor.dirty||read(b)==original) return false;
     editor.addBox();
     if (!editor.save()) return false;
