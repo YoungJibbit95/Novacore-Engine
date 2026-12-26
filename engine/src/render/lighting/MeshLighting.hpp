@@ -76,15 +76,23 @@ struct MeshNormalTransform final {
 // The textured pipeline uses GGX and has no legacy rim/specular multipliers.
 // Reuse their two lanes. Water has low=1 and high=phase. Solids
 // reserve low=0..0.25 for exposure to rain and high=0..1 for snow.
-// The gap avoids classifying rounded full wetness as ripple-enabled.
+// The gap below 0.5 holds terrain and foliage with 12-bit wetness.
+// Keep the ordinary, water and fallback encodings bit-identical.
 [[nodiscard]] inline std::uint32_t packMeshSurfaceResponse(
     const RenderMesh3D& mesh, bool textured, float rim, float specular) {
     if (!textured) return packUnitPair(rim, specular);
     const float clock = mesh.surfaceRippleSeconds;
     if (mesh.layer != RenderMeshLayer::World || mesh.skyPanorama) return 0;
     if (clock < 0 || !std::isfinite(clock)) {
-        if (mesh.surfaceWetness == 0 && mesh.surfaceSnow == 0) return 0;
+        if (mesh.surfaceWetness == 0 && mesh.surfaceSnow == 0 &&
+            mesh.surfaceProfile == RenderSurfaceProfile::Standard) return 0;
         const auto wet = std::isfinite(mesh.surfaceWetness) ? std::clamp(mesh.surfaceWetness, 0.F, 1.F) : 0.F;
+        // See materialProfileWetness in material_filter.glsl. Both bands
+        // have a guard interval on either side for interpolated UNORMs.
+        if (mesh.surfaceProfile == RenderSurfaceProfile::Terrain)
+            return packUnitPair(0.0625F * wet, mesh.surfaceSnow) + 0x5000U;
+        if (mesh.surfaceProfile == RenderSurfaceProfile::ThinFoliage)
+            return packUnitPair(0.0625F * wet, mesh.surfaceSnow) + 0x6800U;
         return packUnitPair(0.25F * wet, mesh.surfaceSnow);
     }
     constexpr float period = 32.0F;

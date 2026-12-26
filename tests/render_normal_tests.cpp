@@ -170,6 +170,68 @@ Vec3 decodeDirection(std::uint32_t packed) {
     return unit(decoded);
 }
 
+namespace material {
+using std::abs;
+using std::clamp;
+using std::max;
+using std::min;
+using std::round;
+using std::sqrt;
+#include "../shaders/vulkan/material_filter.glsl"
+} // namespace material
+
+void testOutdoorSurfaceResponse() {
+    using namespace novacore::render;
+    using namespace material;
+    RenderMesh3D mesh{};
+    const auto packed = [&] { return detail::packMeshSurfaceResponse(mesh, true, 0, 0); };
+    for (auto profile : {RenderSurfaceProfile::Standard, RenderSurfaceProfile::Terrain,
+                         RenderSurfaceProfile::ThinFoliage}) {
+        mesh.surfaceProfile = profile;
+        mesh.surfaceSnow = 0.75F;
+        for (int step = 0; step <= 4096; ++step) {
+            mesh.surfaceWetness = step / 4096.F;
+            const auto code = packed();
+            const float response = float(code & 65535U) / 65535.F;
+            expect(materialTerrain(response) == (profile == RenderSurfaceProfile::Terrain) &&
+                   materialThinFoliage(response) == (profile == RenderSurfaceProfile::ThinFoliage) &&
+                   response < 0.5F && (code >> 16U) == 49151U,
+                   "only the selected profile is active and snow stays independent");
+            expect(std::abs(materialProfileWetness(response) - mesh.surfaceWetness) < 0.00013F,
+                   "all solid profiles preserve dry, wet and intermediate exposures");
+        }
+        mesh.skyPanorama = true;
+        expect(packed() == 0, "sky has no outdoor profile");
+        mesh.skyPanorama = false;
+        mesh.surfaceRippleSeconds = 8;
+        expect(packed() == 0x4000ffffU, "water overrides terrain and foliage");
+        mesh.surfaceRippleSeconds = -1;
+    }
+    expect(materialRoughnessVariance(.5F, 0.F) == 0.F &&
+           materialRoughnessVariance(.5F, 2.F / (255.F * 255.F)) == 0.F &&
+           materialRoughnessVariance(.5F, 2.F) == .04F, "constant maps stay neutral and edges stay bounded");
+    expect(materialNormalMapVariance(1.F, 1.F) == 0 && materialNormalMapVariance(.4F, 0.F) == 0 &&
+           materialFallbackDetailWeight(.03F) == 1 && materialFallbackDetailWeight(.36F) == 0 &&
+           materialHorizonVisibility(1.F) == 1 && materialSchlickWeight(1.F) == 0,
+           "neutral normals and head-on lighting stay unchanged and distant terrain detail vanishes");
+    const float gradient = .10F, roughness = .53F;
+    const float variance = materialRoughnessVariance(roughness, gradient * gradient);
+    const float lobe = materialGgxAlphaSquared(roughness, variance);
+    double integrated = 0;
+    for (int sample = 0; sample < 256; ++sample)
+        integrated += std::pow(roughness + gradient * ((sample + .5) / 256. - .5), 4.) / 256.;
+    expect(std::abs(lobe - integrated) < .00001 &&
+           std::abs(std::pow(materialEffectiveRoughness(roughness, variance, lobe), 4.) - lobe) < .000001,
+           "GGX, environment, inspection and history share the integrated roughness lobe");
+    const float fraction = materialLeafTransmission(.8F, 0, 0);
+    materialTransmittedSun = materialBacklight(-1.F, fraction);
+    expect(fraction > materialLeafTransmission(.2F, 0, 0) && fraction <= .3F &&
+           materialLeafTransmission(.8F, 1, 0) == 0 && materialLeafTransmission(.8F, 0, 1) == 0 &&
+           materialBacklight(1, fraction) == 0 && materialTransmittedSun > 0 &&
+           std::abs((1.F - fraction) * (1.F + materialTransmittedSun * 3.14159265F / .96F) - 1.F) < .000001F,
+           "leaf sun shares the diffuse budget and respects incident side, snow and metal");
+}
+
 void testSurfaceRipplePacking() {
     using namespace novacore::render;
     RenderMesh3D mesh;
@@ -349,6 +411,7 @@ int main() {
     testMeshLayerLighting();
     testMeshDrawConstants();
     testSurfaceRipplePacking();
+    testOutdoorSurfaceResponse();
     std::cout << "maximum packed direction error: " << maximumDirectionErrorDegrees
               << " degrees; scalar error: " << maximumScalarError << '\n';
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

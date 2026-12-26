@@ -8,7 +8,7 @@
 #if NOVACORE_REFERENCE_LOOK
 // Smooth world-space patches. Adjacent cells share their four corner samples,
 // including across the origin. Integer mixing avoids a per-pixel sine hash.
-float weatherField(vec2 p) {
+vec3 surfaceField(vec2 p) {
     uvec2 cell = uvec2(ivec2(floor(p)));
     const uint dx = 0x9e3779b9u;
     const uint dy = 0x85ebca6bu;
@@ -16,10 +16,18 @@ float weatherField(vec2 p) {
     h = (h ^ (h >> 16u)) * 0x7feb352du;
     h = (h ^ (h >> 15u)) * 0x846ca68bu;
     vec4 corners = vec4(h >> 8u) * (1.0 / 16777216.0);
-    vec2 t = fract(p);
-    t = t * t * (3.0 - 2.0 * t);
+    vec2 f = fract(p);
+    vec2 t = f * f * (3.0 - 2.0 * f);
     vec2 rows = mix(corners.xz, corners.yw, t.x);
-    return mix(rows.x, rows.y, t.y);
+    // Analytic derivatives of the same cubic. Scalar weather samples
+    // discard them. Terrain can use slopes without neighbouring fetches.
+    vec2 across = corners.yw - corners.xz;
+    vec2 slope = 6.0 * f * (1.0 - f) * vec2(mix(across.x, across.y, t.y), rows.y - rows.x);
+    return vec3(mix(rows.x, rows.y, t.y), slope);
+}
+
+float weatherField(vec2 p) {
+    return surfaceField(p).x;
 }
 #endif
 

@@ -1,5 +1,41 @@
 // Scalar material filtering helpers. The CPU regression tests compile the
 // same functions to cover the bounds and neutral-input behavior.
+// The two extra weather bands are separated by unused UNORM16 codes.
+// Round away sub-code interpolation noise so dry materials stay exactly dry.
+bool materialTerrain(float response) { return response > 0.28125F && response < 0.390625F; }
+bool materialThinFoliage(float response) { return response >= 0.390625F && response < 0.5F; }
+
+float materialProfileWetness(float response) {
+    if (response <= 0.28125F) return clamp(response * 4.0F, 0.0F, 1.0F);
+    if (response >= 0.5F) return 0.0F;
+    float base = materialTerrain(response) ? 20480.0F : 26624.0F;
+    float code = round(response * 65535.0F - base);
+    return clamp(code / 4096.0F, 0.0F, 1.0F);
+}
+
+// For a linearly varying perceptual roughness r, GGX uses r^4. A box
+// footprint has variance |grad r|^2 / 12. Keep the second-order term of
+// E[r^4], ignoring a UNORM8 step and bounding discontinuities like normal maps.
+float materialRoughnessVariance(float roughness, float gradientSquared) {
+    float spread = max(0.0F, gradientSquared - 2.0F / (255.0F * 255.0F));
+    return min(0.04F, 0.5F * roughness * roughness * spread);
+}
+
+float materialLeafTransmission(float roughness, float metallic, float snow) {
+    // Reserve part of the diffuse budget for transport through the blade.
+    // Snow, conductors and smooth waxy surfaces transmit less.
+    return (0.12F + 0.18F * roughness) * (1.0F - metallic) * (1.0F - snow);
+}
+
+// Per-fragment solar lobe supplied to each direct-light implementation.
+// The reflected albedo already excludes this share. Undo that attenuation
+// for the transmitted term only. Both lobes use the same shadow lookup.
+float materialTransmittedSun = 0.0F;
+float materialBacklight(float cosine, float fraction) {
+    const float diffuse = 0.96F / 3.141592653589793F;
+    return clamp(-cosine, 0.0F, 1.0F) * diffuse * fraction / (1.0F - fraction);
+}
+
 float materialNormalMapVariance(float meanLengthSquared, float normalScale) {
     // Filtered unit normals shorten as their directions diverge. Tolerate
     // the signed length error from quantizing an RGB8 normal before filtering.
