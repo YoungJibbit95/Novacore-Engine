@@ -99,6 +99,30 @@ bool passageRoundTrip(const std::filesystem::path& directory) {
     return !buildingParts(e.doc,e.doc.objects[0]);
 }
 
+bool editedJambClearance() {
+    for (bool alongZ:{true,false}) {
+        EditorSession e;
+        e.doc={kWorldMeshSchemaVersion,"selection",{
+            {"shop","Store",{},WorldMeshInstance{"house"}},
+            {"shop-core","Wall",{0,2,0},WorldBox{{4,2,4},true}}
+        }};
+        e.select("shop");
+        if (!openPassage(e,{alongZ,1.5F,2.5F,0})) return false;
+        e.select("shop-core.jamb");
+        e.change(alongZ?0:2,-.5F);
+        std::string before;
+        if (serializeWorldJson(e.doc,before) || transformBuilding(e,0,.8F) ||
+            e.cursor!=2 || !sameDocument(e,before)) return false;
+        e.undo();
+        e.select("shop-core.jamb");
+        e.change(1,.4F);
+        if (serializeWorldJson(e.doc,before) || transformBuilding(e,1,.8F) ||
+            e.cursor!=2 || !sameDocument(e,before)) return false;
+        if (!transformBuilding(e,-1,.95F)) return false;
+    }
+    return true;
+}
+
 bool rejection() {
     EditorSession e;
     // The active marker is legal at both offsets. Only a different object's
@@ -207,6 +231,7 @@ bool moveAndReopen(const std::filesystem::path& directory) {
 int selectionContracts(const std::filesystem::path& directory) {
     if (!buildingSelection()) return 151;
     if (!passageRoundTrip(directory)) return 152;
+    if (!editedJambClearance()) return 153;
     if (!membership()) return 88;
     if (!rejection()) return 89;
     if (!moveAndReopen(directory)) return 90;

@@ -63,17 +63,6 @@ bool transformBuilding(EditorSession& editor,int turn,float factor) {
     const auto parts=activeBuilding(editor);
     if (!parts || turn < -1 || turn > 1 || !std::isfinite(factor) || factor<=0 ||
         (!turn && factor==1)) return false;
-    if (factor<1 && parts->lintel) {
-        const auto half=std::get<WorldBox>(parts->lintel->data).halfExtents;
-        const auto jamb=std::get<WorldBox>(parts->core->data).halfExtents;
-        const float width=2*(std::abs(parts->core->position.x-parts->otherJamb->position.x)>
-                            std::abs(parts->core->position.z-parts->otherJamb->position.z)?half.x:half.z);
-        const float height=parts->lintel->position.y-half.y-(parts->core->position.y-jamb.y);
-        if (width*factor<.9F || height*factor<1.9F) {
-            editor.status="Scaling would close the passage. Keep 0.90 x 1.90 m clear.";
-            return false;
-        }
-    }
     auto model=*parts->model;
     auto& mesh=std::get<WorldMeshInstance>(model.data);
     // Yaw is the outermost rotation in T * Ry * Rx * Rz * S. Quarter
@@ -97,6 +86,23 @@ bool transformBuilding(EditorSession& editor,int turn,float factor) {
         next.position=pivot+offset;
         if (!editor.valid(next)) return false;
         changes.push_back(replacement(editor.doc,*part,std::move(next)));
+    }
+    if (factor<1 && parts->lintel) {
+        // Individual edits can move either jamb independently of the lintel.
+        // Test the final rounded inner faces, including unequal floor levels.
+        const auto& a=*changes[1].after;
+        const auto& top=*changes[2].after;
+        const auto& b=*changes[3].after;
+        const auto ha=std::get<WorldBox>(a.data).halfExtents;
+        const auto hb=std::get<WorldBox>(b.data).halfExtents;
+        const auto ht=std::get<WorldBox>(top.data).halfExtents;
+        const float gapX=std::abs(a.position.x-b.position.x)-ha.x-hb.x;
+        const float gapZ=std::abs(a.position.z-b.position.z)-ha.z-hb.z;
+        const float floor=std::max(a.position.y-ha.y,b.position.y-hb.y);
+        if (std::max(gapX,gapZ)<.9F || top.position.y-ht.y-floor<1.9F) {
+            editor.status="Scaling would close the passage. Keep 0.90 x 1.90 m clear.";
+            return false;
+        }
     }
     editor.commitChanges(std::move(changes),editor.selected,"BUILDING TRANSFORMED",editor.doc.schemaVersion);
     return true;
