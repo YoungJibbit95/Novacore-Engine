@@ -15,29 +15,40 @@ vec4 heightFog(vec3 position, vec3 toSun) {
     float baseHeight = material_frame.fog_height_start_phase.x;
     float falloff = material_frame.fog_height_start_phase.y;
     float startHeight = material_frame.eye.y + start * direction.y;
-    float beginExponent = clamp((baseHeight - startHeight) * falloff, -16.0, 3.0);
-    float endExponent = clamp((baseHeight - position.y) * falloff, -16.0, 3.0);
-    float slope = abs(beginExponent - endExponent);
-    // Symmetric form of the integral of exponential density. Use its
-    // small-slope limit to avoid cancellation at the horizon.
-    float integral = slope < 0.01 ? 1.0 - 0.5 * slope + slope * slope / 6.0
-                                 : (1.0 - exp(-slope)) / slope;
-    float opticalDepth = density * (distance - start) * exp(max(beginExponent, endExponent)) * integral;
+    float beginExponent = (baseHeight - startHeight) * falloff;
+    float endExponent = (baseHeight - position.y) * falloff;
+    float lengthInFog = distance - start;
+    bool solar = material_frame.inspection.y != 0u && material_frame.solar_atmosphere.x >= 0.0;
+    if (solar)
+        density *= driftingFog(material_frame.eye.xyz + direction * start,
+                               direction * lengthInFog, material_frame.solar_atmosphere.x);
+    float opticalDepth = density * lengthInFog * fogMeanDensity(beginExponent, endExponent);
     float molecular = dynamicDaylight()
         ? molecularDepth(startHeight - baseHeight, position.y - baseHeight, distance - start) : 0.0;
+    float depth = opticalDepth + molecular;
+    float transmittance = exp(-depth);
     float sunVisibility = 1.0;
-    if (material_frame.inspection.y != 0u && material_frame.solar_atmosphere.x >= 0.0) {
-        float lengthInFog = distance - start;
-        if (lengthInFog <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
-        opticalDepth *= driftingFog(material_frame.eye.xyz + direction * start,
-                                    direction * lengthInFog, material_frame.solar_atmosphere.x);
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
-        if (!dynamicDaylight() || toSun.y > 0.0)
-            sunVisibility = fogShaftVisibility(direction, start, lengthInFog,
-                                               endExponent - beginExponent, opticalDepth + molecular);
-#endif
+    float covered = min(lengthInFog, shadow.camera_position_distance.w - start);
+    if (solar && covered > 0.0 && depth > 0.0002 && (!dynamicDaylight() || toSun.y > 0.0)) {
+        float coveredEnd = endExponent;
+        float coveredDepth = depth;
+        float fraction = 1.0;
+        if (covered < lengthInFog) {
+            float t = covered / lengthInFog;
+            coveredEnd = mix(beginExponent, endExponent, t);
+            // Molecular density has an 8 km scale height. Its variation in
+            // the shadowed span is negligible beside the aerosol gradient.
+            coveredDepth = density * covered * fogMeanDensity(beginExponent, coveredEnd) + molecular * t;
+            fraction = fogScatterFraction(coveredDepth, transmittance);
+        }
+        if (coveredDepth > 0.0002) {
+            float change = clamp(coveredEnd, -16.0, 3.0) - clamp(beginExponent, -16.0, 3.0);
+            float sampled = fogShaftVisibility(direction, start, covered, change, coveredDepth);
+            sunVisibility = mix(1.0, sampled, fraction * smoothstep(0.0002, 0.001, coveredDepth));
+        }
     }
-    float transmittance = exp(-(opticalDepth + molecular));
+#endif
 
     float g = material_frame.fog_height_start_phase.w;
     float sunAngle = clamp(dot(direction, toSun), -1.0, 1.0);

@@ -24,6 +24,7 @@ public:
     [[nodiscard]] VkImage hdrImage() const { return hdr_.image(); }
     [[nodiscard]] VkImageView hdrView() const { return hdr_.view(); }
     [[nodiscard]] VkSampler hdrSampler() const { return hdr_.sampler(); }
+    void setHdrBloom(float strength, float threshold) { hdr_.setBloom(strength, threshold); }
     void resolveHdr(VkCommandBuffer, std::uint32_t imageIndex, VkRenderPassBeginInfo&, bool inspection) const;
     [[nodiscard]] bool createOverlayPass(VulkanDeviceContext& deviceContext, VkFormat colorFormat);
     [[nodiscard]] bool createOcclusionPasses(VulkanDeviceContext&, VkFormat);

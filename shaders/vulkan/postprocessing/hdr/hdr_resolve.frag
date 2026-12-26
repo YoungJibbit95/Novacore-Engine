@@ -43,16 +43,50 @@ vec3 upscaleWorld(vec2 coords) {
     return clamp(result + 0.16 * correction, localMin, localMax);
 }
 
+float peakRadiance(vec3 color) { return max(max(color.r, color.g), color.b); }
+
+vec3 bloomHighlight(vec3 radiance, float threshold) {
+    float peak = peakRadiance(radiance);
+    float knee = max(0.0001, 0.25 * threshold);
+    float soft = clamp(peak - threshold + knee, 0.0, 2.0 * knee);
+    float excess = max(peak - threshold, soft * soft / (4.0 * knee));
+    return radiance * (excess / max(peak, 0.0001));
+}
+
+vec3 bloomTap(vec2 coords, float threshold) {
+    return bloomHighlight(textureLod(world, coords, 0.0).rgb, threshold);
+}
+
+// Compact 5x5 binomial footprint. One filtered read at 1.2 texels combines
+// weights 4 and 1 on each side. All taps use the linear world before tone
+// mapping, including emission that reached the camera through the fog.
+vec3 worldBloom(vec2 coords, vec3 center, float threshold) {
+    vec2 d = 1.2 / vec2(textureSize(world, 0));
+    vec3 axial = bloomTap(coords + vec2(d.x, 0), threshold) + bloomTap(coords - vec2(d.x, 0), threshold)
+               + bloomTap(coords + vec2(0, d.y), threshold) + bloomTap(coords - vec2(0, d.y), threshold);
+    vec3 diagonal = bloomTap(coords + d, threshold) + bloomTap(coords - d, threshold)
+                  + bloomTap(coords + vec2(d.x, -d.y), threshold) + bloomTap(coords + vec2(-d.x, d.y), threshold);
+    return (36.0 * bloomHighlight(center, threshold) + 30.0 * axial + 25.0 * diagonal) / 256.0;
+}
+
+vec3 filmicDisplay(vec3 color) {
+    vec3 mapped = color * (1.46 * color + 0.37) / (color * (1.46 * color + 0.98) + 0.54);
+    // Independent shoulders drive orange fire and blue signs toward white.
+    // Retain some scene chromaticity above diffuse white. The neutral ramp,
+    // black and the brightest channel retain their original calibration.
+    float peak = peakRadiance(color);
+    vec3 chroma = color * (peakRadiance(mapped) / max(peak, 0.0001));
+    return mix(mapped, chroma, 0.45 * smoothstep(1.0, 4.0, peak));
+}
+
 void main() {
     vec3 color = (settings.flags & 2u) != 0u ? upscaleWorld(uv)
         : texelFetch(world, ivec2(gl_FragCoord.xy), 0).rgb;
     color = clamp(color, vec3(0.0), vec3(65504.0));
     if ((settings.flags & 1u) == 0u) {
-        // A gentle toe separates shaded materials from midtones. The
-        // rational shoulder keeps sunlit stone bright and tends to white
-        // without clipping bright emissive surfaces at a finite exposure.
-        // Linear 0.18 -> 0.15, 1 -> 0.61, 4 -> 0.90. Debug views bypass it.
-        color = color * (1.46 * color + 0.37) / (color * (1.46 * color + 0.98) + 0.54);
+        float gain = float((settings.flags >> 4u) & 4095u) / 4095.0;
+        if (gain > 0.0) color += gain * worldBloom(uv, color, float(settings.flags >> 16u) / 1024.0);
+        color = filmicDisplay(color);
     }
     if (settings.encodeSrgb != 0u) {
         color = mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,

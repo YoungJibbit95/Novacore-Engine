@@ -16,6 +16,7 @@ public:
     [[nodiscard]] bool create(VulkanDeviceContext&, PipelineBuildTarget display,
                               VkFormat swapchainFormat, VkExtent2D world);
     void record(VkCommandBuffer, VkRenderPassBeginInfo& begin, bool inspection) const;
+    void setBloom(float strength, float threshold);
     void destroy(VkDevice);
 
     [[nodiscard]] VkImage image() const { return image_; }
@@ -23,6 +24,7 @@ public:
     [[nodiscard]] VkSampler sampler() const { return sampler_; }
 
 private:
+    std::uint32_t bloomFlags_ = 0;
     bool createImage(VulkanDeviceContext&, VkExtent2D);
     bool createBinding(VkDevice);
     VkImage image_ = VK_NULL_HANDLE;
