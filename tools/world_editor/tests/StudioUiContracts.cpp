@@ -35,6 +35,7 @@ bool sceneHierarchyInteractionContract();
 bool studioConstructionContract();
 bool takeInspectorContract();
 void writeStudioTriangleFixture(const std::filesystem::path& file);
+void writeStudioWideFixture(const std::filesystem::path& file);
 void writeStudioSurfaceFixture(const std::filesystem::path& root);
 
 namespace {
@@ -281,7 +282,7 @@ bool assetInspectorContract() {
         fs::path root;
         ~Fixture(){
             std::error_code e;
-            for (const auto* file:{"catalog.json","catalog.thumbnails","spare.glb","surface.png"}) fs::remove(root/file,e);
+            for (const auto* file:{"catalog.json","catalog.thumbnails","spare.glb","wide.glb","surface.png"}) fs::remove(root/file,e);
             fs::remove(root,e);
         }
     } fixture{root};
@@ -325,6 +326,7 @@ bool assetInspectorContract() {
             ImGui::SetNextWindowPos({0,0});
             ImGui::SetNextWindowSize(dock);
             placed=drawStudioAssets(browser,preview,resources,editor,state,panels,!gesture.active(),drag,catalogWorkspace);
+            if (catalogWorkspace) navigateStudioAssetPreview(preview,{dock.x,0,io.DisplaySize.x-dock.x,dock.y});
         }
         if (drag) gesture.begin(true);
         if (gesture.active()) drop=gesture.advance(io.MouseDown[0],true,ImGui::IsKeyPressed(ImGuiKey_Escape,false));
@@ -570,6 +572,97 @@ bool assetInspectorContract() {
         !panels.frameSelectionRequested || editor.history.size()!=1) return false;
     panels.frameSelectionRequested=false;
     editor.undo();
+    // Keep an ordered World selection while inspecting differently sized,
+    // differently tagged GLBs through the narrow Content dock.
+    writeStudioWideFixture(root/"wide.glb");
+    std::ofstream(root/"catalog.json")<<R"({"assets":[
+        {"id":"bench","kind":"mesh","cooked":"spare.glb","estimated_bytes":128},
+        {"id":"wall","kind":"mesh","cooked":"wide.glb","tags":["collision-box"],"estimated_bytes":512},
+        {"id":"broken","kind":"mesh","cooked":"missing.glb"}
+    ]})";
+    if (browser.load("catalog.json",root)) return false;
+    const auto selection=editor.selectionOrder();
+    const auto failComparison=[&](const char* step) {
+        std::cerr<<"Content comparison failed at "<<step<<", selected "<<state.selected<<", preview "
+                 <<preview.assetId()<<", status "<<editor.status<<", error "<<state.previewError<<'\n';
+        return false;
+    };
+    dock={260,660};
+    frame();frame();
+    state.previewInContent=false;
+    if (!click("asset-list-tab") || !click("asset-from-map") || !state.previewInContent ||
+        state.selected!="bench" || editor.selectionOrder()!=selection) return failComparison("World link");
+    state.previewInContent=false;
+    state.inspected.clear();
+    catalogWorkspace=true;
+    frame();frame();
+    if (preview.assetId()!="bench" || !click("asset-pin-a") || state.reference.id!="bench" ||
+        state.reference.blocks || state.reference.size.x!=2) return failComparison("pin");
+    io.AddMousePosEvent(630,320);frame();frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right,true);frame();
+    io.AddMousePosEvent(660,340);frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right,false);frame();
+    io.AddMouseWheelEvent(0,1);frame();
+    const auto yaw=preview.yaw,pitch=preview.pitch,zoom=preview.zoom;
+    if (yaw==-36 || pitch==-20 || zoom>=1) return failComparison("viewport orbit");
+    if (!click("asset-list-tab") || !click("asset-search")) return failComparison("search");
+    io.AddInputCharactersUTF8("wall");frame();frame();
+    if (state.matches.size()!=1 || !click("asset.wall")) return failComparison("filtered result");
+    frame();frame();
+    if (state.candidate.id!="wall" || !state.candidate.blocks || state.candidate.size.x!=4 ||
+        state.candidate.estimatedBytes!=512 || state.movement.changed!=2 ||
+        preview.assetId()!="wall" || preview.bounds().halfExtents.x!=2 || preview.yaw!=yaw ||
+        preview.pitch!=pitch || preview.zoom!=zoom || editor.dirty) return failComparison("candidate");
+    const auto registered=renderer.meshResourceStats().registeredResources;
+    if (!click("asset-compare-a") || preview.assetId()!="bench" || preview.bounds().halfExtents.x!=1 ||
+        state.selected!="bench" || std::string_view(state.search.data())!="wall" ||
+        !click("asset-compare-b") || preview.assetId()!="wall" || preview.bounds().halfExtents.x!=2 ||
+        preview.yaw!=yaw || preview.pitch!=pitch || preview.zoom!=zoom ||
+        renderer.meshResourceStats().registeredResources!=registered) return failComparison("toggle");
+    if (!click("asset-list-tab") || !click("asset-clear") || !click("asset.broken")) return failComparison("missing row");
+    frame();frame();
+    if (preview.active() || state.previewError.empty() || state.candidate.id!="wall" ||
+        !click("asset-compare-b") || !state.previewError.empty() || preview.assetId()!="wall" ||
+        !click("asset-back-world") || !placed || preview.active() || editor.selectionOrder()!=selection ||
+        editor.cursor || editor.dirty) return failComparison("recover and return");
+    catalogWorkspace=false;
+    frame();frame();
+    if (!click("asset-try-selection") || !resources.showingReplacement()) return failComparison("trial");
+    operation=true;
+    // Both the World notice and the review dialog must wrap without hiding
+    // the choices or the route back to the trial on a narrow display.
+    const auto previousDisplay=io.DisplaySize;
+    dock=io.DisplaySize={320,560};
+    frame();frame();frame();
+    if (!click("replace-apply") || editor.cursor || closed) return failComparison("choice");
+    frame();frame();
+    if (!widget("replace-keep") || !widget("replace-inherit") || !widget("replace-review-back"))
+        return failComparison("narrow review controls");
+    if (!click("replace-review-back") || !resources.showingReplacement() || editor.cursor)
+        return failComparison("decline");
+    frame();frame();
+    if (!click("replace-apply")) return failComparison("reopen");
+    frame();frame();
+    if (!click("replace-keep") || !closed || resources.replacement() || editor.cursor!=1 ||
+        editor.history.size()!=1 || editor.history.front().changes.size()!=2 ||
+        editor.doc.schemaVersion!=world::kWorldMeshCollisionSchemaVersion ||
+        std::get<world::WorldMeshInstance>(editor.object()->data).blocksMovement!=false)
+        return failComparison("keep inherited movement");
+    editor.undo();
+    if (editor.dirty || editor.selectionOrder()!=selection || editor.doc.schemaVersion!=world::kWorldMeshSchemaVersion)
+        return failComparison("undo");
+    io.DisplaySize=previousDisplay;
+    operation=false;
+    catalogWorkspace=true;
+    state.inspected.clear();
+    dock={260,660};frame();frame();
+    if (preview.assetId()!="wall" || browser.load("catalog.json",root)) return failComparison("reload");
+    frame();frame();
+    if (!state.reference.id.empty() || !state.candidate.id.empty() || widget("asset-compare-a") ||
+        preview.assetId()!="wall" || !click("asset-pin-a"))
+        return failComparison("reset catalog");
+    frame();frame();
+    if (!click("asset-unpin") || !state.reference.id.empty()) return failComparison("unpin");
     {
         std::ofstream many(root/"catalog.json");
         many<<R"({"assets":[)";

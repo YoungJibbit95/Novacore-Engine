@@ -1,5 +1,6 @@
 #include "ui/studio/StudioReplacement.hpp"
 #include "ui/studio/StudioPanels.hpp"
+#include "assets/AssetBrowserReplacement.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "imgui.h"
@@ -8,12 +9,46 @@
 
 namespace novacore::editor {
 namespace {
+constexpr auto replacementNotice="Collision bounds and project-defined surface properties come from the replacement model.";
+
 bool action(StudioPanelState& panels,const char* label,const char* id,float width,bool active=false) {
     if (active) ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_Header));
     const bool clicked=ImGui::Button(label,{width,0});
     if (active) ImGui::PopStyleColor();
     probeStudioWidget(panels,id);
     return clicked;
+}
+
+bool reviewMovement(EditorSession& editor,const AssetBrowser& browser,WorldMeshResources& resources,
+                    StudioPanelState& panels,bool apply) {
+    constexpr auto popup="Movement collision";
+    if (!apply && !ImGui::IsPopupOpen(popup)) return false;
+    const auto impact=resources.replacement()->movementImpact(browser.manifest());
+    if (apply && !impact.needsChoice()) return resources.applyReplacement(browser,editor);
+    if (apply) ImGui::OpenPopup(popup);
+    ImGui::SetNextWindowSize({std::min(ImGui::GetFontSize()*24,ImGui::GetIO().DisplaySize.x-16),0});
+    if (!ImGui::BeginPopupModal(popup,nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings))
+        return false;
+    if (impact.changed)
+        ImGui::TextWrapped("%zu selected meshes would %s movement.",impact.changed,
+            impact.targetBlocks?"start blocking":"stop blocking");
+    if (impact.unknown)
+        ImGui::TextWrapped("Missing original catalog defaults for %zu meshes. Cannot preserve their prior state.",impact.unknown);
+    ImGui::TextWrapped("Explicit overrides stay unchanged. %s",replacementNotice);
+    ImGui::Separator();
+    ImGui::BeginDisabled(impact.unknown!=0);
+    const bool keep=action(panels,"Keep blocking state","replace-keep",-1,true);
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("Set per-instance overrides only where the default changes. Requires map schema 4.");
+    const bool inherit=action(panels,impact.targetBlocks?"Use default / Block":"Use default / Pass through",
+                              "replace-inherit",-1);
+    const bool back=action(panels,"Back to preview","replace-review-back",-1) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape,false);
+    if (back || keep || inherit) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    if (!keep && !inherit) return false;
+    return applyReviewedReplacement(resources,browser,editor,
+        keep?MovementChoice::KeepBlockingState:MovementChoice::InheritTarget);
 }
 
 bool compare(EditorSession& editor,const AssetBrowser& browser,WorldMeshResources& resources,
@@ -25,7 +60,7 @@ bool compare(EditorSession& editor,const AssetBrowser& browser,WorldMeshResource
     ImGui::TextWrapped("%s",edit.target().c_str());
     ImGui::TextWrapped("%zu to change   /   %zu unchanged   /   %zu texture overrides kept",
                        count,edit.skipped(),edit.overrides());
-    ImGui::TextWrapped("Inherited collision follows the new asset.");
+    ImGui::TextWrapped("%s Apply checks inherited blocking.",replacementNotice);
     const auto gap=ImGui::GetStyle().ItemSpacing.x;
     const float half=(ImGui::GetContentRegionAvail().x-gap)*0.5F;
     if (action(panels,"Original","replace-before",half,!resources.showingReplacement()))
@@ -37,7 +72,7 @@ bool compare(EditorSession& editor,const AssetBrowser& browser,WorldMeshResource
     if (action(panels,"Focus active","replace-focus",third)) panels.frameSelectionRequested=true;
     ImGui::SameLine();
     const bool cancel=action(panels,"Cancel","replace-cancel",third) ||
-        (enabled && ImGui::IsKeyPressed(ImGuiKey_Escape,false));
+        (enabled && !ImGui::IsPopupOpen("Movement collision") && ImGui::IsKeyPressed(ImGuiKey_Escape,false));
     ImGui::SameLine();
     ImGui::BeginDisabled(!resources.showingReplacement());
     const bool apply=action(panels,"Apply","replace-apply",third,true);
@@ -47,11 +82,7 @@ bool compare(EditorSession& editor,const AssetBrowser& browser,WorldMeshResource
         editor.status="Replacement cancelled";
         return true;
     }
-    if (apply) {
-        (void)resources.applyReplacement(browser,editor);
-        return true;
-    }
-    return false;
+    return reviewMovement(editor,browser,resources,panels,apply);
 }
 
 bool placement(EditorSession& editor,StudioPanelState& panels) {

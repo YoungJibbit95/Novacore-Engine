@@ -1,5 +1,6 @@
 #include "app/EditorApplication.hpp"
 #include "assets/AssetBrowser.hpp"
+#include "assets/AssetBrowserReplacement.hpp"
 #include "assets/Meadow.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
@@ -35,10 +36,15 @@ void writeGlb(const std::filesystem::path& path,std::string json,const std::vect
     b.insert(b.end(),binary.begin(),binary.end());
     std::ofstream f(path,std::ios::binary); f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
 }
-void fixture(const std::filesystem::path& path) {
+void fixture(const std::filesystem::path& path,bool wide=false) {
     std::string json=R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,0,0],"max":[1,2,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})";
+    const float extent=wide?2.F:1.F;
+    if (wide) {
+        json.replace(json.find("[-1,0,0]"),8,"[-2,0,0]");
+        json.replace(json.find("[1,2,0]"),7,"[2,2,0]");
+    }
     std::vector<std::uint8_t> binary;
-    for (float v:std::array<float,9>{-1,0,0,1,0,0,0,2,0}) append32(binary,std::bit_cast<std::uint32_t>(v));
+    for (float v:std::array<float,9>{-extent,0,0,extent,0,0,0,2,0}) append32(binary,std::bit_cast<std::uint32_t>(v));
     binary.insert(binary.end(),{0,0,1,0,2,0,0,0});
     writeGlb(path,json,binary);
 }
@@ -175,6 +181,90 @@ bool categoryContract(const std::filesystem::path& root) {
            browser.filter("",{},"","plants","Nature Kit").empty();
 }
 
+bool movementSwapContract(const std::filesystem::path& root) {
+    std::ofstream(root/"movement.json")<<R"({"assets":[
+        {"id":"bench","kind":"mesh","cooked":"triangle.glb"},
+        {"id":"wall","kind":"mesh","cooked":"triangle.glb","tags":["collision-box"]},
+        {"id":"rail","kind":"mesh","cooked":"triangle.glb","tags":["collision-box"]},
+        {"id":"paint","kind":"texture","cooked":"surface.png"}
+    ]})";
+    AssetBrowser browser;
+    if (browser.load("movement.json",root)) return false;
+    EditorSession editor;
+    editor.doc={world::kWorldSurfaceSchemaVersion,"movement",{
+        {"a","First",{2,3,4},world::WorldMeshInstance{"bench",{0,90,0},{2,3,4}},"paint",2},
+        {"b","Second",{5,6,7},world::WorldMeshInstance{"rail"}},
+        {"c","Untouched",{8,0,0},world::WorldMeshInstance{"bench"}}
+    }};
+    editor.select("b");
+    editor.select("a",SelectionMode::Extend);
+    const auto selection=editor.selectionOrder();
+    const auto bytes=[](const EditorSession& e) {
+        std::string text;
+        if (world::serializeWorldJson(e.doc,text)) return std::string{};
+        return text;
+    };
+    const auto before=bytes(editor);
+    if (before.empty()) return false;
+    render::Renderer renderer;
+    WorldMeshResources meshes(renderer);
+    if (!meshes.previewReplacement(browser,editor,"wall")) return false;
+    const auto impact=meshes.replacement()->movementImpact(browser.manifest());
+    if (impact.changed!=1 || !impact.targetBlocks || impact.unknown ||
+        meshes.applyReplacement(browser,editor) || !meshes.showingReplacement() ||
+        editor.cursor || editor.dirty || bytes(editor)!=before) return false;
+    if (!applyReviewedReplacement(meshes,browser,editor,MovementChoice::KeepBlockingState) ||
+        editor.cursor!=1 || editor.history.size()!=1 || editor.history.front().changes.size()!=2 ||
+        editor.selectionOrder()!=selection || editor.doc.schemaVersion!=world::kWorldMeshCollisionSchemaVersion) return false;
+    const auto& active=*editor.object();
+    const auto& changed=std::get<world::WorldMeshInstance>(active.data);
+    if (changed.assetId!="wall" || changed.blocksMovement!=false ||
+        active.name!="First" || active.position.y!=3 || changed.rotationDegrees.y!=90 || changed.scale.z!=4 ||
+        active.textureAssetId!="paint" || active.textureTiling!=2 ||
+        std::get<world::WorldMeshInstance>(editor.doc.objects[1].data).blocksMovement ||
+        std::get<world::WorldMeshInstance>(editor.doc.objects[2].data).assetId!="bench") return false;
+    const auto after=bytes(editor);
+    editor.undo();
+    if (editor.dirty || bytes(editor)!=before || editor.selectionOrder()!=selection) return false;
+    editor.redo();
+    editor.output=root/"kept.world.json";
+    EditorSession reopened;
+    if (after.empty() || bytes(editor)!=after || !editor.save() || !reopened.load(editor.output) ||
+        bytes(reopened)!=after || editor.dirty) return false;
+    // Replacing a blocking mesh in the opposite direction keeps the explicit
+    // false override and only asks about the remaining inherited true flag.
+    if (!meshes.previewReplacement(browser,editor,"bench")) return false;
+    const auto reverse=meshes.replacement()->movementImpact(browser.manifest());
+    if (reverse.changed!=1 || reverse.unknown || reverse.targetBlocks) return false;
+    if (!applyReviewedReplacement(meshes,browser,editor,MovementChoice::KeepBlockingState) ||
+        std::get<world::WorldMeshInstance>(editor.doc.objects[0].data).blocksMovement!=false ||
+        std::get<world::WorldMeshInstance>(editor.doc.objects[1].data).blocksMovement!=true) return false;
+    editor.undo();
+    editor.undo();
+    if (bytes(editor)!=before || !meshes.previewReplacement(browser,editor,"wall") ||
+        !applyReviewedReplacement(meshes,browser,editor,MovementChoice::InheritTarget) ||
+        editor.doc.schemaVersion!=world::kWorldSurfaceSchemaVersion ||
+        std::get<world::WorldMeshInstance>(editor.object()->data).blocksMovement.has_value()) return false;
+    editor.undo();
+    // A reloaded catalog invalidates an already reviewed choice, even with
+    // the same IDs and a matching target. Pending file operations also block.
+    if (!meshes.previewReplacement(browser,editor,"wall") || browser.load("movement.json",root) ||
+        applyReviewedReplacement(meshes,browser,editor,MovementChoice::KeepBlockingState) ||
+        meshes.replacement() || bytes(editor)!=before) return false;
+    editor.request=FileRequest::SaveAs;
+    if (meshes.previewReplacement(browser,editor,"wall")) return false;
+    editor.request=FileRequest::None;
+    std::get<world::WorldMeshInstance>(editor.object()->data).assetId="missing";
+    ++editor.documentGeneration;
+    if (!meshes.previewReplacement(browser,editor,"wall") ||
+        meshes.replacement()->movementImpact(browser.manifest()).unknown!=1 ||
+        applyReviewedReplacement(meshes,browser,editor,MovementChoice::KeepBlockingState) || editor.cursor ||
+        !applyReviewedReplacement(meshes,browser,editor,MovementChoice::InheritTarget)) return false;
+    EditorSession placement;
+    return meshes.arm(browser,placement,"wall") && placement.addMesh("wall",{1,2,3}) &&
+        placement.status=="STATIC MESH PLACED" && !std::get<world::WorldMeshInstance>(placement.object()->data).blocksMovement;
+}
+
 bool swapResourcesContract(const std::filesystem::path& root) {
     std::ofstream(root/"variants.json")<<R"({"assets":[
         {"id":"old","kind":"mesh","cooked":"triangle.glb"},
@@ -253,6 +343,7 @@ void writeSurface(const std::filesystem::path& root) {
 
 bool surfaceOverrideContract(const std::filesystem::path& root) {
     writeSurface(root);
+    if (!movementSwapContract(root)) { std::cerr<<"Replacement movement decision or persistence failed\n"; return false; }
     if (!swapResourcesContract(root)) { std::cerr<<"Replacement draw/cache/rollback failed\n"; return false; }
     std::ofstream(root/"surfaces.json")
         <<R"({"assets":[{"id":"model","kind":"mesh","cooked":"triangle.glb"},{"id":"paint","kind":"texture","cooked":"surface.png"},{"id":"stone","kind":"texture","cooked":"surface.png","tags":["surface-pbr"]}]})";
@@ -323,6 +414,7 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
 }
 // Shared by the headless Studio interaction and asset contracts.
 void writeStudioTriangleFixture(const std::filesystem::path& file) { fixture(file); }
+void writeStudioWideFixture(const std::filesystem::path& file) { fixture(file,true); }
 void writeStudioSurfaceFixture(const std::filesystem::path& root) { writeSurface(root); }
 
 namespace {

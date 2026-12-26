@@ -1,4 +1,5 @@
 #include "assets/WorldMeshResources.hpp"
+#include "assets/AssetBrowserReplacement.hpp"
 #include "document/EditorSession.hpp"
 #include <utility>
 
@@ -46,12 +47,25 @@ void WorldMeshResources::cancelReplacement() {
 }
 
 bool WorldMeshResources::applyReplacement(const AssetBrowser& browser,EditorSession& editor) {
-    if (!showingReplacement()) return false;
-    const bool sameCatalog=catalog_==&browser && catalogRevision_==browser.catalogRevision();
-    const bool applied=sameCatalog && trial_->commit(editor);
-    if (!sameCatalog) editor.status="Catalog changed. Preview the replacement again.";
-    cancelReplacement();
-    refresh(browser,editor);
+    return applyReviewedReplacement(*this,browser,editor,MovementChoice::Unreviewed);
+}
+
+bool applyReviewedReplacement(WorldMeshResources& resources,const AssetBrowser& browser,
+                              EditorSession& editor,MovementChoice choice) {
+    if (!resources.showingReplacement()) return false;
+    // Refresh rejects stale catalog identity/revision and stale map edits.
+    resources.refresh(browser,editor);
+    if (!resources.showingReplacement()) {
+        editor.status="Catalog, map or selection changed. Preview the replacement again.";
+        return false;
+    }
+    // Only the reviewed copy is mutable. On validation failure the original
+    // trial is still available for comparison, a different choice or Cancel.
+    auto proposal=*resources.replacement();
+    const bool applied=proposal.commit(editor,browser.manifest(),choice);
+    if (!applied) return false;
+    resources.cancelReplacement();
+    resources.refresh(browser,editor);
     return applied;
 }
 
