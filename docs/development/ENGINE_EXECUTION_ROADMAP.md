@@ -1,5 +1,7 @@
 # NovaCore Engine Execution Roadmap
 
+[R54 · Rendering, 165 FPS und die zwölf Vergleichsszenarien](nexus/engine/RENDERING_165.md)
+
 For the December architecture work, use the [engine work packages](nexus/engine/README.md)
 and [shared dependency order](nexus/ORDER.md). The July audit below supplies
 historical measurements for comparison.
