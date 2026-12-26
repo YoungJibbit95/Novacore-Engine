@@ -109,9 +109,37 @@ bool Window::create(const WindowDesc& desc) {
 #endif
 }
 
+bool Window::setTextEntry(bool enabled) {
+    if (textEntry_ == enabled) return true;
+#if NOVACORE_HAS_SDL3
+    auto* window = static_cast<SDL_Window*>(handle_);
+    if (window && (enabled ? SDL_StartTextInput(window) : SDL_StopTextInput(window))) {
+        textEntry_ = enabled;
+        return true;
+    }
+#endif
+    return false;
+}
+
+std::string Window::clipboardText(std::size_t byteLimit) const {
+#if NOVACORE_HAS_SDL3
+    if (!handle_ || SDL_GetKeyboardFocus() != handle_ || !byteLimit) return {};
+    char* value = SDL_GetClipboardText();
+    if (!value) return {};
+    std::string text;
+    if (std::char_traits<char>::length(value) <= byteLimit) text = value;
+    SDL_free(value);
+    return text;
+#else
+    (void)byteLimit;
+    return {};
+#endif
+}
+
 void Window::pollEvents(InputSystem& input) {
     input.beginFrame();
     inputSnapshot_.beginFrame();
+    edits_.clear();
 
 #if NOVACORE_HAS_SDL3
     SDL_Event event;
@@ -124,7 +152,19 @@ void Window::pollEvents(InputSystem& input) {
             if (handle_ && event.window.windowID==SDL_GetWindowID(static_cast<SDL_Window*>(handle_)))
                 shouldClose_ = true;
             break;
+        case SDL_EVENT_TEXT_INPUT:
+            if (textEntry_ && event.text.text && handle_ &&
+                event.text.windowID == SDL_GetWindowID(static_cast<SDL_Window*>(handle_)))
+                edits_.push_back({TextEdit::Kind::Insert, event.text.text});
+            break;
         case SDL_EVENT_KEY_DOWN:
+            if (textEntry_ && handle_ && event.key.windowID == SDL_GetWindowID(static_cast<SDL_Window*>(handle_))) {
+                if (event.key.key == SDLK_BACKSPACE) edits_.push_back({TextEdit::Kind::Backspace});
+                if (!event.key.repeat && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+                    if (event.key.key == SDLK_V) edits_.push_back({TextEdit::Kind::Paste});
+                    if (event.key.key == SDLK_A) edits_.push_back({TextEdit::Kind::SelectAll});
+                }
+            }
             input.noteKeyboardMouseActivity();
             inputSnapshot_.setButton(
                 InputControl{InputControlKind::KeyboardKey, keyCodeFromSdl(event.key.key)},
@@ -258,6 +298,8 @@ bool Window::setRelativeMouseMode(bool enabled) {
 }
 
 void Window::shutdown() {
+    textEntry_ = false;
+    edits_.clear();
     relativeMouseMode_ = false;
 #if NOVACORE_HAS_SDL3
     if (handle_ != nullptr) {

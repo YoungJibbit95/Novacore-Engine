@@ -60,6 +60,14 @@ void testDatagramTransport() {
         expect(!DatagramEndpoint::parse(invalid, 42), "endpoint parse rejects malformed numeric IPv4");
     }
 
+    const auto remote = DatagramEndpoint::destination(" \t192.0.2.34:65535\r\n", 7);
+    expect(remote && remote->host() == "192.0.2.34" && remote->toString() == "192.0.2.34:65535",
+           "pasted address round trips with explicit UDP port");
+    expect(DatagramEndpoint::destination("127.0.0.1", 42) == DatagramEndpoint::loopback(42),
+           "a bare address uses the supplied default");
+    for (auto bad : {"", " ", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:-1", "127.0.0.1:65536",
+                     "127.0.0.1:42:43", "192.0.2.4\n192.0.2.5", "224.1.1.1", "0.0.0.0", "255.255.255.255"})
+        expect(!DatagramEndpoint::destination(bad, 42), "unusable destination rejected");
     const DatagramSocket receiver{DatagramEndpoint::any(0)};
     const LocalDatagramSocket sender;
     expect(receiver.port() != 0 && sender.port() != 0, "UDP sockets expose their assigned ports");

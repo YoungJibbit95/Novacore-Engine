@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -19,6 +20,10 @@ struct DatagramEndpoint {
     [[nodiscard]] static DatagramEndpoint loopback(std::uint16_t port);
     [[nodiscard]] static DatagramEndpoint any(std::uint16_t port);
     [[nodiscard]] static std::optional<DatagramEndpoint> parse(std::string_view numericAddress, std::uint16_t port);
+    // User-entered unicast target. Binding and ephemeral port rules remain separate.
+    [[nodiscard]] static std::optional<DatagramEndpoint> destination(std::string_view text, std::uint16_t defaultPort);
+    [[nodiscard]] std::string host() const;
+    [[nodiscard]] std::string toString() const;
 };
 
 struct Datagram {
