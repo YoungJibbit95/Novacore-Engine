@@ -1,5 +1,6 @@
 #include "workspaces/character/CharacterWorkspace.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
+#include "workspaces/character/JointAnchor.hpp"
 #include "workspaces/character/CharacterTimeline.hpp"
 #include "workspaces/character/TakeInspector.hpp"
 #include "ui/studio/StudioPanels.hpp"
@@ -179,7 +180,40 @@ void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPrev
                    CharacterWorkspaceState& state,StudioPanelState& probes) {
     const bool animationView=workspace==Workspace::Animation;
     if (ImGui::Begin(animationView?"Joint Inspector":"Character Inspector",nullptr,ImGuiWindowFlags_NoCollapse)) {
-        if (preview.animationAsset()) drawTakeInspector(preview,browser,state,probes);
+        if (preview.animationAsset()) {
+            using Mode=CharacterPreview::AnchorMode;
+            ImGui::BeginDisabled(preview.draggingJoint());
+            bool move=preview.anchorMode()!=Mode::Rotate;
+            if (ImGui::Checkbox("Move anchors",&move))
+                preview.setAnchorMode(move?Mode::Model:Mode::Rotate);
+            probeStudioWidget(probes,"pose-move");
+            if (move) {
+                if (ImGui::RadioButton("Model axes",preview.anchorMode()==Mode::Model))
+                    preview.setAnchorMode(Mode::Model);
+                probeStudioWidget(probes,"pose-model");
+                if (ImGui::RadioButton("Parent axes",preview.anchorMode()==Mode::Parent))
+                    preview.setAnchorMode(Mode::Parent);
+                probeStudioWidget(probes,"pose-parent");
+                ImGui::TextWrapped("Drag a point in the view plane or pull an axis. Esc cancels. "
+                                   "Limbs bend within joint limits.");
+                if (preview.selectedJoint>=0) {
+                    const auto& rig=preview.animationAsset()->skeleton;
+                    const auto plan=anchor::Move::plan(rig,static_cast<animation::JointIndex>(preview.selectedJoint));
+                    if (plan) {
+                        ImGui::TextDisabled("Joints keyed on release");
+                        for (const auto i:plan->affected()) ImGui::TextWrapped("%s",rig.joints[i].name.c_str());
+                    } else ImGui::TextWrapped("Fixed anchor. Pick a wrist, elbow or fingertip.");
+                }
+                if (!preview.take()) ImGui::TextWrapped("Your first move starts an editable take.");
+                if (preview.hasEye)
+                    ImGui::TextWrapped("Check both grips in play. A direct wrist key can release the hand from the weapon.");
+                if (!preview.skeletonOverlay && ImGui::Button("Show anchors in viewport"))
+                    preview.skeletonOverlay=true;
+            }
+            ImGui::EndDisabled();
+            ImGui::Separator();
+            drawTakeInspector(preview,browser,state,probes);
+        }
         if (browser) preview.grip.inspect(*browser,preview,probes);
         const auto* asset=preview.animationAsset();
         const auto* source=preview.source();
@@ -191,7 +225,7 @@ void drawInspector(Workspace workspace,const AssetBrowser* browser,CharacterPrev
             ImGui::TextDisabled("%s",preview.take()?"Studio take":preview.hasWorkingPose()?"Edited preview pose":"Imported pose");
             ImGui::Checkbox("Skeleton overlay",&preview.skeletonOverlay);
             probeStudioWidget(probes,preview.skeletonOverlay?"skeleton-overlay-on":"skeleton-overlay-off");
-            if (preview.skeletonOverlay) ImGui::TextWrapped("Select a joint and press F to focus. Drag to pose. Esc cancels.");
+            if (preview.skeletonOverlay) ImGui::TextWrapped("Select a joint and press F to focus. Home restores the camera.");
             drawJoint(asset->skeleton,preview,probes);
             ImGui::Spacing();
             constexpr auto opened=ImGuiTreeNodeFlags_DefaultOpen;

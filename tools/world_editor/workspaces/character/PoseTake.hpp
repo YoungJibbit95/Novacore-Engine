@@ -38,6 +38,8 @@ public:
     PoseTake& operator=(const PoseTake&)=delete;
     bool capture(const animation::LocalPose& start,int clip=-1,float time=0);
     bool key(animation::JointIndex joint,animation::Transform local,bool continuedDrag=false);
+    // A positional drag can rotate several bones. Publish all keys or none.
+    bool keyChain(std::span<const animation::JointIndex> chain,const animation::LocalPose& pose);
     bool resetJoint(animation::JointIndex joint);
     bool erase(animation::JointIndex joint);
     bool moveKey(animation::JointIndex joint,int destination);

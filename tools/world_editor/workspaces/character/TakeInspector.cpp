@@ -48,6 +48,14 @@ void drawTakeInspector(CharacterPreview& preview,const AssetBrowser* browser,
     }
     library(preview,browser,state,probes);
     if (auto* take=preview.take()) {
+        const auto& io=ImGui::GetIO();
+        if (io.KeyCtrl && !io.KeyAlt && !io.WantTextInput && !preview.draggingJoint() &&
+            !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopup)) {
+            const bool z=ImGui::IsKeyPressed(ImGuiKey_Z,false);
+            const bool redo=ImGui::IsKeyPressed(ImGuiKey_Y,false) || (z && io.KeyShift);
+            if (redo ? (take->canRedo() && take->redo()) : (z && take->canUndo() && take->undo()))
+                (void)preview.refreshTake();
+        }
         if (drawTakeKeys(*take,preview.animationAsset()->skeleton,preview.localPose(),
                          preview.selectedJoint,state,probes)) (void)preview.refreshTake();
         if (fullButton("Close take")) {

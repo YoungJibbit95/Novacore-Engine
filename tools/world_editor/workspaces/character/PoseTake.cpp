@@ -126,6 +126,19 @@ bool PoseTake::key(JointIndex joint,Transform local,bool continuedDrag) {
     else data.keys.insert(it,{joint,f,local});
     return publish(std::move(data),false,continuedDrag);
 }
+bool PoseTake::keyChain(std::span<const JointIndex> chain,const LocalPose& pose) {
+    if (!data_.revision || chain.empty() || pose.joints.size()!=rig_.joints.size())
+        return fail("An anchor requires a matching pose and a take.");
+    const int f=frame();
+    State data=data_;
+    for (const auto joint:chain) {
+        if (joint>=pose.joints.size()) return fail("Unknown anchor joint.");
+        const auto it=findKey(data.keys,joint,f);
+        if (it!=data.keys.end() && it->joint==joint && it->frame==f) it->local=pose.joints[joint];
+        else data.keys.insert(it,{joint,f,pose.joints[joint]});
+    }
+    return publish(std::move(data));
+}
 bool PoseTake::resetJoint(JointIndex joint) {
     if (joint>=rig_.joints.size()) return fail("Select a joint first.");
     return key(joint,limits(joint).locked?reference(joint):rig_.joints[joint].bindLocal);

@@ -17,6 +17,9 @@ struct CharacterJointHandle {
 // The working pose belongs to the preview. The imported rig and clips stay immutable.
 class CharacterPreview final {
 public:
+    enum class AnchorMode { Rotate, Model, Parent };
+    void setAnchorMode(AnchorMode mode);
+    [[nodiscard]] AnchorMode anchorMode() const;
     explicit CharacterPreview(render::Renderer& renderer);
     ~CharacterPreview();
     CharacterPreview(const CharacterPreview&)=delete;
