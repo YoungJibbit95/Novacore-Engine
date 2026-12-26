@@ -103,6 +103,10 @@ bool HdrResolvePass::createBinding(VkDevice device) {
     return true;
 }
 
+void HdrResolvePass::setBloom(float strength, float threshold) {
+    bloomFlags_ = hdrBloomFlags(strength, threshold);
+}
+
 void HdrResolvePass::record(VkCommandBuffer cmd, VkRenderPassBeginInfo& begin, bool inspection) const {
     vkCmdEndRenderPass(cmd);
     VkImageMemoryBarrier barrier{};
@@ -118,7 +122,8 @@ void HdrResolvePass::record(VkCommandBuffer cmd, VkRenderPassBeginInfo& begin, b
                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 
     vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    const auto settings = hdrResolveSettings(unorm_, inspection, scaled_);
+    auto settings = hdrResolveSettings(unorm_, inspection, scaled_);
+    if (!inspection) settings.flags |= bloomFlags_;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
     vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(settings), &settings);
@@ -127,6 +132,7 @@ void HdrResolvePass::record(VkCommandBuffer cmd, VkRenderPassBeginInfo& begin, b
 }
 
 void HdrResolvePass::destroy(VkDevice device) {
+    bloomFlags_ = 0;
     vkDestroyPipeline(device, pipeline_, nullptr);
     vkDestroyPipelineLayout(device, layout_, nullptr);
     vkDestroyDescriptorPool(device, pool_, nullptr);

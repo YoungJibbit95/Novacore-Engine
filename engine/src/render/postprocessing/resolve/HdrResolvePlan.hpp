@@ -23,6 +23,20 @@ struct HdrResolveSettings final {
     static constexpr std::uint32_t upscale = 2U;
 };
 
+// The display threshold is authored against the neutral filmic curve. Invert
+// the curve once per frame to extract the corresponding scene-linear radiance.
+// Keep the low two bits for inspection/upscale in the existing 8-byte layout.
+[[nodiscard]] inline std::uint32_t hdrBloomFlags(float strength, float threshold) {
+    if (!std::isfinite(strength) || strength <= 0.0F || !std::isfinite(threshold)) return 0;
+    const float t = std::clamp(threshold, 0.0F, 0.99F);
+    const float a = 1.46F * (1.0F - t);
+    const float b = 0.37F - 0.98F * t;
+    const float radiance = (std::sqrt(b * b + 4.0F * a * 0.54F * t) - b) / (2.0F * a);
+    const auto gain = static_cast<std::uint32_t>(std::min(strength, 1.0F) * 4095.0F + 0.5F);
+    const auto thresholdFixed = static_cast<std::uint32_t>(radiance * 1024.0F + 0.5F);
+    return (gain << 4U) | (thresholdFixed << 16U);
+}
+
 [[nodiscard]] constexpr HdrResolveSettings hdrResolveSettings(bool unorm, bool inspection, bool scaled) {
     return {unorm ? 1U : 0U,
             (inspection ? HdrResolveSettings::inspect : 0U) |

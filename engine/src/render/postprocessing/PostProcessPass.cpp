@@ -41,7 +41,8 @@ void PostProcessPass::prepare(VulkanDeviceContext& context, PipelineBuildTarget 
         filter.attempted = true;
     };
     if (plan.fxaa || plan.backdropBlur > 0) ensure.template operator()<FullscreenPass::Fxaa>(fxaa_);
-    if (plan.bloom > 0) ensure.template operator()<FullscreenPass::Bloom>(bloom_);
+    if (targets.linearHdr()) targets.setHdrBloom(plan.bloom, plan.threshold);
+    else if (plan.bloom > 0) ensure.template operator()<FullscreenPass::Bloom>(bloom_);
 }
 
 void PostProcessPass::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage scene, VkRenderPass hudPass,
