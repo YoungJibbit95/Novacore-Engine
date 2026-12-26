@@ -18,7 +18,30 @@ On the shared Windows workstation, launch automated windowed tests and recording
 
 ## Shared studio
 
-Consumer-backed rendering, animation, character-controller, performance and networking increments can enter the studio backlog. The integration lead serializes public API and consumer changes, then verifies the exact engine and game working trees together. In the paired workspace use the [production board](../Nemisis/docs/recovery/studio/BOARD.md) and [native roster](../Nemisis/docs/recovery/studio/ROSTER.md). Start a shared studio session from this checkout using `pwsh -File ..\Nemisis\tools\studio_workspace.ps1 -Mode Start`. NovaCore builds independently.
+The integration lead serializes public API and consumer changes and verifies the exact engine and game working trees together. NovaCore builds independently.
+
+## Independent studio assignments and Graphify
+
+In the paired workspace read the shared AGENTS.md, Studio-Workflow/BOARD.md
+and Studio-Workflow/ROSTER.md from the parent directory. Use the live files,
+not archived startup scripts. The lead schedules heavy builds, integration,
+independent review, shared records and publication. Work through the assigned
+outcome, consumer checks and fixes autonomously. Report blocking decisions,
+collisions or safety issues promptly and return one consolidated handoff.
+Respect the higher of the owner-specified reserve and the standing reserve,
+including all in-flight work.
+
+For substantive development and review, use Graphify to find the affected
+symbol, callers or impact and linked tests. Query each repository separately
+for shared contracts. In a paired workspace follow the parent directory's
+Studio-Workflow/skills/graphify-development/SKILL.md and run
+Studio-Workflow/Check-Graph.ps1 with the repository and graph commitSha.
+In a standalone checkout compare commitSha with `git rev-parse HEAD`, inspect
+`git status --short`, and diff relevant paths from the graph revision when
+available. Verify local callers, build switches, assets and tests directly.
+Continue locally when the index is missing, partial or stale. Record the
+revision, relevant dependency, actual tests and any gap in the handoff.
+Never upload private changes to refresh the graph.
 
 NovaCore is a reusable C++23 engine consumed by Nemisis. Engine development serves production needs, stability, measured performance, and
 the owner-approved capability roadmap in docs/architecture/MODULAR_ARCHITECTURE.md.
