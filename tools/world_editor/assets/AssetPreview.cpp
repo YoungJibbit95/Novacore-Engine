@@ -1,4 +1,5 @@
 #include "assets/AssetPreview.hpp"
+#include "assets/SurfacePreview.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/assets/WorldSurface.hpp"
 #include "novacore/render/CameraProjection.hpp"
@@ -64,6 +65,7 @@ render::RenderFrameInfo AssetPreview::frame(unsigned width,unsigned height,const
     if (active()) {
         render::RenderMesh3D draw;
         draw.mesh=handle_; draw.assetId="studio-preview:"+id_;
+        draw.surfaceProfile=surface_?projectSurfaceProfile({},id_):projectSurfaceProfile(id_,{});
         draw.color={1,1,1,1}; frame.worldMeshes.push_back(draw);
     }
     return frame;

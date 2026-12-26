@@ -287,6 +287,17 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
     resources.refresh(browser,editor);
     auto preview=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
     if (preview.worldMeshes.size()!=1) return false;
+    const auto surface=resources.surfaceInfo(*editor.object());
+    if (!surface || surface->materials!=1 || surface->normalMaps!=1 ||
+        surface->roughnessMaps!=1 || surface->occlusionMaps!=1) return false;
+    resources.surfacePreview()={render::RenderSurfaceProfile::Terrain,.65F,.1F,true};
+    const auto wet=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
+    if (wet.worldMeshes.size()!=1 || wet.worldMeshes.front().surfaceWetness!=.65F ||
+        wet.worldMeshes.front().surfaceSnow!=.1F ||
+        wet.worldMeshes.front().surfaceProfile!=render::RenderSurfaceProfile::Terrain) return false;
+    editor.select("box2");
+    resources.refresh(browser,editor);
+    if (resources.surfacePreview().enabled || resources.surfaceInfo(*editor.object())) return false;
     const auto layered=renderer.staticMeshData(preview.worldMeshes.front().mesh);
     if (!layered||layered->images.size()!=3||layered->materials.at(0).normalTextureIndex!=1||
         layered->images.at(2).uri!="surface.orm.png"||layered->primitives.at(0).texcoords.at(0).y!=3) return false;
@@ -301,6 +312,14 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
         frame.worldMeshes[0].mesh!=frame.worldMeshes[1].mesh||frame.worldMeshes[0].mesh==frame.worldMeshes[2].mesh||
         frame.worldMeshes[0].scale.x!=4||frame.worldMeshes[0].scale.y!=2||frame.worldMeshes[0].scale.z!=1||
         frame.worldMeshes[0].position.x!=2||!frame.materialTexturesEnabled) return false;
+    resources.surfacePreview()={render::RenderSurfaceProfile::ThinFoliage,.5F,0,true};
+    const auto unchanged=editor.revision;
+    auto comparison=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
+    resources.append(editor,comparison);
+    if (comparison.worldMeshes.size()!=3 || comparison.worldMeshes[0].surfaceWetness!=0 ||
+        comparison.worldMeshes[1].surfaceWetness!=0 || comparison.worldMeshes[2].surfaceWetness!=.5F ||
+        comparison.worldMeshes[2].surfaceProfile!=render::RenderSurfaceProfile::ThinFoliage ||
+        editor.revision!=unchanged) return false;
     const auto old=frame.worldMeshes[2].mesh;
     const auto revision=editor.revision;
     if (resources.applyTexture(browser,editor,"model",2)||editor.revision!=revision||

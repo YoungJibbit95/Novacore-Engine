@@ -118,9 +118,44 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
     if (!enabled || (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !pressedObject))
         state.lastPressedObject.clear();
 }
+void materialPreview(const WorldObject& object,WorldMeshResources& resources) {
+    const auto info=resources.surfaceInfo(object);
+    if (!info) return;
+    auto& preview=resources.surfacePreview();
+    using Profile=render::RenderSurfaceProfile;
+    const auto label=[](Profile p) {
+        return p==Profile::Terrain?"Terrain":p==Profile::ThinFoliage?"Thin foliage":"Standard";
+    };
+    if (!ImGui::TreeNode("Surface preview")) {
+        if (preview.enabled) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Reset")) preview={};
+        }
+        return;
+    }
+    ImGui::Text("Project: %s",label(info->profile));
+    ImGui::TextWrapped("%zu materials / %zu normal / %zu roughness / %zu occlusion",
+        info->materials,info->normalMaps,info->roughnessMaps,info->occlusionMaps);
+    ImGui::TextWrapped("Test the active object only. Preview resets on edit or selection change and is never saved.");
+    ImGui::Checkbox("Preview override",&preview.enabled);
+    ImGui::BeginDisabled(!preview.enabled);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##profile",preview.profile?label(*preview.profile):"Project default")) {
+        if (ImGui::Selectable("Project default",!preview.profile)) preview.profile.reset();
+        for (auto p:{Profile::Standard,Profile::Terrain,Profile::ThinFoliage})
+            if (ImGui::Selectable(label(p),preview.profile==p)) preview.profile=p;
+        ImGui::EndCombo();
+    }
+    ImGui::SliderFloat("Rain film",&preview.rain,0,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Snow",&preview.snow,0,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    if (ImGui::Button("Reset preview",{-1,0})) preview={};
+    ImGui::TreePop();
+}
 void surfaceControls(EditorSession& e,const AssetBrowser& browser,WorldMeshResources& resources,StudioPanelState& state) {
     const auto& object=*e.object();
     if (!std::holds_alternative<WorldBox>(object.data)&&!std::holds_alternative<WorldMeshInstance>(object.data)) return;
+    materialPreview(object,resources);
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##base-color-texture",object.textureAssetId.empty()?"Original surface":object.textureAssetId.c_str())) {
         if (ImGui::Selectable("Original surface",object.textureAssetId.empty())) e.setTexture({},1.0F);

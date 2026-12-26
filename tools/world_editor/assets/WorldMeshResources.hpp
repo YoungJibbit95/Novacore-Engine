@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/AssetBrowser.hpp"
+#include "assets/SurfacePreview.hpp"
 #include "document/MeshReplacement.hpp"
 #include "novacore/assets/WorldSurface.hpp"
 #include "viewport/MeshPicking.hpp"
@@ -30,6 +31,8 @@ public:
     [[nodiscard]] bool showingReplacement() const { return trial_.has_value() && showTrial_; }
     void showReplacement(bool visible) { showTrial_=visible; }
     bool applyTexture(const AssetBrowser& browser,EditorSession& editor,std::string_view id,float tiling);
+    [[nodiscard]] std::optional<SurfaceInfo> surfaceInfo(const world::WorldObject& object) const;
+    [[nodiscard]] SurfacePreview& surfacePreview() { return preview_; }
     void refresh(const AssetBrowser& browser,EditorSession& editor);
     void append(const EditorSession& editor,render::RenderFrameInfo& frame) const;
     [[nodiscard]] bool appendTexturedBox(const world::WorldObject& object,render::RenderFrameInfo& frame) const;
@@ -51,6 +54,7 @@ public:
 private:
     struct Entry {
         render::MeshResourceHandle handle;
+        render::RenderSurfaceProfile profile;
         PreviewBounds bounds;
         std::shared_ptr<const assets::GltfMeshData> geometry;
     };
@@ -58,6 +62,9 @@ private:
         std::shared_ptr<const assets::GltfMeshData> mesh;
         PreviewBounds bounds;
     };
+    void applyPreview(render::RenderMesh3D& draw,const Entry& entry,std::string_view id) const;
+    SurfacePreview preview_;
+    std::string previewTarget_;
     void resetForCatalog(const AssetBrowser& browser);
     bool ensure(const AssetBrowser& browser,const std::string& geometry,const std::string& texture={},float tiling=1);
     [[nodiscard]] const Entry* findMesh(const world::WorldObject& object,const world::WorldObject** displayed=nullptr) const;

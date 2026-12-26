@@ -4,6 +4,7 @@
 #include "viewport/EditorViewport.hpp"
 #include "novacore/assets/WorldSurface.hpp"
 #include "novacore/render/WorldMeshDraw.hpp"
+#include <algorithm>
 #include <unordered_set>
 #include <utility>
 
@@ -68,7 +69,7 @@ bool WorldMeshResources::ensure(const AssetBrowser& browser,const std::string& g
     }
     const auto handle=renderer_.registerSharedStaticMesh("authored:"+key,renderMesh);
     if (!handle.isValid()) { error_=key+": renderer rejected mesh"; return false; }
-    entries_.emplace(key,Entry{handle,source->second.bounds,source->second.mesh});
+    entries_.emplace(key,Entry{handle,projectSurfaceProfile(geometry,texture),source->second.bounds,source->second.mesh});
     return true;
 }
 
@@ -120,6 +121,10 @@ bool WorldMeshResources::applyTexture(const AssetBrowser& browser,EditorSession&
 
 void WorldMeshResources::refresh(const AssetBrowser& browser,EditorSession& e) {
     resetForCatalog(browser);
+    if (previewTarget_!=e.selected || generation_!=e.documentGeneration || revision_!=e.revision) {
+        previewTarget_=e.selected;
+        preview_={};
+    }
     if (trial_ && !trial_->current(e)) cancelReplacement();
     const auto pending=e.pendingMesh?e.pendingMesh->assetId:std::string{};
     if (generation_==e.documentGeneration&&revision_==e.revision&&pending_==pending) return;
@@ -205,6 +210,31 @@ std::optional<world::WorldBoxHit> WorldMeshResources::pickMesh(const world::Worl
     return {};
 }
 
+std::optional<SurfaceInfo> WorldMeshResources::surfaceInfo(const world::WorldObject& object) const {
+    // Inspect the material actually registered for the draw, including
+    // texture overrides and an in-progress replacement, not just its source.
+    const auto* entry=findMesh(object);
+    if (!entry || (std::holds_alternative<world::WorldBox>(object.data) &&
+                   !texturedObjects_.contains(object.id))) return {};
+    const auto mesh=renderer_.staticMeshData(entry->handle);
+    if (!mesh) return {};
+    SurfaceInfo info{entry->profile,mesh->materials.size()};
+    for (const auto& m:mesh->materials) {
+        info.normalMaps+=m.normalTextureIndex>=0;
+        info.roughnessMaps+=m.metallicRoughnessTextureIndex>=0;
+        info.occlusionMaps+=m.occlusionTextureIndex>=0;
+    }
+    return info;
+}
+
+void WorldMeshResources::applyPreview(render::RenderMesh3D& draw,const Entry& entry,std::string_view id) const {
+    draw.surfaceProfile=entry.profile;
+    if (!preview_.enabled || id!=previewTarget_) return;
+    draw.surfaceProfile=preview_.profile.value_or(entry.profile);
+    draw.surfaceWetness=std::clamp(preview_.rain,0.F,1.F);
+    draw.surfaceSnow=std::clamp(preview_.snow,0.F,1.F);
+}
+
 bool WorldMeshResources::appendTexturedBox(const world::WorldObject& object,render::RenderFrameInfo& frame) const {
     if (object.textureAssetId.empty()) return false;
     const auto* box=std::get_if<world::WorldBox>(&object.data);
@@ -212,6 +242,7 @@ bool WorldMeshResources::appendTexturedBox(const world::WorldObject& object,rend
     if (!box||found==texturedObjects_.end()) return false;
     render::RenderMesh3D draw;
     draw.mesh=found->second->handle;
+    applyPreview(draw,*found->second,object.id);
     draw.assetId=object.textureAssetId;
     draw.position=object.position;
     draw.scale=box->halfExtents*2.0F;
@@ -229,6 +260,7 @@ void WorldMeshResources::append(const EditorSession& e,render::RenderFrameInfo& 
         const auto* entry=findMesh(o,&visible);
         if (!entry) continue;
         if (auto draw=render::worldMeshDraw(*visible,entry->handle)) {
+            applyPreview(*draw,*entry,o.id);
             frame.worldMeshes.push_back(std::move(*draw));
             if (o.id==e.selected) drawSelectionBounds(frame,o,entry->bounds.center,entry->bounds.halfExtents);
         }
@@ -246,6 +278,7 @@ bool WorldMeshResources::appendPlacementPreview(const EditorSession& e,math::Vec
             const auto* entry=findMesh(part);
             auto draw=entry?render::worldMeshDraw(part,entry->handle):std::nullopt;
             if (!draw) {frame.worldMeshes.resize(start);return false;}
+            draw->surfaceProfile=entry->profile;
             draw->color={.68F,1.F,.76F,1.F};
             frame.worldMeshes.push_back(std::move(*draw));
         }
@@ -260,6 +293,7 @@ bool WorldMeshResources::appendPlacementPreview(const EditorSession& e,math::Vec
     const world::WorldObject ghost{"placement-preview",id,position,world::WorldMeshInstance{id,e.placement.rotation()}};
     auto draw=render::worldMeshDraw(ghost,found->second.handle);
     if (!draw) return false;
+    draw->surfaceProfile=found->second.profile;
     draw->color={0.62F,1.0F,0.70F,1.0F};
     frame.worldMeshes.push_back(std::move(*draw));
     frame.materialTexturesEnabled=true;
