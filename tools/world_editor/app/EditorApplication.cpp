@@ -53,6 +53,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     NativeServices services(window);
 #if NOVACORE_EDITOR_IMGUI
     std::unique_ptr<StudioUi> studio;
+    bool firstPersonCatalog=false;
     AssetBrowser assetBrowser;
     AssetPreview assetPreview(renderer);
     CharacterPreview body(renderer),hands(renderer);
@@ -70,9 +71,10 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         // Native Studio shortcuts can use the project-prepared secondary catalog.
         // Never replace the map's catalog or the current body take with it.
         auto fp=options.firstPersonManifest;
-        if (fp.empty()&&assetBrowser.loaded()&&!std::ranges::any_of(assetBrowser.records(),[](const auto& item) {
+        firstPersonCatalog=std::ranges::any_of(assetBrowser.records(),[](const auto& item) {
             return std::ranges::find(item.tags,"studio_fpv")!=item.tags.end();
-        })) {
+        });
+        if (fp.empty()&&assetBrowser.loaded()&&!firstPersonCatalog) {
             std::error_code ec;
             const std::filesystem::path candidate="build/studio-first-person/assets.json";
             if (std::filesystem::is_regular_file(options.projectRoot/candidate,ec)) fp=candidate;
@@ -329,7 +331,18 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             if (resources.failedResources!=0) {
                 std::cerr<<"Studio smoke failed to upload "<<resources.failedResources<<" mesh resources\n"; return 7;
             }
-            if (options.workspace==Workspace::Content) {
+            if (options.workspace==Workspace::Animation) {
+                const auto& rig=studioFrame.firstPerson?hands:body;
+                const auto* asset=rig.animationAsset();
+                if (rig.active() && firstPersonCatalog && !rig.hasEye) {
+                    std::cerr<<"Animation smoke fell back to a body rig instead of the first-person rig\n";
+                    return 7;
+                }
+                frameReady=frameReady && studioFrame.workspace==Workspace::Animation && !editor.dirty &&
+                    rig.drawable() && asset && !asset->skeleton.joints.empty() && !asset->clips.empty() &&
+                    resources.pendingUploadResources==0 && !frame.worldMeshes.empty() &&
+                    stats.lastWorldMeshCount==frame.worldMeshes.size() && stats.worldMeshVisibility.indexedDraws>0;
+            } else if (options.workspace==Workspace::Content) {
                 // Content does not submit the map. Wait for the actual searchable
                 // catalog, not the frame that creates the docking host.
                 if (assetBrowser.records().empty()) {

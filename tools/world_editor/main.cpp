@@ -29,7 +29,7 @@ int main(int argc,char** argv) {
             <<"--save-as explicitly authorizes replacing that file on Save. --self-test is CPU-only.\n"
             <<"Play Map starts --game in --project-root. Relative map, manifest and game paths use that root.\n"
             <<"--vulkan-smoke requires real Vulkan submission and exits after three rendered frames.\n"
-            <<"--studio-smoke checks the World workspace, its UI and authored meshes. Relative map, manifest and game paths use --project-root.\n"
+            <<"--studio-smoke checks World meshes, Content search or an Animation rig. Relative map, manifest and game paths use --project-root.\n"
             <<"--studio-ui opts into the built-in docked candidate (if compiled); --studio-layout explicitly saves/loads a personal .ini.\n";
         return 0;
     }
@@ -82,13 +82,14 @@ int main(int argc,char** argv) {
     if (studioSmoke) {
         // Unattended checks must never overwrite a developer's docking layout.
         studio.layoutFile.clear();
-        if (studio.workspace==novacore::editor::Workspace::Content) {
+        if (studio.workspace==novacore::editor::Workspace::Content ||
+            studio.workspace==novacore::editor::Workspace::Animation) {
             if (studio.assetManifest.empty()) {
-                std::cerr<<"Content smoke requires --asset-manifest\n"; return 2;
+                std::cerr<<"Content and Animation smoke require --asset-manifest\n"; return 2;
             }
             studio.probe=true;
         } else if (studio.workspace!=novacore::editor::Workspace::World) {
-            std::cerr<<"--studio-smoke requires the World or Content workspace\n"; return 2;
+            std::cerr<<"--studio-smoke requires the World, Content or Animation workspace\n"; return 2;
         }
         if (!editor.game.empty()) {
             std::error_code error;
