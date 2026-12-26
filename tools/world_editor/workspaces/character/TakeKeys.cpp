@@ -114,7 +114,7 @@ bool jointTools(PoseTake& take,const animation::Skeleton& skeleton,const animati
         ImGui::PopID();
         if (fullButton("Reset to source pose")) apply(take.resetJoint(joint));
         probeStudioWidget(probes,"take-reset");
-        ImGui::TextWrapped("Drag the joint up to bend or sideways to tilt. Esc cancels.");
+        ImGui::TextWrapped("These controls rotate the selected joint. Move anchors bends its parent joints.");
         return changed;
     }
     ImGui::TextWrapped("Local position (m). Enter sets a key.");

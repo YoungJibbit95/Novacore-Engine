@@ -1,5 +1,5 @@
 #include "workspaces/character/CharacterPreview.hpp"
-#include "ui/EditorPanels.hpp"
+#include "workspaces/character/AnchorAxes.hpp"
 #include "novacore/render/CameraProjection.hpp"
 #include <algorithm>
 #include <array>
@@ -20,8 +20,14 @@ struct CharacterPreview::Session {
         animation::Transform original;
         PoseLimits limits;
         math::Quat reference;
-        math::Vec3 localPerPixelX,localPerPixelY;
+        math::Vec3 perPixelX,perPixelY;
         bool hadWorkingPose;
+        std::optional<anchor::Move> move{};
+        std::optional<anchor::Axis> axis{};
+        render::RenderCamera3D camera{};
+        std::optional<math::Vec2> lastCursor{};
+        WorkingPose staging{};
+        bool failed=false;
     };
     assets::GltfMeshData source,skinned;
     assets::GltfAnimationAsset asset;
@@ -30,29 +36,20 @@ struct CharacterPreview::Session {
     std::vector<bool> directlyWeighted;
     std::optional<WorkingPose> pose;
     std::optional<Drag> drag;
+    AnchorMode mode=AnchorMode::Rotate;
     render::MeshResourceHandle handle{};
 };
 namespace {
-float dot(math::Vec3 a,math::Vec3 b) {
-    return a.x*b.x+a.y*b.y+a.z*b.z;
-}
-math::Vec3 cross(math::Vec3 a,math::Vec3 b) {
-    return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
-}
-// Solve parent * local = world for a direction. Imported parents can have
-// nonuniform or negative scale; a transposed rotation alone is insufficient.
-std::optional<math::Vec3> parentDirection(const animation::Mat4& parent,math::Vec3 world) {
-    const auto x=animation::transformDirection(parent,{1,0,0});
-    const auto y=animation::transformDirection(parent,{0,1,0});
-    const auto z=animation::transformDirection(parent,{0,0,1});
-    const auto yz=cross(y,z);
-    const float determinant=dot(x,yz);
-    if (!std::isfinite(determinant)||std::abs(determinant)<=
-        1e-6F*math::length(x)*math::length(y)*math::length(z)) return {};
-    const math::Vec3 local{dot(world,yz)/determinant,dot(world,cross(z,x))/determinant,
-                           dot(world,cross(x,y))/determinant};
-    if (!animation::isFinite(local)) return {};
-    return local;
+using anchor::dot;
+using anchor::parentDirection;
+std::array<anchor::Axis,3> axesFor(const CharacterPreview& preview,const CharacterJointHandle& point,
+    const render::RenderCamera3D& camera,unsigned width,unsigned height,const Rect& region) {
+    animation::Mat4 space;
+    if (preview.anchorMode()==CharacterPreview::AnchorMode::Parent) {
+        const auto parent=preview.animationAsset()->skeleton.joints[point.joint].parent;
+        if (parent>=0) space=preview.globalPose().joints[parent];
+    }
+    return anchor::projectAxes(camera,width,height,point.pixel,point.depth,region,space);
 }
 
 std::vector<CharacterJointHandle> projectJoints(const animation::GlobalPose& pose,
@@ -101,6 +98,15 @@ const animation::GlobalPose& CharacterPreview::globalPose() const {
     if (!session_) return empty;
     return session_->pose?session_->pose->global:session_->runtime.globalPose();
 }
+void CharacterPreview::setAnchorMode(AnchorMode mode) {
+    if (!session_ || session_->mode==mode) return;
+    endJointDrag(true);
+    session_->mode=mode;
+    if (mode!=AnchorMode::Rotate) skeletonOverlay=true;
+}
+CharacterPreview::AnchorMode CharacterPreview::anchorMode() const {
+    return session_?session_->mode:AnchorMode::Rotate;
+}
 bool CharacterPreview::draggingJoint() const { return session_&&session_->drag.has_value(); }
 bool CharacterPreview::hasWorkingPose() const { return session_&&session_->pose.has_value(); }
 std::vector<CharacterJointHandle> CharacterPreview::jointHandles(unsigned width,unsigned height,const Rect& region) const {
@@ -109,7 +115,11 @@ std::vector<CharacterJointHandle> CharacterPreview::jointHandles(unsigned width,
     return projectJoints(globalPose(),camera,width,height,region);
 }
 bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned width,unsigned height,const Rect& region) {
-    if (draggingJoint()||!region.contains(cursor.x,cursor.y)||hitRadius<=0) return false;
+    if (draggingJoint() || !region.contains(cursor.x,cursor.y) ||
+        !std::isfinite(hitRadius) || hitRadius<=0) return false;
+    const bool moving=anchorMode()!=AnchorMode::Rotate;
+    const auto camera=previewCamera(width,height,region);
+    std::optional<anchor::Axis> axis;
     const auto handles=jointHandles(width,height,region);
     const CharacterJointHandle* nearest=nullptr;
     float best=hitRadius*hitRadius;
@@ -119,6 +129,25 @@ bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned
         if (squared>best||(squared==best&&nearest&&handle.depth>=nearest->depth)) continue;
         best=squared;
         nearest=&handle;
+    }
+    if (moving) {
+        const auto selected=std::ranges::find(handles,selectedJoint,&CharacterJointHandle::joint);
+        if (selected!=handles.end() &&
+            anchor::Move::plan(session_->asset.skeleton,static_cast<animation::JointIndex>(selectedJoint))) {
+            const math::Vec2 delta{cursor.x-selected->pixel.x,cursor.y-selected->pixel.y};
+            if (delta.lengthSquared()<=hitRadius*hitRadius) nearest=&*selected;
+            else {
+                float distance=hitRadius*hitRadius;
+                for (const auto& candidate:axesFor(*this,*selected,camera,width,height,region)) {
+                    if (candidate.extent==0) continue;
+                    const float d=candidate.distanceSquared(selected->pixel,cursor);
+                    if (d>=distance) continue;
+                    axis=candidate;
+                    distance=d;
+                    nearest=&*selected;
+                }
+            }
+        }
     }
     if (!nearest) return false;
     // Exported rigs can place several control and deform bones at the same point.
@@ -142,8 +171,20 @@ bool CharacterPreview::beginJointDrag(math::Vec2 cursor,float hitRadius,unsigned
     const auto i=static_cast<std::size_t>(selectedJoint);
     const int parent=session_->asset.skeleton.joints[i].parent;
     const auto transform=parent<0?animation::Mat4{}:globalPose().joints[static_cast<std::size_t>(parent)];
-    const auto camera=previewCamera(width,height,region);
     const auto rays=render::skyRayBasis(camera,width,height);
+    if (moving) {
+        auto move=anchor::Move::begin(rig,static_cast<animation::JointIndex>(i),localPose(),globalPose(),
+                                      session_->runtime.localPose(),take());
+        if (!move) {
+            error_="This anchor has no movable parent. Select a wrist, elbow or fingertip.";
+            return false;
+        }
+        session_->drag=Session::Drag{i,cursor,localPose().joints[i],{},{},
+            rays.right*(2*nearest->depth/width),rays.down*(2*nearest->depth/height),
+            session_->pose.has_value(),std::move(move),axis,camera};
+        error_.clear();
+        return true;
+    }
     const auto x=parentDirection(transform,rays.right*(2*nearest->depth/width));
     const auto y=parentDirection(transform,rays.down*(2*nearest->depth/height));
     if (!x||!y) { error_="Joint parent has a singular transform"; return false; }
@@ -172,8 +213,23 @@ bool CharacterPreview::applyJointTransform(std::size_t joint,animation::Transfor
 }
 bool CharacterPreview::dragJointTo(math::Vec2 cursor) {
     if (!draggingJoint()) return false;
-    const auto& drag=*session_->drag;
+    auto& drag=*session_->drag;
     const float dx=cursor.x-drag.start.x,dy=cursor.y-drag.start.y;
+    if (drag.move) {
+        if (!drag.failed && drag.lastCursor &&
+            drag.lastCursor->x==cursor.x && drag.lastCursor->y==cursor.y) return true;
+        drag.failed=true;
+        const auto delta=drag.axis?drag.axis->displacement(dx,dy):
+            std::optional{drag.perPixelX*dx+drag.perPixelY*dy};
+        auto& next=drag.staging;
+        if (!delta || !drag.move->solve(*delta,next.local) ||
+            !session_->runtime.evaluatePose(next.local,next.global)) return false;
+        if (!session_->pose) session_->pose.emplace();
+        std::swap(*session_->pose,next);
+        drag.lastCursor=cursor;
+        drag.failed=!updateMesh();
+        return !drag.failed;
+    }
     if (!std::isfinite(dx) || !std::isfinite(dy)) return false;
     auto next=drag.original;
     if (drag.limits.locked) {
@@ -183,7 +239,7 @@ bool CharacterPreview::dragJointTo(math::Vec2 cursor) {
         angles.x-=dy*.3F;
         angles.z-=dx*.3F;
         if (dx!=0 || dy!=0) next.rotation=drag.limits.rotate(drag.reference,angles);
-    } else next.translation=next.translation+drag.localPerPixelX*dx+drag.localPerPixelY*dy;
+    } else next.translation=next.translation+drag.perPixelX*dx+drag.perPixelY*dy;
     const auto& current=localPose().joints[drag.joint];
     if ((next.translation-current.translation).lengthSquared()==0 &&
         (PoseLimits::angles(current.rotation,next.rotation)).lengthSquared()<1.e-8F) return true;
@@ -191,8 +247,49 @@ bool CharacterPreview::dragJointTo(math::Vec2 cursor) {
 }
 void CharacterPreview::endJointDrag(bool cancel) {
     if (!draggingJoint()) return;
-    const auto drag=*session_->drag;
+    auto drag=std::move(*session_->drag);
     session_->drag.reset();
+    if (drag.move) {
+        const auto& move=*drag.move;
+        const auto moved=[&](animation::JointIndex joint) {
+            const auto& a=move.start.joints[joint];
+            const auto& b=localPose().joints[joint];
+            return (a.translation-b.translation).lengthSquared()>1.e-14F ||
+                PoseLimits::angles(a.rotation,b.rotation).lengthSquared()>1.e-8F;
+        };
+        const bool changed=!cancel && !drag.failed && session_->pose &&
+            std::ranges::any_of(move.affected(),moved);
+        std::string failure;
+        if (changed && poseReady_) {
+            // Create the take only on the first successful release. Clicking,
+            // cancelling or a blocked solve never dirties an imported clip.
+            std::unique_ptr<PoseTake> fresh;
+            auto* target=take();
+            if (!target) {
+                fresh=std::make_unique<PoseTake>(session_->asset.skeleton,session_->asset.clips);
+                if (fresh->capture(move.start,clip_,time_)) target=fresh.get();
+            }
+            if (target && target->keyChain(move.affected(),localPose())) {
+                if (fresh) session_->take=std::move(fresh);
+                if (followJoint && !eyeView)
+                    cameraOffset=cameraOffset+move.origin-animation::matrixTranslation(globalPose().joints[drag.joint]);
+                (void)refreshTake();
+                return;
+            }
+            failure=target?target->message():fresh->message();
+        }
+        if (drag.hadWorkingPose && session_->pose) {
+            auto& pose=*session_->pose;
+            pose.local=std::move(drag.move->start);
+            if (!session_->runtime.evaluatePose(pose.local,pose.global)) {
+                poseReady_=false;
+                error_="Cannot restore anchor pose.";
+                return;
+            }
+        } else session_->pose.reset();
+        if (updateMesh() && !failure.empty()) error_=std::move(failure);
+        return;
+    }
     if (!cancel && take() && session_->pose) {
         const auto local=session_->pose->local.joints[drag.joint];
         if ((local.translation-drag.original.translation).lengthSquared()>0 ||
@@ -437,6 +534,7 @@ void CharacterPreview::pan(float dx,float dy,unsigned width,unsigned height,cons
     cameraOffset=cameraOffset-rays.right*(2.F*depth*dx/width)-rays.down*(2.F*depth*dy/height);
 }
 render::RenderCamera3D CharacterPreview::previewCamera(unsigned width,unsigned height,const Rect& region) const {
+    if (draggingJoint() && session_->drag->move) return session_->drag->camera;
     auto target=bounds_;
     if (followJoint&&selectedJoint>=0&&static_cast<std::size_t>(selectedJoint)<globalPose().joints.size()) {
         target.center=animation::matrixTranslation(globalPose().joints[selectedJoint]);
@@ -518,6 +616,27 @@ render::RenderFrameInfo CharacterPreview::frame(unsigned width,unsigned height,c
             }
             const float half=selected?4.5F:3.0F;
             frame.debugRects.push_back({point.x-half,point.y-half,2*half,2*half,color});
+        }
+        if (anchorMode()!=AnchorMode::Rotate && selectedJoint>=0 &&
+            static_cast<std::size_t>(selectedJoint)<byJoint.size() && byJoint[selectedJoint] &&
+            anchor::Move::plan(session_->asset.skeleton,static_cast<animation::JointIndex>(selectedJoint))) {
+            const auto& point=*byJoint[selectedJoint];
+            const auto axes=axesFor(*this,point,frame.camera3D,width,height,region);
+            constexpr std::array<std::array<float,4>,3> colors{{
+                {1,.32F,.26F,1},{.36F,.96F,.51F,1},{.30F,.68F,1,1}}};
+            for (const auto& axis:axes) {
+                if (axis.extent==0) continue;
+                auto color=colors[axis.index];
+                if (draggingJoint() && session_->drag->axis && session_->drag->axis->index==axis.index)
+                    color={1,.84F,.24F,1};
+                const auto [x,y]=point.pixel;
+                const auto [u,v]=axis.screen;
+                const float endX=x+u*axis.extent,endY=y+v*axis.extent;
+                frame.debugLines.push_back({x+6*u,y+6*v,endX,endY,color});
+                for (float side:{-4.F,4.F})
+                    frame.debugLines.push_back({endX,endY,endX-8*u+side*v,endY-8*v-side*u,color});
+                frame.debugTexts.push_back({endX+10*u-3,endY+10*v-4,1.3F,color,std::string(1,"XYZ"[axis.index])});
+            }
         }
     }
     return frame;

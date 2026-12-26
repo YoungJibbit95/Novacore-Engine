@@ -1,4 +1,5 @@
 #include "workspaces/character/PoseTake.hpp"
+#include "workspaces/character/JointAnchor.hpp"
 #include "novacore/animation/AnimationRuntime.hpp"
 #include <cmath>
 #include <fstream>
@@ -64,6 +65,45 @@ bool playback() {
             !near(pose.joints[0].rotation.w,reference.joints[0].rotation.w)) return false;
     }
     return bind.joints[0].translation.x==0 && skeleton.joints[0].bindLocal.rotation.w==1;
+}
+
+bool moveAnchors() {
+    // Two rotated, mirrored and non-uniform parents induce shear.
+    auto model=rig();
+    model.joints[0].bindLocal={{.2F,-.4F,.1F},normalize({.3F,.7F,.1F,1.F}),{-2,3,.5F}};
+    model.joints[1].bindLocal.rotation=normalize({.6F,.1F,.3F,1.F});
+    model.joints.push_back({"tool",1,{{0,.15F,0}}});
+    auto start=makeBindPose(model);
+    GlobalPose global;
+    if (!evaluateGlobalPose(model,start,global)) return false;
+    const auto move=anchor::Move::begin(model,2,start,global,start,nullptr);
+    LocalPose result;
+    const math::Vec3 delta{.12F,-.08F,.16F};
+    if (!move || !move->solve(delta,result) || !evaluateGlobalPose(model,result,global) ||
+        math::length(matrixTranslation(global.joints[2])-move->origin-delta)>1.e-5F ||
+        move->solve({std::numeric_limits<float>::infinity(),0,0},result)) return false;
+    global.joints[1].values.fill(0);
+    if (anchor::Move::begin(model,2,start,global,start,nullptr)) return false;
+
+    Skeleton arm;
+    arm.joints={{"root",-1,{}},{"DEF-upper_arm.R",0,{{0,.1F,0}}},
+        {"DEF-forearm.R",1,{{0,.3F,0},normalize({.3F,0,0,1.F})}},
+        {"DEF-forearm.R.001",2,{{0,.15F,0}}},{"DEF-hand.R",3,{{0,.15F,0}}}};
+    start=makeBindPose(arm);
+    PoseTake take(arm);
+    if (!evaluateGlobalPose(arm,start,global) || !take.capture(start) || !take.seek(12)) return false;
+    const auto wrist=anchor::Move::begin(arm,4,start,global,start,&take);
+    if (!wrist || wrist->affected().size()!=2 || !wrist->solve({.04F,0,0},result) ||
+        !evaluateGlobalPose(arm,result,global) || matrixTranslation(global.joints[4]).x<.03F ||
+        !take.keyChain(wrist->affected(),result) || !take.at(1,12) || !take.at(2,12) || take.at(3,12)) return false;
+    if (!take.undo() || take.canUndo() || take.at(1,12) || take.at(2,12)) return false;
+    result.joints[1].translation.x+=.1F;
+    if (take.keyChain(wrist->affected(),result) || !take.canRedo() || take.at(2,12) ||
+        !take.redo() || !take.at(1,12) || !take.at(2,12)) return false;
+    if (!wrist->solve({10,-10,5},result)) return false;
+    for (const auto i:wrist->affected())
+        if (!take.limits(i).permits(start.joints[i],result.joints[i])) return false;
+    return true;
 }
 
 bool edit() {
@@ -211,6 +251,7 @@ bool storage(const fs::path& directory) {
 }
 
 int poseTakeContracts(const std::filesystem::path& directory) {
+    if (!moveAnchors()) { std::cerr<<"Anchor conversion or atomic history failed\n"; return 135; }
     if (!playback()) { std::cerr<<"Pose take playback or interpolation failed\n"; return 131; }
     if (!edit()) { std::cerr<<"Pose take editing or history failed\n"; return 132; }
     if (!anatomy(directory)) { std::cerr<<"Humanoid pose limits or source recovery failed\n"; return 134; }
