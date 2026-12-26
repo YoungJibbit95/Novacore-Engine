@@ -468,7 +468,14 @@ bool focusOccurrence(EditorSession& editor,StudioPanelState& panels,const assets
                     editor.request!=FileRequest::None;
     ImGui::BeginDisabled(busy);
     ImGui::PushStyleColor(ImGuiCol_Button,ImVec4{0.065F,0.28F,0.31F,1});
-    const bool clicked=ImGui::Button(count==1?"Focus in map":"Next in map",{-1,0});
+    bool previous=false;
+    if (count>1) {
+        previous=ImGui::Button("Prev");
+        probeStudioWidget(panels,"asset-previous-map");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frame the previous use of this asset in the map.");
+        ImGui::SameLine();
+    }
+    const bool clicked=ImGui::Button(count==1?"Focus in map":"Next in map",{-1,0}) || previous;
     ImGui::PopStyleColor();
     probeStudioWidget(panels,"asset-focus-map");
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled|ImGuiHoveredFlags_ForTooltip)) {
@@ -479,13 +486,14 @@ bool focusOccurrence(EditorSession& editor,StudioPanelState& panels,const assets
     ImGui::EndDisabled();
     if (!clicked||busy) return false;
 
-    // Only scan on activation. Start after the active object and wrap once.
+    // Scan in the requested direction only on activation and wrap once.
     const auto& objects=editor.doc.objects;
     const auto* active=editor.object();
-    auto index=active?static_cast<std::size_t>(active-objects.data())+1:0;
+    auto index=active?static_cast<std::size_t>(active-objects.data()):(previous?0:objects.size());
     for (std::size_t i=0;i<objects.size();++i) {
-        if (index==objects.size()) index=0;
-        const auto& object=objects[index++];
+        if (previous) index=index==0?objects.size()-1:index-1;
+        else index=index>=objects.size()-1?0:index+1;
+        const auto& object=objects[index];
         const auto* instance=std::get_if<world::WorldMeshInstance>(&object.data);
         if (mesh?(!instance||instance->assetId!=item.id):object.textureAssetId!=item.id) continue;
         editor.select(object.id);
@@ -834,8 +842,13 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
                 }
             }
             probeStudioWidget(probes,"asset-place");
-            if (!placing && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-                ImGui::SetTooltip("Choose a surface in World to place this mesh. Esc cancels.");
+            if (!placing && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled)) {
+                if (!selected || selected->kind!=assets::AssetKind::Mesh)
+                    ImGui::SetTooltip("Select a mesh to place on the map.");
+                else if (selected->cookedPath.empty())
+                    ImGui::SetTooltip("No runtime mesh yet. Import and cook this asset before placing it.");
+                else ImGui::SetTooltip("Choose a surface in World to place this mesh. Esc cancels.");
+            }
             ImGui::EndDisabled();
         }
         updateMatches(browser,state,probes.mapUsage);

@@ -111,6 +111,50 @@ bool toolbarHistoryContract() {
     return std::ranges::find(panels.probes,"toolbar-undo",&StudioWidgetProbe::id)==panels.probes.end();
 }
 
+bool buildingInspectorContract() {
+    EditorSession editor;
+    editor.doc={world::kWorldMeshSchemaVersion,"studio",{
+        {"shop","Store",{},world::WorldMeshInstance{"house"}},
+        {"shop-core","Wall",{0,2,0},world::WorldBox{{4,2,2},true}}
+    }};
+    editor.select("shop");
+    EditorKeymap keys;
+    StudioPanelState panels;
+    panels.probe=true;
+    auto& io=ImGui::GetIO();
+    const auto frame=[&] {
+        ImGui::NewFrame();
+        panels.probes.clear();
+        ImGui::SetWindowPos("Inspector",{650,10});
+        ImGui::SetWindowSize("Inspector",{450,770});
+        drawStudioPanels(editor,keys,panels,true,false);
+        ImGui::Render();
+    };
+    const auto click=[&](const char* id) {
+        const auto item=std::ranges::find(panels.probes,id,&StudioWidgetProbe::id);
+        if (item==panels.probes.end()) { std::cerr<<"Missing "<<id<<'\n'; return false; }
+        const auto rect=item->logicalRect;
+        io.AddMousePosEvent(rect.x+rect.w/2,rect.y+rect.h/2);
+        frame();
+        io.AddMouseButtonEvent(0,true);
+        frame();
+        io.AddMouseButtonEvent(0,false);
+        frame();
+        frame();
+        return true;
+    };
+    frame();
+    frame();
+    if (!click("building-core") || editor.selected!="shop-core" ||
+        !click("building-select") || editor.selected!="shop" || editor.selectionOrder().size()!=2 ||
+        !click("building-transform-menu") || !click("building-turn") || editor.cursor!=1 ||
+        std::get<world::WorldMeshInstance>(editor.object()->data).rotationDegrees.y!=90 ||
+        !click("building-passage-menu") || !click("building-passage") ||
+        editor.cursor!=2 || editor.selectionOrder().size()!=4) return false;
+    editor.undo();
+    return editor.doc.objects.size()==2 && editor.selectionOrder().size()==2;
+}
+
 bool framePlayerStartMenuContract() {
     EditorSession editor;
     EditorKeymap keys;
@@ -434,6 +478,10 @@ bool assetInspectorContract() {
         !panels.frameSelectionRequested || editor.dirty || !editor.history.empty()) return false;
     panels.frameSelectionRequested=false;
     frame();frame();
+    if (!click("asset-previous-map") || editor.selected!="b" || !panels.frameSelectionRequested ||
+        !click("asset-previous-map") || editor.selected!="a" || editor.dirty) return false;
+    panels.frameSelectionRequested=false;
+    frame();frame();
     if (!click("asset.wood") || widget("asset-focus-map")) return false;
     catalogWorkspace=true;
     panels.search[0]='x';
@@ -666,6 +714,10 @@ int studioUiTest() {
             std::cerr<<"Long World Inspector identifier did not wrap at a 200 px dock width\n";
             return 15;
         }
+    }
+    if (!buildingInspectorContract()) {
+        std::cerr<<"Building inspector did not select, turn, cut and undo a passage\n";
+        return 47;
     }
     if (!workspaceTabPressContract()) {
         std::cerr<<"Workspace tab lost a same-frame pointer press or accepted a disabled press\n";

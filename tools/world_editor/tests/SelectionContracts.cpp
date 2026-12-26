@@ -1,4 +1,5 @@
 #include "document/EditorSession.hpp"
+#include "document/BuildingSelection.hpp"
 #include "novacore/world/WorldJson.hpp"
 #include <fstream>
 #include <iterator>
@@ -33,6 +34,93 @@ bool membership() {
     if (e.selectionOrder()!=SelectionOrder{"crate"} || e.selectionRank("wall-b")) return false;
     e.select("crate",toggle);
     return !e.object() && e.selected.empty() && e.selectionOrder().empty() && !e.dirty && e.history.empty();
+}
+
+bool buildingSelection() {
+    EditorSession e;
+    e.doc={kWorldMeshCollisionSchemaVersion,"selection",{
+        {"shop","Store",{1,0,2},WorldMeshInstance{"house"}},
+        {"shop-core","Wall",{1,4,2},WorldBox{{2,4,2},true},"stone",2},
+        {"other","Wall",{1,4,2},WorldBox{}}
+    }};
+    const auto pair=buildingParts(e.doc,e.doc.objects[1]);
+    if (!pair || !buildingParts(e.doc,e.doc.objects[0]) || buildingParts(e.doc,e.doc.objects[2])) return false;
+    selectBuilding(e,*pair);
+    if (e.selectionOrder()!=SelectionOrder{"shop-core","shop"} || e.dirty) return false;
+    e.setValue(0,7);
+    if (e.doc.objects[0].position.x!=7 || e.doc.objects[1].position.x!=7 ||
+        e.doc.objects[1].position.y!=4 || e.doc.objects[2].position.x!=1) return false;
+    e.undo();
+    if (e.doc.objects[0].position.x!=1 || e.doc.objects[1].position.x!=1 || e.dirty) return false;
+    std::get<WorldBox>(e.doc.objects[1].data).blocksMovement=false;
+    return !buildingParts(e.doc,e.doc.objects[0]);
+}
+
+bool passageRoundTrip(const std::filesystem::path& directory) {
+    EditorSession e;
+    e.doc={kWorldSurfaceSchemaVersion,"selection",{
+        {"shop","Store",{1,0,2},WorldMeshInstance{"house",{0,345,0},{1,2,1}}},
+        {"shop-core","Wall",{3,2,3},WorldBox{{4,2,1},true},"stone",2},
+        {"other","Wall",{10,1,10},WorldBox{}}
+    }};
+    e.output=directory/"through.world.json";
+    e.select("shop-core");
+    std::string before,after;
+    if (serializeWorldJson(e.doc,before)) return false;
+    if (openPassage(e,{true,.8F,2,0}) || openPassage(e,{true,2,2,3}) ||
+        openPassage(e,{true,2,4,0}) || transformBuilding(e,0,10000) ||
+        transformBuilding(e,0,std::numeric_limits<float>::quiet_NaN()) ||
+        !sameDocument(e,before) || e.dirty || !e.history.empty()) return false;
+    if (!openPassage(e,{true,2,2,1}) || e.selectionOrder().size()!=4 ||
+        e.doc.schemaVersion!=kWorldMeshCollisionSchemaVersion || e.doc.objects.size()!=5 ||
+        e.cursor!=1 || openPassage(e,{}) ||
+        std::get<WorldMeshInstance>(e.object()->data).blocksMovement!=false) return false;
+    for (auto index:{1,3,4}) {
+        const auto& part=e.doc.objects[index];
+        if (!buildingParts(e.doc,part) || part.textureAssetId!="stone" || part.textureTiling!=2) return false;
+    }
+    if (pickWorldBox(e.doc,{4,1,-1},{0,0,1},8) ||
+        !pickWorldBox(e.doc,{4,3,-1},{0,0,1},8)) return false;
+    e.undo();
+    if (!sameDocument(e,before) || e.selected!="shop-core" || e.dirty) return false;
+    e.redo();
+    if (transformBuilding(e,0,.5F) || e.cursor!=1 || !transformBuilding(e,1,2) || e.history.back().changes.size()!=4) return false;
+    const auto mesh=std::get<WorldMeshInstance>(e.object()->data);
+    if (mesh.rotationDegrees.y!=75 || mesh.scale.y!=4 || e.doc.objects[2].position.x!=10) return false;
+    e.setValue(0,5);
+    if (!e.save() || serializeWorldJson(e.doc,after) || !e.load(e.output) || !sameDocument(e,after)) return false;
+    const auto parts=buildingParts(e.doc,e.doc.objects[3]);
+    if (!parts || !parts->lintel || parts->lintel->position.x!=7 || parts->lintel->position.z!=-4) return false;
+    selectBuilding(e,*parts);
+    if (e.selectionOrder().size()!=4 || e.selected!="shop") return false;
+    if (pickWorldBox(e.doc,{0,1,-4},{1,0,0},12) || pickWorldBox(e.doc,{12,1,-4},{-1,0,0},12) ||
+        !pickWorldBox(e.doc,{0,5,-4},{1,0,0},12) || !pickWorldBox(e.doc,{0,1,-1},{1,0,0},12)) return false;
+    e.doc.objects.pop_back();
+    return !buildingParts(e.doc,e.doc.objects[0]);
+}
+
+bool editedJambClearance() {
+    for (bool alongZ:{true,false}) {
+        EditorSession e;
+        e.doc={kWorldMeshSchemaVersion,"selection",{
+            {"shop","Store",{},WorldMeshInstance{"house"}},
+            {"shop-core","Wall",{0,2,0},WorldBox{{4,2,4},true}}
+        }};
+        e.select("shop");
+        if (!openPassage(e,{alongZ,1.5F,2.5F,0})) return false;
+        e.select("shop-core.jamb");
+        e.change(alongZ?0:2,-.5F);
+        std::string before;
+        if (serializeWorldJson(e.doc,before) || transformBuilding(e,0,.8F) ||
+            e.cursor!=2 || !sameDocument(e,before)) return false;
+        e.undo();
+        e.select("shop-core.jamb");
+        e.change(1,.4F);
+        if (serializeWorldJson(e.doc,before) || transformBuilding(e,1,.8F) ||
+            e.cursor!=2 || !sameDocument(e,before)) return false;
+        if (!transformBuilding(e,-1,.95F)) return false;
+    }
+    return true;
 }
 
 bool rejection() {
@@ -141,6 +229,9 @@ bool moveAndReopen(const std::filesystem::path& directory) {
 }
 
 int selectionContracts(const std::filesystem::path& directory) {
+    if (!buildingSelection()) return 151;
+    if (!passageRoundTrip(directory)) return 152;
+    if (!editedJambClearance()) return 153;
     if (!membership()) return 88;
     if (!rejection()) return 89;
     if (!moveAndReopen(directory)) return 90;
