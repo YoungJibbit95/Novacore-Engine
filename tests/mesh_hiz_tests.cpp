@@ -66,12 +66,12 @@ void checkLifetimeAndInvalidInputs() {
     beginMeshHiZ(packet, 1921, 1079);
     addMeshHiZUnitBox(packet, matrix);
     check(!packet.header[0], "no incomplete pyramid can be used");
-    finishMeshHiZ(packet);
+    check(finishMeshHiZ(packet) == 62 * 30, "covered tile counter excludes silhouette padding");
     check(packet.header[0] && packet.depth[32 * w + 64] < .61F, "solid central occluder");
     check(packet.depth[0] == 1 && packet.depth[32 * w + 31] == 1, "silhouette guard");
     checkHierarchy(packet);
     beginMeshHiZ(packet, 1921, 1079);
-    finishMeshHiZ(packet);
+    check(finishMeshHiZ(packet) == 0, "inactive frame has no coverage");
     check(!packet.header[0] && packet.depth[32 * w + 64] == 1, "no history survives a camera cut");
     beginMeshHiZ(packet, 0, 0);
     addMeshHiZUnitBox(packet, matrix);
@@ -97,6 +97,36 @@ void checkLifetimeAndInvalidInputs() {
     box.color[3] = 1;
     addMeshHiZWorldBoxes(packet, identity(), std::span(&box, 1));
     check(packet.header[3] == 1, "opaque procedural box");
+}
+
+void checkObliqueCoverage() {
+    // A long diagonal barrier. A single rectangle at its centre misses
+    // both ends. Its outer AABB would also hide the two open corners.
+    auto clip = identity();
+    clip.at(0,0) = 1.2F; clip.at(1,0) = .8F;
+    clip.at(0,1) = -.15F; clip.at(1,1) = .25F;
+    clip.at(2,2) = .2F; clip.at(2,3) = .5F;
+    MeshHiZPacket packet{};
+    beginMeshHiZ(packet, 1367, 769);
+    addMeshHiZUnitBox(packet, clip);
+    addMeshHiZUnitBox(packet, clip);
+    const auto covered = finishMeshHiZ(packet);
+    check(packet.depth[40*w+89] < .5F && packet.depth[23*w+38] < .5F, "both ends of a tilted face occlude");
+    check(packet.depth[23*w+89] == 1 && packet.depth[40*w+38] == 1, "empty corners retain far depth");
+    unsigned counted = 0;
+    bool enclosed = true;
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        if (packet.depth[y*w+x] == 1.F) continue;
+        ++counted;
+        // Invert the projected 2x2 basis for every expanded tile corner.
+        for (int i : {0, 1}) for (int j : {0, 1}) {
+            double u = 2.*(x+i)/w - 1 + (i ? 2. : -2.)/1367;
+            double v = 2.*(y+j)/h - 1 + (j ? 2. : -2.)/769;
+            enclosed &= std::abs((.25*u+.15*v)/.42) <= .5 && std::abs((1.2*v-.8*u)/.42) <= .5;
+        }
+    }
+    check(enclosed && covered == counted && counted > 500, "whole tiles only, overlapping boxes counted once");
+    checkHierarchy(packet);
 }
 
 void checkPartialParents() {
@@ -188,6 +218,7 @@ void checkCoverage(float angle, float cx, float jitter) {
 int main() {
     checkTopology();
     checkLifetimeAndInvalidInputs();
+    checkObliqueCoverage();
     checkPartialParents();
     checkBoxLimit();
     for (float angle : {-.93F, -.35F, .02F, .62F, 1.34F})

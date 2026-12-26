@@ -1,6 +1,7 @@
 #pragma once
 #include "../../../camera/CameraMath.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "MeshLodHistory.hpp"
 #include "../../../visibility/GeometryLod.hpp"
 #include "../../resources/mesh/GpuMeshResources.hpp"
 #include <vulkan/vulkan.h>
@@ -104,12 +105,15 @@ namespace novacore::render::detail::mesh_draw {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 [[nodiscard]] inline detail::GeometryLod geometryLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
     const GpuMeshAsset& asset, const Mat4& model, std::size_t slot, VkExtent2D extent,
-    const Mat4* cameraClip, float& pixelsAtOneMeter, VkExtent2D displayExtent = {}) {
+    const Mat4* cameraClip, float& pixelsAtOneMeter, VkExtent2D displayExtent = {},
+    MeshLodHistory* history = nullptr) {
     const bool nominal = mesh.geometryLodHeightMeters > 0.0F;
     const bool fromBounds = mesh.geometryLodFromBounds && asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(slot);
     if (!asset.hasIndexLods || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
     if (!nominal && cameraClip) {
-        return geometryLodForScreenBounds(asset.cameraBounds[slot], *cameraClip, displayExtent.width, displayExtent.height);
+        const auto choice = screenLodChoice(asset.cameraBounds[slot], *cameraClip,
+                                            displayExtent.width, displayExtent.height);
+        return history ? history->select(mesh, choice) : choice.target;
     }
     if (pixelsAtOneMeter == 0.0F) {
         const auto projection = detail::cameraProjection(camera, extent.width, extent.height);

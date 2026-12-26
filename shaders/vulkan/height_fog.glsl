@@ -54,14 +54,21 @@ vec4 heightFog(vec3 position, vec3 toSun) {
     float sunAngle = clamp(dot(direction, toSun), -1.0, 1.0);
     float phaseRoot = inversesqrt(max(0.04, 1.0 + g*g - 2.0*g*sunAngle));
     float phase = (1.0 - g*g) * phaseRoot * phaseRoot * phaseRoot;
+    vec3 horizon = material_frame.fog_color_density.rgb;
+#if NOVACORE_REFERENCE_LOOK
+    if (solar) {
+        float arc = twilightWeight(toSun.y) * (1.0 - 0.52 * material_frame.solar_atmosphere.y);
+        horizon = twilightAir(horizon, sunAngle, direction.y, arc);
+    }
+#endif
     if (dynamicDaylight()) {
         float fraction = molecular / max(opticalDepth + molecular, 1e-8);
-        vec3 source = daylightInscatter(material_frame.fog_color_density.rgb, material_frame.sky_zenith.rgb,
+        vec3 source = daylightInscatter(horizon, material_frame.sky_zenith.rgb,
                                        material_frame.sky_ground.rgb, material_frame.key_radiance.rgb,
                                        direction.y, sunAngle, phase, fraction, sunVisibility);
         return vec4(source, transmittance);
     }
-    vec3 scatter = material_frame.fog_color_density.rgb *
+    vec3 scatter = horizon *
                    (vec3(0.72) + 0.28 * phase * sunVisibility * material_frame.key_radiance.rgb);
 #if NOVACORE_REFERENCE_LOOK
     // Let sky fill cool long paths across the lower atmosphere. Preserve

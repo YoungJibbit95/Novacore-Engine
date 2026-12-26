@@ -12,6 +12,7 @@ namespace novacore::render::detail::planar {
 
 inline constexpr std::uint32_t maxDraws = 128;
 inline constexpr std::uint32_t maxIndices = 245760;
+inline constexpr float maxReceiverHalfHeight = 0.30F;
 
 // One texel per 4 x 4 world pixels. A minimized viewport remains inactive.
 [[nodiscard]] constexpr std::uint32_t dimension(std::uint32_t n) {
@@ -56,7 +57,7 @@ struct Receiver final {
         const bool isWater = water(mesh);
         const auto e = bounds.extent;
         const float h = bounds.center.y + e.y;
-        if (!(eye.y > h + 0.025F) || e.y > (isWater ? 0.10F : 0.30F) ||
+        if (!(eye.y > h + 0.025F) || e.y > (isWater ? 0.10F : maxReceiverHalfHeight) ||
             std::min(e.x, e.z) < 0.15F || frustum.classify(bounds) == FrustumRelation::Outside) return;
         const auto delta = bounds.center - eye;
         const float coverage = e.x * e.z / std::max(0.25F, delta.lengthSquared());

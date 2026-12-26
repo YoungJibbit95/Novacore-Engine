@@ -194,12 +194,13 @@ void main() {
     normal = materialNormal(v_world_position, normal, uv_normal, mapVariance);
     // The flag is constant over the entire draw. Evaluate derivatives before
     // the normal-dependent slope mask so edge pixels have valid footprints.
+    float bedDepth = 0.0;
     if (v_material_response.x > 0.5) {
         normal = rippleSurfaceNormal(normal, geometricY, v_world_position.xz, v_material_response.y, mapVariance);
         waterCoverage = smoothstep(0.48, 0.88, geometricY);
-        float depth = clamp(8.0 * (1.0 - v_material_response.x), 0.0, 3.75);
+        bedDepth = clamp(8.0 * (1.0 - v_material_response.x), 0.0, 3.75);
         waterBedFocus = waterFocus(v_world_position.xz, fwidth(v_world_position.xz), lightDir,
-                                   depth, v_material_response.y) * waterCoverage;
+                                   bedDepth, v_material_response.y) * waterCoverage;
     }
     float normalVariance = geometryVariance + mapVariance;
     float sampledOcclusion = 1.0;
@@ -285,6 +286,14 @@ void main() {
     }
 #endif
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
+#if NOVACORE_REFERENCE_LOOK && defined(NOVACORE_WATER_LIGHTING)
+    // Avoid tinting the specular sky, mirror image, emission or the air
+    // between camera and lake. Thin films carry no virtual water column.
+    if (bedDepth > 0.0 && waterCoverage > 0.0) {
+        albedo = mix(albedo, lakeDiffuse(albedo, bedDepth, lightDir.y, view.y),
+                     waterCoverage * (1.0 - metallic));
+    }
+#endif
 #if MESH_RECEIVER_COVER
     float skyCover = 0.0;
 #endif
@@ -360,6 +369,11 @@ void main() {
 #endif
         vec4 environment = materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic,
                                                    environmentRoughness, lightDir);
+#ifdef NOVACORE_WATER_LIGHTING
+        // A visible reflected silhouette has already passed a depth test.
+        // Substrate AO still shades the bed and the fallback environment.
+        lit += environment.rgb * (planarHit * (1.0 - ambientVisibility));
+#endif
         indirect = indirect * environment.a + environment.rgb;
     }
 #endif

@@ -37,6 +37,9 @@ float weatherField(vec2 p) {
 void applySurfaceWeather(vec3 position, vec3 geometryNormal, float visibility, vec2 wetSnow,
                          inout vec3 albedo, inout vec3 normal, inout float roughness, inout float metallic) {
 #if NOVACORE_REFERENCE_LOOK
+    // Called with a draw-uniform weather mask. Evaluate the footprint
+    // before the per-pixel slope and shelter tests.
+    vec2 footprint = fwidth(position.xz);
     if (max(wetSnow.x, wetSnow.y) <= 0.0 || geometryNormal.y <= 0.0) return;
     float ao = clamp(visibility, 0.0, 1.0);
     float exposure = smoothstep(0.04, 0.40, ao);
@@ -48,7 +51,9 @@ void applySurfaceWeather(vec3 position, vec3 geometryNormal, float visibility, v
     // sub-pixel grain. Vertical offset decorrelates stacked surfaces.
     vec2 p = position.xz + position.y * vec2(0.37, -0.23);
     float basin = weatherField(mat2(0.48, 0.36, -0.36, 0.48) * p);
-    float detail = weatherField(mat2(3.6, -1.5, 1.5, 3.6) * p + vec2(13.2, 7.4));
+    vec3 grains = surfaceField(mat2(3.6, -1.5, 1.5, 3.6) * p + vec2(13.2, 7.4));
+    float resolved = 1.0 - smoothstep(0.055, 0.24, max(footprint.x, footprint.y));
+    float detail = mix(0.5, grains.x, resolved);
     float field = mix(basin, detail, 0.30);
 
     // Recesses retain water before ridges. Only shallow slopes can pool.
@@ -77,10 +82,19 @@ void applySurfaceWeather(vec3 position, vec3 geometryNormal, float visibility, v
     roughness = mix(roughness, 0.78 + 0.12 * detail, cover);
     metallic *= 1.0 - cover;
 #ifdef NOVACORE_WATER_LIGHTING
-    poolCoverage = pool * (1.0 - cover) * (1.0 - metallic);
+    // The thin film between pools still catches grazing reflections of
+    // luminous signs. Retain the grooves and roughness of its substrate.
+    float sheen = 0.32 * smoothstep(0.58, 0.95, film) * smoothstep(0.85, 0.99, geometryNormal.y);
+    poolCoverage = mix(pool, 1.0, sheen) * (1.0 - cover) * (1.0 - metallic);
 #endif
     float infill = mix(0.10 * film + 0.54 * pool, 0.48, cover);
     vec3 softened = mix(normal, geometryNormal, infill);
+    if (cover > 0.0) {
+        // Surface gradient of the same deposition field, rotated back into
+        // world space. Keep the powder on the local tangent plane.
+        vec3 relief = vec3(3.6 * grains.y - 1.5 * grains.z, 0.0, 1.5 * grains.y + 3.6 * grains.z);
+        softened -= (0.008 * cover * resolved) * (relief - geometryNormal * dot(geometryNormal, relief));
+    }
     float len2 = dot(softened, softened);
     normal = len2 > 1e-8 ? softened * inversesqrt(len2) : geometryNormal;
 #endif

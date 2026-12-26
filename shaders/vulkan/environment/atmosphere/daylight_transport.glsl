@@ -15,6 +15,31 @@ float cloudDeckShift(float cover) {
     return 0.17F * (cover - 0.35F);
 }
 
+// Sun elevation sine, from civil twilight to broad daylight. No clock
+// dependency: latitude, season and arbitrary north rotations still work.
+float twilightWeight(float sunY) {
+    float t = clamp((sunY + 0.105F) * 12.5F, 0.0F, 1.0F)
+            * clamp((0.32F - sunY) * 4.0F, 0.0F, 1.0F);
+    return t * t * (3.0F - 2.0F * t);
+}
+
+// A broad cool anti-solar hemisphere with a warm, narrower solar arc.
+// The same directional field drives sky, reflected rays and distant fog.
+vec3 twilightAir(vec3 light, float sunCosine, float rayY, float amount) {
+    float front = max(sunCosine, 0.0F);
+    float arc = front * front * front * front;
+    float band = amount / (1.0F + 30.0F * rayY * rayY);
+    vec3 gain = mix(vec3(0.44F, 0.79F, 1.18F), vec3(1.72F, 1.18F, 0.76F), arc);
+    return mix(light, light * gain, band);
+}
+
+// Curved layer with a finite grazing path. Optical depth controls both
+// disc extinction and the amount of cloud radiance entering the view.
+float cloudOpacity(float density, float cover, float rayY) {
+    float path = 1.3F / (0.46F + 0.84F * rayY);
+    return 1.0F - exp(-density * cover * (1.2F + cover) * path);
+}
+
 // The tall molecular column remains visible from above the low fog banks.
 // Integrate the exponential profile along an arbitrary segment. Near the
 // horizon the midpoint limit avoids cancellation. Units are world metres.

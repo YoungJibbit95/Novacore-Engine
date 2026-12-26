@@ -38,6 +38,7 @@ void addMeshHiZWorldBoxes(MeshHiZPacket& packet, const Mat4& viewProjection, std
 // Only an accepted opaque base-index draw of verified static cube topology
 // may contribute. clip is the matrix actually submitted with that draw.
 void addMeshHiZUnitBox(MeshHiZPacket& packet, const Mat4& clip);
-void finishMeshHiZ(MeshHiZPacket& packet);
+// Returns the number of fully covered base tiles for frame diagnostics.
+unsigned finishMeshHiZ(MeshHiZPacket& packet);
 
 } // namespace novacore::render::detail

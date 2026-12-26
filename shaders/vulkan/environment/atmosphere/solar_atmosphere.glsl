@@ -40,7 +40,7 @@ vec2 cloudDomain(vec3 origin, vec3 ray, float seconds) {
 }
 
 vec3 projectedSkyScatter(vec3 background, vec3 ray, vec3 sun, vec3 tint, vec4 atmosphere,
-                         float roughness, bool dynamicSky, vec3 origin, vec3 horizon) {
+                         float roughness, bool dynamicSky, vec3 origin, vec3 horizon, vec3 zenith, vec3 solar) {
     float alignment = clamp(dot(ray, sun), -1.0, 1.0);
     float lowSky = 1.0 - smoothstep(0.0, 0.65, abs(ray.y));
     float forwardLobe = 1.0 / (1.0 + (1.0 - alignment) * 9.0 + roughness * roughness * 3.0);
@@ -64,6 +64,17 @@ vec3 projectedSkyScatter(vec3 background, vec3 ray, vec3 sun, vec3 tint, vec4 at
         float directionality = skyWeight * (1.0 - atmosphere.y) * (1.0 - roughness);
         color = background * mix(1.0, molecular, directionality) + scatter * atmosphere.w;
     }
+#if NOVACORE_REFERENCE_LOOK
+    float twilight = twilightWeight(sun.y);
+    float arc = twilight * (1.0 - roughness) * (1.0 - 0.52 * atmosphere.y);
+    // Narrow the warm band above the horizon. More haze smears it
+    // upwards. The solar disc is a separate emitter, never part of IBL.
+    float altitude = max(ray.y, 0.0);
+    float slope = altitude * (12.0 - 8.0 * atmosphere.z);
+    if (dynamicSky) color = mix(color, zenith * atmosphere.w, arc * (slope / (1.0 + slope)));
+    color = twilightAir(color, alignment, ray.y, arc);
+    color += solar;
+#endif
     float cover = atmosphere.y * smoothstep(0.015, 0.20, ray.y);
     if (dynamicSky) cover *= smoothstep(0.0, 0.25, origin.z);
     if (cover <= 0.0) return color;
@@ -113,11 +124,14 @@ vec3 projectedSkyScatter(vec3 background, vec3 ray, vec3 sun, vec3 tint, vec4 at
     // Premultiplied scatter. Cool skylight survives in the shaded base.
     // Thin sun-facing edges inherit key chromaticity and redden at low sun.
     vec3 edgeTint = tint * mix(vec3(1.0, 0.68, 0.42), vec3(1.0, 1.06, 1.15), day);
-    vec3 baseLight = dynamicSky ? horizon * 0.38 : vec3(0.18, 0.255, 0.37);
+    vec3 baseLight = dynamicSky ? mix(horizon, zenith, 0.65 * twilight) * 0.38 : vec3(0.18, 0.255, 0.37);
     vec3 cloud = baseLight * layer.x + tint * layer.y;
     cloud += edgeTint * (rim * (0.35 + 1.35 * forwardLobe));
-    float opacity = cover * (1.6 - 0.6 * cover);
-    return color * (1.0 - opacity * layer.x) + cloud * (opacity * atmosphere.w);
+    // Sunlit upper edges persist after the direct ground beam is lost.
+    // The finite difference already suppresses the leeward side.
+    if (dynamicSky) cloud += horizon * twilight * (0.4 * layer.y + rim * (0.55 + forwardLobe));
+    float opacity = cloudOpacity(layer.x, cover, ray.y);
+    return mix(color, cloud * (atmosphere.w / max(layer.x, 0.001)), opacity);
 #else
     float rim = forwardLobe * (1.0 - density) * 1.35;
     vec3 baseLight = dynamicSky ? horizon * 0.38 : vec3(0.22, 0.26, 0.33);
@@ -139,7 +153,8 @@ vec3 skyScatter(vec3 radiance, vec3 ray, vec3 sun, vec3 tint, vec4 atmosphere, f
                                    material_frame.sky_horizon.rgb, material_frame.sky_ground.rgb) * atmosphere.w;
     }
     return projectedSkyScatter(radiance, ray, sun, tint, atmosphere, roughness,
-                               dynamicSky, origin, material_frame.sky_horizon.rgb);
+                               dynamicSky, origin, material_frame.sky_horizon.rgb,
+                               material_frame.sky_zenith.rgb, vec3(0.0));
 }
 #endif
 #endif

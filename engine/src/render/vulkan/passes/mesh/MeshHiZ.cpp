@@ -15,57 +15,69 @@ constexpr std::array<std::array<unsigned, 4>, 6> faces{{
     {2, 3, 7, 6}, {0, 1, 3, 2}, {4, 5, 7, 6}}};
 
 struct Vertex { double x, y, farDepth; };
-struct Rectangle {
-    int left{}, right{}, top{}, bottom{};
-    float depth{};
-    int area() const { return (right - left) * (bottom - top); }
-};
-
-// For one convex face, fit a rectangle about its projected centroid. Every
-// edge limits its scale via the rectangle's support along the edge normal.
-// Only whole tiles in the eroded rectangle contribute, even at odd resolutions.
-Rectangle interior(const std::array<Vertex, 8>& vertices, const std::array<unsigned, 4>& face,
-                   double errorX, double errorY) {
-    const auto& first = vertices[face[0]];
-    double x = 0, y = 0, farDepth = 0;
-    double minX = first.x, maxX = first.x, minY = first.y, maxY = first.y;
+// Projected convex faces need not be axis aligned. Erode every edge by
+// the maximum projection and rasterization error. At each integer row,
+// intersect the four half planes at the more restrictive end of the row.
+// Every tile in the resulting span is wholly inside ONE opaque face.
+bool rasterizeFace(MeshHiZPacket& packet, const std::array<Vertex, 8>& vertices,
+                   const std::array<unsigned, 4>& face, double errorX, double errorY) {
+    double left = width, right = 0, top = height, bottom = 0, farDepth = 0;
     for (const auto i : face) {
         const auto& p = vertices[i];
-        x += 0.25 * p.x;
-        y += 0.25 * p.y;
-        minX = std::min(minX, p.x);
-        maxX = std::max(maxX, p.x);
-        minY = std::min(minY, p.y);
-        maxY = std::max(maxY, p.y);
+        left = std::min(left, p.x);
+        right = std::max(right, p.x);
+        top = std::min(top, p.y);
+        bottom = std::max(bottom, p.y);
         farDepth = std::max(farDepth, p.farDepth);
     }
-    if (maxX - minX < 1 || maxY - minY < 1 || minX >= width || minY >= height || maxX <= 0 || maxY <= 0)
-        return {};
-    const double rx = (maxX - minX) * 0.5, ry = (maxY - minY) * 0.5;
-    double scale = 1, winding = 0;
+    const auto depth = static_cast<float>(farDepth);
+    if (depth >= 1 || right - left < 1 + 2 * errorX || bottom - top < 1 + 2 * errorY) return false;
+    left = std::max(0., left + errorX);
+    right = std::min(double(width), right - errorX);
+    const int first = std::max(0, int(std::ceil(top + errorY)));
+    const int end = std::min(int(height), int(std::floor(bottom - errorY)));
+    if (first >= end || std::ceil(left) >= std::floor(right)) return false;
+
+    struct Edge { double nx, ny, offset; };
+    std::array<Edge, 4> edges;
+    double winding = 0;
     for (unsigned edge = 0; edge < 4; ++edge) {
         const auto& a = vertices[face[edge]];
         const auto& b = vertices[face[(edge + 1) % 4]];
         const auto& c = vertices[face[(edge + 2) % 4]];
         const auto ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
         const double turn = ux * vy - uy * vx;
-        // All four turns must keep their orientation under vertex projection
-        // and subpixel snapping errors. Either triangulation then fills the quad.
+        // Both triangles must still cover the quad after vertex rounding.
         const double turnError = 2 * errorX * (std::abs(uy) + std::abs(vy)) +
             2 * errorY * (std::abs(ux) + std::abs(vx)) + 8 * errorX * errorY;
-        if (std::abs(turn) <= turnError || (edge && turn * winding <= 0)) return {};
+        if (std::abs(turn) <= turnError || (edge && turn * winding <= 0)) return false;
         winding = turn;
-        const double clearance = std::abs(ux * (y - a.y) - uy * (x - a.x));
-        const double normalX = std::abs(uy), normalY = std::abs(ux);
-        scale = std::min(scale, (clearance - normalX * errorX - normalY * errorY) /
-                               (rx * normalX + ry * normalY));
+        const double nx = turn > 0 ? -uy : uy;
+        const double ny = turn > 0 ? ux : -ux;
+        const double margin = std::abs(nx) * errorX + std::abs(ny) * errorY;
+        edges[edge] = {nx, ny, nx * a.x + ny * a.y + margin - std::min(0., ny)};
     }
-    if (scale <= 0) return {};
-    Rectangle result{std::max(0, int(std::ceil(x - rx * scale))), std::min(int(width), int(std::floor(x + rx * scale))),
-                     std::max(0, int(std::ceil(y - ry * scale))), std::min(int(height), int(std::floor(y + ry * scale))),
-                     float(farDepth)};
-    if (result.left >= result.right || result.top >= result.bottom) return {};
-    return result;
+    bool covered = false;
+    for (int y = first; y < end; ++y) {
+        double lo = left, hi = right;
+        for (const auto& [nx, ny, offset] : edges) {
+            // nx*x must exceed the remaining offset at both y and y+1.
+            // Test the endpoints before dividing, also handling nx == 0.
+            const double bound = offset - ny * y;
+            if (nx * lo < bound) {
+                if (nx * hi <= bound) { hi = lo; break; }
+                lo = bound / nx;
+            } else if (nx * hi < bound) {
+                hi = bound / nx;
+            }
+        }
+        const int from = int(std::ceil(lo)), until = int(std::floor(hi));
+        if (from >= until) continue;
+        covered = true;
+        auto* row = packet.depth.data() + y * width;
+        for (int x = from; x < until; ++x) row[x] = std::min(row[x], depth);
+    }
+    return covered;
 }
 
 void addBox(MeshHiZPacket& packet, const Mat4& clip, math::Vec3 center, math::Vec3 extent) {
@@ -111,17 +123,10 @@ void addBox(MeshHiZPacket& packet, const Mat4& clip, math::Vec3 center, math::Ve
     // float viewport conversion. Dark or transparent holes are never inferred.
     maxErrorX += double(width) / packet.header[1];
     maxErrorY += double(height) / packet.header[2];
-    Rectangle best;
-    for (const auto& face : faces) {
-        const auto r = interior(vertices, face, maxErrorX, maxErrorY);
-        if (r.area() > best.area() || (r.area() == best.area() && r.depth < best.depth)) best = r;
-    }
-    if (!best.area() || best.depth >= 1) return;
-    ++packet.header[3];
-    for (int y = best.top; y < best.bottom; ++y) {
-        auto* row = packet.depth.data() + y * width;
-        for (int x = best.left; x < best.right; ++x) row[x] = std::min(row[x], best.depth);
-    }
+    bool covered = false;
+    for (const auto& face : faces)
+        covered |= rasterizeFace(packet, vertices, face, maxErrorX, maxErrorY);
+    if (covered) ++packet.header[3];
 }
 
 } // namespace
@@ -178,8 +183,10 @@ void addMeshHiZWorldBoxes(MeshHiZPacket& packet, const Mat4& viewProjection, std
     }
 }
 
-void finishMeshHiZ(MeshHiZPacket& packet) {
-    if (!packet.header[3]) return;
+unsigned finishMeshHiZ(MeshHiZPacket& packet) {
+    if (!packet.header[3]) return 0;
+    unsigned covered = 0;
+    for (unsigned i = 0; i < width * height; ++i) covered += packet.depth[i] < 1.F;
     // Keep every level until the slot retires. A partial query can descend
     // one level without rebuilding any coverage or changing the upload.
     // The maximum includes holes (1.0), even for a single missing child.
@@ -196,6 +203,7 @@ void finishMeshHiZ(MeshHiZPacket& packet) {
         }
     }
     packet.header[0] = 1;
+    return covered;
 }
 
 } // namespace novacore::render::detail

@@ -1,5 +1,6 @@
 #pragma once
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "MeshLodHistory.hpp"
 #include "../../resources/mesh/GpuMeshResources.hpp"
 #include "../../../camera/RenderMath.hpp"
 #include "../shadows/VulkanDirectionalShadowMap.hpp"
@@ -35,6 +36,7 @@ struct MeshPassResources {
     GpuMeshDraws* indirect{};
     MeshInstanceStream* instances{};
     MeshHiZPacket* hiZ{};
+    MeshLodHistory* lodHistory{};
 };
 struct MaterialDrawCounts {
     std::size_t textured = 0;

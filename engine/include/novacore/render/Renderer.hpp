@@ -87,6 +87,13 @@ struct WorldMeshVisibilityStats final {
     std::size_t pipelineBinds = 0;
     std::size_t descriptorBinds = 0;
     std::uint64_t lodReducedIndices = 0;
+    // Visible static placements, before primitive and compute culling.
+    std::size_t lodHistoryMatches = 0;
+    std::size_t lodHeldInstances = 0;
+    std::size_t lodChangedInstances = 0;
+    // Current-frame CPU coverage submitted for indirect depth rejection.
+    std::uint32_t hiZOccluders = 0;
+    std::uint32_t hiZCoveredTiles = 0;
 };
 
 // Results belong to a completed graphics submission. Zero means no sample is available.
