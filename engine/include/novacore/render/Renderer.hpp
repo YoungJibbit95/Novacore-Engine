@@ -584,6 +584,8 @@ public:
     // Read-only CPU snapshot of a live static mesh; no geometry copy.
     // A released/stale handle or dynamic resource returns an empty pointer.
     [[nodiscard]] std::shared_ptr<const assets::GltfMeshData> staticMeshData(MeshResourceHandle handle) const;
+    // A live upload failure for this exact handle generation, excluding retired scenes.
+    [[nodiscard]] bool meshUploadFailed(MeshResourceHandle handle) const;
     [[nodiscard]] MeshResourceStats meshResourceStats() const;
     [[nodiscard]] RenderBackendFrameStats backendFrameStats() const;
     void beginFrame(const RenderFrameInfo& info);

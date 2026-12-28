@@ -37,6 +37,8 @@ public:
     [[nodiscard]] bool ready() const;
     [[nodiscard]] std::string_view deviceName() const;
     [[nodiscard]] std::string deviceFeatureSummary() const;
+    // A live upload failure for this exact handle generation, excluding retired scenes.
+    [[nodiscard]] bool meshUploadFailed(MeshResourceHandle handle) const;
     [[nodiscard]] MeshResourceStats meshResourceStats() const;
     [[nodiscard]] RenderBackendFrameStats frameStats() const;
 

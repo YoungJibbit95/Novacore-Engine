@@ -1108,7 +1108,10 @@ void testRendererMeshResourceRegistry() {
     expect(stats.totalVertices == 7, "mesh resource stats aggregate vertex counts");
     expect(stats.totalIndices == 9, "mesh resource stats aggregate index counts");
 
+    expect(!renderer.meshUploadFailed(first), "registered CPU mesh has no GPU upload error");
     renderer.releaseMeshResource(first);
+    expect(!renderer.meshUploadFailed(first) && !renderer.meshUploadFailed({}),
+        "retired and invalid handles cannot report another scene's upload error");
     expect(!renderer.findMeshResource("smoke_triangle").isValid(), "released mesh resource no longer resolves by asset id");
     expect(renderer.findMeshResource("smoke_quad") == second, "unreleased mesh resource survives neighbor release");
 
