@@ -111,7 +111,9 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
             const auto& primitive = asset.primitives[index];
             const auto& vertexBuffer = asset.drawVertices(index, inputs.currentFrame);
-            const auto indices = primitive.drawIndices(lod);
+            const auto indices = asset.hasRibbonLods && world && !mesh.skyPanorama && mesh.color[3] >= 1.0F &&
+                mesh.geometryLodFromBounds && !(mesh.geometryLodHeightMeters > 0) && !asset.hasGpuPose(inputs.currentFrame)
+                ? primitive.worldIndices(lod) : primitive.drawIndices(lod);
             if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
                 continue;
             }
@@ -135,7 +137,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                     bounded ? detail::cameraBounds(primitive.bounds[inputs.currentFrame]) : detail::CameraBounds{},
                     indices.count, ranged ? std::span{primitive.spatialIndexRanges}
                                           : std::span<const BoundedMeshIndexRange>{},
-                    instanceAvailable ? resources.instances->nextIndex() : dynamicInstance, allowHiZ);
+                    instanceAvailable ? resources.instances->nextIndex() : dynamicInstance, allowHiZ, indices.firstIndex);
             }
             if (!indirect && testPrimitives && !haveLocalFrustum) {
                 localFrustum = detail::cameraFrustum(clip);
@@ -215,7 +217,8 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                     } else {
                         for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
                             const auto& range = visible.ranges[draw];
-                            vkCmdDrawIndexed(commandBuffer, range.indexCount, 1, range.firstIndex, 0, dynamicInstance);
+                            vkCmdDrawIndexed(commandBuffer, range.indexCount, 1,
+                                             indices.firstIndex + range.firstIndex, 0, dynamicInstance);
                         }
                     }
                 }

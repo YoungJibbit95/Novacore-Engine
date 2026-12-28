@@ -50,6 +50,7 @@ struct MeshIndexDraw final {
     VkBuffer buffer = VK_NULL_HANDLE;
     std::uint32_t count = 0;
     VkIndexType type = VK_INDEX_TYPE_UINT32;
+    std::uint32_t firstIndex = 0;
 };
 
 struct SharedGpuIndexLods final {
@@ -67,6 +68,7 @@ struct GpuMeshPrimitive final {
     GpuBuffer indexBuffer{};
     VkIndexType indexType = VK_INDEX_TYPE_UINT32;
     std::shared_ptr<const SharedGpuIndexLods> sharedIndexLods;
+    std::array<MeshIndexRange, 2> ribbonLods{};
     std::size_t vertexCount = 0;
     std::uint32_t indexCount = 0;
     int materialIndex = -1;
@@ -87,6 +89,15 @@ struct GpuMeshPrimitive final {
         }
         return {indexBuffer.buffer, indexCount, indexType};
     }
+
+    // Shadows and planar captures retain drawIndices() and the original budget.
+    [[nodiscard]] MeshIndexDraw worldIndices(GeometryLod requested) const {
+        if (requested != GeometryLod::Full && ribbonLods[0].indexCount) {
+            const auto range = ribbonLods[requested == GeometryLod::Medium ? 0 : 1];
+            return {indexBuffer.buffer, range.indexCount, indexType, range.firstIndex};
+        }
+        return drawIndices(requested);
+    }
 };
 
 struct GpuMeshAsset final {
@@ -103,6 +114,7 @@ struct GpuMeshAsset final {
     bool attemptedMaterialUpload = false;
     bool hasSpatialIndexRanges = false;
     bool hasIndexLods = false;
+    bool hasRibbonLods = false;
     std::size_t vertexCount = 0;
     std::size_t indexCount = 0;
     MeshResourceUsage usage = MeshResourceUsage::Static;

@@ -189,7 +189,8 @@ void GpuMeshDraws::setHiZ(const MeshHiZPacket& packet) {
 }
 
 MeshIndirectSpan GpuMeshDraws::append(const Mat4& clip, const CameraBounds& bounds, std::uint32_t indexCount,
-        std::span<const BoundedMeshIndexRange> ranges, std::uint32_t firstInstance, bool allowHiZ) {
+        std::span<const BoundedMeshIndexRange> ranges, std::uint32_t firstInstance, bool allowHiZ,
+        std::uint32_t firstIndex) {
     const auto size = ranges.empty() ? 1U : ranges.size();
     if (!active_ || size > maxDrawCount_ || !meshBatchFits(count_, size)) return {};
     const MeshIndirectSpan span{active_->commands.buffer, sizeof(VkDrawIndexedIndirectCommand) * count_,
@@ -197,7 +198,7 @@ MeshIndirectSpan GpuMeshDraws::append(const Mat4& clip, const CameraBounds& boun
     auto* out = static_cast<std::byte*>(active_->candidates.persistentMapping)
         + candidateOffset + sizeof(MeshCullCandidate) * count_;
     if (ranges.empty()) {
-        const auto candidate = meshCullCandidate(clip, bounds, {0, indexCount}, firstInstance, allowHiZ);
+        const auto candidate = meshCullCandidate(clip, bounds, {firstIndex, indexCount}, firstInstance, allowHiZ);
         std::memcpy(out, &candidate, sizeof(candidate));
     } else {
         for (const auto& range : ranges) {
