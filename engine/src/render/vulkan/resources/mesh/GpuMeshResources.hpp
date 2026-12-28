@@ -5,6 +5,7 @@
 #include "DynamicMeshUpdates.hpp"
 #include "../../../visibility/GeometryLod.hpp"
 #include "GpuMeshResidency.hpp"
+#include "RibbonRanges.hpp"
 #include "../../../visibility/SpatialIndexRanges.hpp"
 #include "../../materials/VulkanMaterialTextures.hpp"
 
@@ -68,7 +69,8 @@ struct GpuMeshPrimitive final {
     GpuBuffer indexBuffer{};
     VkIndexType indexType = VK_INDEX_TYPE_UINT32;
     std::shared_ptr<const SharedGpuIndexLods> sharedIndexLods;
-    std::array<MeshIndexRange, 2> ribbonLods{};
+    std::unique_ptr<RibbonRanges> ribbonLods;
+    bool grassMotion = false;
     std::size_t vertexCount = 0;
     std::uint32_t indexCount = 0;
     int materialIndex = -1;
@@ -90,10 +92,10 @@ struct GpuMeshPrimitive final {
         return {indexBuffer.buffer, indexCount, indexType};
     }
 
-    // Shadows and planar captures retain drawIndices() and the original budget.
-    [[nodiscard]] MeshIndexDraw worldIndices(GeometryLod requested) const {
-        if (requested != GeometryLod::Full && ribbonLods[0].indexCount) {
-            const auto range = ribbonLods[requested == GeometryLod::Medium ? 0 : 1];
+    // Planar captures and non-world draws use the original drawIndices.
+    [[nodiscard]] MeshIndexDraw sceneIndices(GeometryLod requested, float ribbonPixels) const {
+        if (ribbonLods && ribbonPixels >= 0.0F) {
+            const auto range = ribbonLods->select(ribbonPixels);
             return {indexBuffer.buffer, range.indexCount, indexType, range.firstIndex};
         }
         return drawIndices(requested);
@@ -115,6 +117,7 @@ struct GpuMeshAsset final {
     bool hasSpatialIndexRanges = false;
     bool hasIndexLods = false;
     bool hasRibbonLods = false;
+    bool hasGrassMotion = false;
     std::size_t vertexCount = 0;
     std::size_t indexCount = 0;
     MeshResourceUsage usage = MeshResourceUsage::Static;

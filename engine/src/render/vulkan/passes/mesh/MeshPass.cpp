@@ -36,7 +36,7 @@ const MeshPassPipeline& meshPipeline(const MeshPassPipelines& pipelines, bool en
 } // namespace
 
 using mesh_draw::modelMatrixForMesh;
-using mesh_draw::geometryLodForMesh;
+using mesh_draw::sceneLodForMesh;
 
 void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs,
     RenderMeshLayer layer, const Mat4& viewProjection, const MeshPassPipelines& pipelines,
@@ -76,7 +76,9 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         const auto& asset = uploaded->second;
         // Bind and older CPU bounds cannot enclose a newly computed palette.
         const auto relation = cull && !asset.hasGpuPose(inputs.currentFrame)
-            ? worldFrustum.classify(detail::worldCameraBounds(asset.cameraBounds[inputs.currentFrame], model))
+            ? worldFrustum.classify(detail::worldCameraBounds(asset.hasGrassMotion
+                ? mesh_draw::motionBounds(asset.cameraBounds[inputs.currentFrame], normalTransform->inverseScale)
+                : asset.cameraBounds[inputs.currentFrame], model))
             : detail::FrustumRelation::Inside;
         if (world) {
             ++diagnostics.visibility.residentInstances;
@@ -104,16 +106,18 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         // selects its presentation per material after visibility is resolved.
         const auto& worldVariant = meshPipeline(pipelines, prepared && inputs.skyEnvironmentPrepared, prepared, shadowed);
         const bool canBatchAsset = batchWorld && worldVariant.instanced;
-        const auto lod = world ? geometryLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
+        const auto lod = world ? sceneLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
                                                     inputs.extent, &clip, lodPixelsAtOneMeter, inputs.displayExtent, history)
-                               : detail::GeometryLod::Full;
+                               : mesh_draw::SceneLod{};
 
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
             const auto& primitive = asset.primitives[index];
             const auto& vertexBuffer = asset.drawVertices(index, inputs.currentFrame);
-            const auto indices = asset.hasRibbonLods && world && !mesh.skyPanorama && mesh.color[3] >= 1.0F &&
-                mesh.geometryLodFromBounds && !(mesh.geometryLodHeightMeters > 0) && !asset.hasGpuPose(inputs.currentFrame)
-                ? primitive.worldIndices(lod) : primitive.drawIndices(lod);
+            const auto indices = primitive.sceneIndices(lod.tier, lod.ribbonPixels);
+            const auto localBounds = [&] {
+                const auto bounds = detail::cameraBounds(primitive.bounds[inputs.currentFrame]);
+                return primitive.grassMotion ? mesh_draw::motionBounds(bounds, normalTransform->inverseScale) : bounds;
+            };
             if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
                 continue;
             }
@@ -134,7 +138,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                     mesh.color[3] >= 1.0F && (!gltfMaterial || (gltfMaterial->alphaMode == "OPAQUE" &&
                     gltfMaterial->baseColorFactor[3] >= 1.0F));
                 indirect = resources.indirect->append(clip,
-                    bounded ? detail::cameraBounds(primitive.bounds[inputs.currentFrame]) : detail::CameraBounds{},
+                    bounded ? localBounds() : detail::CameraBounds{},
                     indices.count, ranged ? std::span{primitive.spatialIndexRanges}
                                           : std::span<const BoundedMeshIndexRange>{},
                     instanceAvailable ? resources.instances->nextIndex() : dynamicInstance, allowHiZ, indices.firstIndex);
@@ -144,7 +148,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                 haveLocalFrustum = true;
             }
             const auto primitiveRelation = !indirect && testPrimitives
-                ? localFrustum.classify(detail::cameraBounds(primitive.bounds[inputs.currentFrame]))
+                ? localFrustum.classify(localBounds())
                 : detail::FrustumRelation::Inside;
             if (primitiveRelation == detail::FrustumRelation::Outside) {
                 ++diagnostics.visibility.culledPrimitives;

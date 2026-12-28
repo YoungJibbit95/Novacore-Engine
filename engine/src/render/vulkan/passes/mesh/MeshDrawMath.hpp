@@ -109,8 +109,7 @@ namespace novacore::render::detail::mesh_draw {
     MeshLodHistory* history = nullptr) {
     const bool nominal = mesh.geometryLodHeightMeters > 0.0F;
     const bool fromBounds = mesh.geometryLodFromBounds && asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(slot);
-    const bool ribbon = cameraClip && asset.hasRibbonLods && fromBounds && !nominal;
-    if ((!asset.hasIndexLods && !ribbon) || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
+    if (!asset.hasIndexLods || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
     if (!nominal && cameraClip) {
         const auto choice = screenLodChoice(asset.cameraBounds[slot], *cameraClip,
                                             displayExtent.width, displayExtent.height);
@@ -127,6 +126,52 @@ namespace novacore::render::detail::mesh_draw {
                                           pixelsAtOneMeter, cameraClip == nullptr);
 }
 
+// A world-space deflection bound must also enclose vertices after mirrors,
+// height fades and nonuniform scales in local CPU and compute frusta.
+[[nodiscard]] inline CameraBounds motionBounds(CameraBounds bounds, const std::array<float, 3>& inverseScale) {
+    constexpr float maxDisplacement = 0.23F;
+    bounds.extent = bounds.extent + math::Vec3{std::abs(inverseScale[0]), std::abs(inverseScale[1]),
+                                             std::abs(inverseScale[2])} * maxDisplacement;
+    return bounds;
+}
+
+struct SceneLod final {
+    GeometryLod tier = GeometryLod::Full;
+    float ribbonPixels = -1;
+};
+
+[[nodiscard]] inline SceneLod sceneLodForMesh(const RenderMesh3D& mesh, const RenderCamera3D& camera,
+    const GpuMeshAsset& asset, const Mat4& model, std::size_t slot, VkExtent2D extent,
+    const Mat4* cameraClip, float& pixelsAtOneMeter, VkExtent2D displayExtent = {},
+    MeshLodHistory* history = nullptr, float shadowTexel = 0) {
+    SceneLod result;
+    const auto& bounds = asset.cameraBounds[slot];
+    if (asset.hasRibbonLods && mesh.geometryLodFromBounds && !(mesh.geometryLodHeightMeters > 0) &&
+        asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(slot) && bounds.valid &&
+        !mesh.skyPanorama && mesh.color[3] >= 1.0F) {
+        // Use radial distance from the nearest sphere edge so rotation, TAA
+        // jitter and transient changes to internal resolution cannot pump LOD.
+        const auto& e = bounds.extent;
+        const math::Vec3 radius{e.x * mesh.scale.x, e.y * mesh.scale.y, e.z * mesh.scale.z};
+        const auto delta = transformAffinePoint(model, bounds.center) - camera.position;
+        const auto distance = std::max(math::length(delta) - math::length(radius), 0.01F);
+        if (pixelsAtOneMeter == 0.0F) {
+            const auto projection = detail::cameraProjection(camera, extent.width, extent.height);
+            pixelsAtOneMeter = static_cast<float>(extent.height) / (2.0F * projection.verticalRayScale);
+        }
+        float density = pixelsAtOneMeter / distance;
+        // The focal cache is shared with explicit-height actors and must
+        // stay in render pixels regardless of which mesh was visited first.
+        if (cameraClip && displayExtent.height && displayExtent.height != extent.height && extent.height)
+            density *= static_cast<float>(displayExtent.height) / static_cast<float>(extent.height);
+        if (!cameraClip && shadowTexel > 0) density = std::min(density, 1.0F / shadowTexel);
+        if (density > 0 && std::isfinite(density)) result.ribbonPixels = 2 * std::abs(radius.y) * density;
+        if (asset.primitives.size() == 1) return result;
+    }
+    result.tier = geometryLodForMesh(mesh, camera, asset, model, slot, extent, cameraClip,
+                                     pixelsAtOneMeter, displayExtent, history);
+    return result;
+}
 #endif
 
 } // namespace novacore::render::detail::mesh_draw

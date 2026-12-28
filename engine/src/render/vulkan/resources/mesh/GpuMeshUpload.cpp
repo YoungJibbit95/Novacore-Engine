@@ -119,13 +119,15 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
     RibbonLods ribbons;
     if (ribbonLods_ && usage == MeshResourceUsage::Static) {
         ribbons = buildRibbonLods(source, material, bounds, vertices);
-        outPrimitive.ribbonLods = ribbons.levels;
+        outPrimitive.ribbonLods = std::move(ribbons.ranges);
     }
+    outPrimitive.grassMotion = outPrimitive.ribbonLods || (usage == MeshResourceUsage::Static &&
+        std::ranges::any_of(source.texcoords1, [](auto uv) { return uv.x == -8192.0F; }));
     outPrimitive.bounds.fill(bounds);
     const VkDeviceSize vertexBytes = sizeof(VulkanMeshVertex) * vertices.size();
 
     outPrimitive.dynamicVertices = usage == MeshResourceUsage::DynamicVertices;
-    if (!outPrimitive.dynamicVertices && (!material || material->alphaMode == "OPAQUE") && source.skinIndex < 0) {
+    if (!outPrimitive.dynamicVertices && !outPrimitive.grassMotion && (!material || material->alphaMode == "OPAQUE") && source.skinIndex < 0) {
         outPrimitive.opaqueUnitBox = isSolidUnitBox(source.positions, source.indices);
         outPrimitive.spatialIndexRanges = detail::buildSpatialIndexRanges(source.positions, source.indices, bounds);
     }
@@ -211,7 +213,8 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
         asset.indexCount += primitiveData.indices.size();
         asset.hasSpatialIndexRanges |= !gpuPrimitive.spatialIndexRanges.empty();
         asset.hasIndexLods |= gpuPrimitive.sharedIndexLods && gpuPrimitive.sharedIndexLods->counts[0] != 0;
-        asset.hasRibbonLods |= gpuPrimitive.ribbonLods[0].indexCount != 0;
+        asset.hasRibbonLods |= bool(gpuPrimitive.ribbonLods);
+        asset.hasGrassMotion |= gpuPrimitive.grassMotion;
         asset.primitives.push_back(std::move(gpuPrimitive));
     }
 

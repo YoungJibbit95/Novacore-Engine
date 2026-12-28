@@ -8,7 +8,7 @@
 #include "../../../visibility/ShadowReceiverVolume.hpp"
 namespace novacore::render::detail {
 using mesh_draw::modelMatrixForMesh;
-using mesh_draw::geometryLodForMesh;
+using mesh_draw::sceneLodForMesh;
 void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffer command,
     VulkanDirectionalShadowMap& directionalShadowMap, GpuMeshResourceMap& gpuMeshes,
     const RenderFrameInfo& frame, VkExtent2D extent, std::uint32_t currentFrame,
@@ -58,12 +58,12 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
         }
         const bool useRanges = frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges;
         const auto lightFrustum = useRanges ? detail::cameraFrustum(lightFromLocal) : detail::CameraFrustum{};
-        const auto lod = geometryLodForMesh(mesh, frame.camera3D, asset, model, currentFrame, extent,
-                                            nullptr, lodPixelsAtOneMeter);
+        const auto lod = sceneLodForMesh(mesh, frame.camera3D, asset, model, currentFrame, extent,
+                                            nullptr, lodPixelsAtOneMeter, {}, nullptr, directionalShadowMap.lightCamera().texelWorldSize);
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
             const auto& primitive = asset.primitives[index];
             const auto& vertices = asset.drawVertices(index, currentFrame);
-            const auto indices = primitive.drawIndices(lod);
+            const auto indices = primitive.sceneIndices(lod.tier, lod.ribbonPixels);
             if (vertices.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) continue;
             const bool skinned = asset.hasGpuPrimitive(index, currentFrame);
             const auto localBounds = detail::cameraBounds(primitive.bounds[currentFrame]);
@@ -78,7 +78,7 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
                 batch = indirect->append(lightFromLocal, skinned ? detail::CameraBounds{} : localBounds,
                     indices.count, ranged ? std::span{primitive.spatialIndexRanges}
                                           : std::span<const BoundedMeshIndexRange>{},
-                    instanceAvailable ? instances->nextIndex() : 0U);
+                    instanceAvailable ? instances->nextIndex() : 0U, false, indices.firstIndex);
             }
             auto visible = detail::VisibleMeshIndexRanges::full(indices.count);
             if (!batch) {
@@ -105,7 +105,7 @@ void recordDirectionalShadows(VulkanDeviceContext& deviceContext, VkCommandBuffe
                 } else {
                     for (std::size_t draw = 0; draw < visible.drawCount; ++draw) {
                         const auto& range = visible.ranges[draw];
-                        vkCmdDrawIndexed(command, range.indexCount, 1, range.firstIndex, 0, 0);
+                        vkCmdDrawIndexed(command, range.indexCount, 1, indices.firstIndex + range.firstIndex, 0, 0);
                     }
                 }
             }
