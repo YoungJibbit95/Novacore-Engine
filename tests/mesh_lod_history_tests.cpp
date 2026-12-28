@@ -162,20 +162,39 @@ void testRibbonLods() {
     for (const auto& p : source.positions) box.include(p);
     std::vector<VulkanMeshVertex> vertices(source.positions.size());
     const auto plan = buildRibbonLods(source, &material, box, vertices);
-    const auto [mid, far] = plan.levels;
-    check(mid.firstIndex == source.indices.size() && mid.indexCount == 64 * 15 &&
-          mid.end() == far.firstIndex && far.indexCount == 32 * (3 + 6) &&
-          far.end() == plan.indices.size() && vertices.size() == 64 * 15,
+    check(bool(plan.ranges), "missing ribbon stream");
+    if (!plan.ranges) return;
+    const auto near = plan.ranges->select(50);
+    const auto mid = plan.ranges->select(16);
+    const auto far = plan.ranges->select(0);
+    check(near.firstIndex == source.indices.size() && near.indexCount == 64 * 15 + 32 * 3 &&
+          near.end() == mid.firstIndex && mid.indexCount == 32 * (3 + 6) + 32 * 3 &&
+          mid.end() == far.firstIndex && far.indexCount == 64 * 3 && far.end() == plan.indices.size(),
           "packed ribbon offsets, straight and curved populations");
-    check(plan.indices.size() > source.indices.size() &&
-          std::equal(source.indices.begin(), source.indices.end(), plan.indices.begin()), "base indices changed");
-    std::array<unsigned,64> tips{};
-    for (auto j = far.firstIndex; j < far.end(); ++j) {
-        auto v = plan.indices[j];
-        check(v < vertices.size(), "invalid proxy vertex");
-        if (v < source.positions.size() && v % 13 == 12) ++tips[v/13];
+    check(std::equal(source.indices.begin(), source.indices.end(), plan.indices.begin()), "base indices changed");
+    const auto invalid = plan.ranges->select(std::numeric_limits<float>::quiet_NaN());
+    check(invalid.firstIndex == near.firstIndex, "nonfinite projection dropped detail");
+    for (unsigned i = 0; i < 64; ++i) {
+        for (auto v : {13*i,13*i+1,13*i+2})
+            check(vertices[v].texcoord1[0] == -8192 && vertices[v].texcoord1[1] == 0, "root moves");
+        check(vertices[13*i+12].texcoord1[1] == 1, "tip does not move");
     }
-    check(std::ranges::all_of(tips, [](unsigned n){ return n == 1; }), "missing or duplicated blade");
+    auto previous = near;
+    for (int step = 0; step <= 128; ++step) {
+        const auto px = step <= 64 ? 40.f - 24.f * step / 64 : 16.f - 10.f * (step-64) / 64;
+        const auto range = plan.ranges->select(px);
+        check(range.firstIndex >= previous.firstIndex && range.indexCount <= previous.indexCount &&
+              previous.indexCount - range.indexCount <= 15 && range.end() <= plan.indices.size(),
+              "receding camera changed multiple cohorts or increased work");
+        previous = range;
+        std::array<unsigned,64> tips{};
+        for (auto j = range.firstIndex; j < range.end(); ++j) {
+            const auto v = plan.indices[j];
+            check(v < vertices.size() && vertices[v].texcoord1[0] == -8192, "invalid proxy vertex");
+            if (v < source.positions.size() && v % 13 == 12) ++tips[v/13];
+        }
+        check(std::ranges::all_of(tips, [](unsigned n){ return n == 1; }), "missing or duplicated blade");
+    }
     const auto candidate = meshCullCandidate(identity(), cameraBounds(box), far, 91, true);
     check(candidate.firstIndex == far.firstIndex && candidate.indexCount == far.indexCount &&
           candidate.firstInstance == 91 && candidate.cull == 3, "indirect ribbon changed cull or instance key");
@@ -187,6 +206,9 @@ void testRibbonLods() {
     source.indexLods = std::make_shared<novacore::assets::GltfPrimitiveData::IndexLods>();
     check(skipped(), "authored tiers must take precedence");
     source.indexLods.reset();
+    source.texcoords1.resize(source.positions.size(), {1, 2});
+    check(skipped(), "secondary UV would be overwritten");
+    source.texcoords1.clear();
     material.alphaMode = "MASK";
     check(skipped(), "cutout ribbon accepted");
     material.alphaMode = "OPAQUE";
@@ -198,6 +220,41 @@ void testRibbonLods() {
     source.indices.back() -= 1;
     source.positions.back().x = std::numeric_limits<float>::quiet_NaN();
     check(skipped(), "non-finite ribbon accepted");
+}
+
+void testFlatRibbonLods() {
+    novacore::assets::GltfPrimitiveData source;
+    novacore::assets::GltfMaterialData material;
+    material.doubleSided = true;
+    MeshBounds box;
+    auto tiers = std::make_shared<novacore::assets::GltfPrimitiveData::IndexLods>();
+    for (unsigned i = 0; i < 113; ++i) {
+        const unsigned base = i * 7;
+        for (unsigned j = 0; j < 7; ++j) {
+            const float t = float(j / 2) / 3;
+            const float width = j < 6 ? (j % 2 ? .01F : -.01F) : 0;
+            source.positions.push_back({float(i % 11)*.1F + width, t*.12F, float(i / 11)*.1F + t*t*.08F});
+            source.texcoords.push_back({.5F + width, 1 - t});
+            box.include(source.positions.back());
+        }
+        for (unsigned k : {0,1,2,2,1,3,2,3,4,4,3,5,4,5,6}) source.indices.push_back(base + k);
+        for (unsigned k : {0,1,4,4,1,5,4,5,6}) (*tiers)[0].push_back(base + k);
+        for (unsigned k : {0,1,6}) (*tiers)[1].push_back(base + k);
+    }
+    source.indexLods = tiers;
+    std::vector<VulkanMeshVertex> buffer(source.positions.size());
+    const auto plan = buildRibbonLods(source, &material, box, buffer);
+    check(plan.ranges && plan.ranges->select(100).indexCount == 113 * 9 + 57 * 3 &&
+          plan.ranges->select(0).indexCount == 113 * 3, "flat strip tiers");
+    for (auto i = source.positions.size(); i < buffer.size(); ++i) {
+        const auto& v = buffer[i];
+        check(v.position[0] >= box.minimum.x && v.position[0] <= box.maximum.x &&
+              v.position[1] >= box.minimum.y && v.position[1] <= box.maximum.y &&
+              v.position[2] >= box.minimum.z && v.position[2] <= box.maximum.z, "shoot left culling bounds");
+    }
+    buffer.resize(source.positions.size());
+    (*tiers)[1][1] = 7;
+    check(!buildRibbonLods(source, &material, box, buffer).ranges, "mixed blade index tier");
 }
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
@@ -224,13 +281,32 @@ void testMeshDispatch() {
     check(draw(&clip) == Full, "missing LOD buffers");
     asset.hasRibbonLods = true;
     clip.at(3, 3) = 40;
-    check(draw(&clip) == Far && draw(nullptr) == Full, "ribbon leaked into shadow");
-    GpuMeshPrimitive primitive;
+    asset.primitives.emplace_back();
+    auto& primitive = asset.primitives.front();
     primitive.indexCount = 300;
-    primitive.ribbonLods = {MeshIndexRange{300, 90}, MeshIndexRange{390, 30}};
-    check(primitive.worldIndices(Far).firstIndex == 390 && primitive.worldIndices(Medium).count == 90 &&
-          primitive.worldIndices(Full).firstIndex == 0 && primitive.drawIndices(Far).count == 300,
-          "world tier changed shadow or reflection stream");
+    primitive.ribbonLods = std::make_unique<RibbonRanges>();
+    auto& cuts = primitive.ribbonLods->cuts;
+    for (unsigned i = 0; i <= RibbonRanges::steps; ++i) {
+        cuts[0][i] = 300 + 3*i;
+        cuts[1][i] = 492 + 3*(i/2);
+        cuts[2][i] = 588 + 3*(i/4);
+    }
+    const auto scene = [&](const Mat4* projection) {
+        const auto selection = mesh_draw::sceneLodForMesh(mesh, frame.camera3D, asset, model, 0,
+            {500,500}, projection, focal, {1000,1000}, &history, 0.1F);
+        return primitive.sceneIndices(selection.tier, selection.ribbonPixels);
+    };
+    check(scene(&clip).firstIndex == 588 && scene(nullptr).firstIndex == 588 &&
+          primitive.drawIndices(Far).count == 300 && history.matches == 0, "world/shadow offset or planar fallback");
+    frame.camera3D.position.z = 100;
+    check(scene(&clip).firstIndex == 300 && scene(nullptr).firstIndex == 588, "shadow texel density ignored");
+    mesh.color[3] = 0.5F;
+    check(scene(&clip).firstIndex == 0 && scene(nullptr).firstIndex == 0, "translucent ribbon");
+    mesh.color[3] = 1;
+    frame.camera3D.position.z = 0;
+    const auto padded = mesh_draw::motionBounds(sign, {-2.F,40.F,.5F});
+    check(padded.extent.x >= 1.46F && padded.extent.y >= 9.5F && padded.extent.z >= .115F,
+          "motion bound lost scale or mirror");
     asset.hasRibbonLods = false;
     clip.at(3, 3) = 9;
     history = {};
@@ -260,6 +336,7 @@ int main() {
     testIdentityAndCuts();
     testGuard();
     testRibbonLods();
+    testFlatRibbonLods();
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     testMeshDispatch();
 #endif

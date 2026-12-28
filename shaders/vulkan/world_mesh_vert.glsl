@@ -112,7 +112,10 @@ void main() {
     v_normal = normalize(rotateNormal(MESH_FIELD(normal_rotation), scaled_normal));
     v_uv = in_texcoord;
 #ifdef MATERIAL_TEXTURES
-    v_uv1 = in_texcoord1;
+    // A ribbon with no secondary texture coordinates carries its
+    // normalized height in the spare pair. Materials keep the UV0 fallback.
+    bool grass = in_texcoord1.x == -8192.0 && in_texcoord1.y >= 0.0 && in_texcoord1.y <= 1.0;
+    v_uv1 = grass ? in_texcoord : in_texcoord1;
 #endif
     vec2 ambient_fill = unpackUnorm2x16(MESH_FIELD(lighting_material).y);
     v_light_direction_ambient = vec4(unpackDirection(MESH_FIELD(sun_direction)), ambient_fill.x);
