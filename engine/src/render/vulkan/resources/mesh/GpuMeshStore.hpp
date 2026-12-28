@@ -26,6 +26,8 @@ public:
     void processMeshUploadQueue(bool pipelineReady, std::size_t maxUploads, std::uint64_t frameSerial);
     void processDeferredMeshDestroys(std::uint64_t frameSerial);
     void shutdown();
+    // A live upload failure for this exact handle generation, excluding retired scenes.
+    [[nodiscard]] bool meshUploadFailed(MeshResourceHandle handle) const;
     [[nodiscard]] MeshResourceStats meshStats() const;
     [[nodiscard]] VkDeviceSize skinningResidentBytes() const noexcept { return gpuSkinningResidentBytes; }
     [[nodiscard]] std::uint64_t skinningFallbackCount() const noexcept { return gpuSkinningFallbackCount; }

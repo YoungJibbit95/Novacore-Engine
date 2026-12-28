@@ -1218,6 +1218,15 @@ void VulkanBackend::releaseMeshResource(MeshResourceHandle handle) {
 #endif
 }
 
+bool VulkanBackend::meshUploadFailed(MeshResourceHandle handle) const {
+#if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+    return impl_->meshStore.meshUploadFailed(handle);
+#else
+    (void)handle;
+    return false;
+#endif
+}
+
 MeshResourceStats VulkanBackend::meshResourceStats() const {
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     return impl_->meshStore.meshStats();
