@@ -491,6 +491,11 @@ std::shared_ptr<const assets::GltfMeshData> Renderer::staticMeshData(MeshResourc
     return resource->meshData;
 }
 
+bool Renderer::meshUploadFailed(MeshResourceHandle handle) const {
+    return handle.isValid() && vulkanBackend_ && vulkanBackend_->ready() &&
+           vulkanBackend_->meshUploadFailed(handle);
+}
+
 MeshResourceStats Renderer::meshResourceStats() const {
     auto stats = meshResources_->stats();
     if (vulkanBackend_ != nullptr && vulkanBackend_->ready()) {

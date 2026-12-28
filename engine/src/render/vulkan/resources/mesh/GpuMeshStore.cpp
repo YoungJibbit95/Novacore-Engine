@@ -274,6 +274,11 @@ void GpuMeshStore::processDeferredMeshDestroys(std::uint64_t frameSerial) {
         });
 }
 
+bool GpuMeshStore::meshUploadFailed(MeshResourceHandle handle) const {
+    const auto it = gpuMeshes.find(resourceKey(handle));
+    return it != gpuMeshes.end() && it->second.state == GpuMeshState::Failed;
+}
+
 [[nodiscard]] MeshResourceStats GpuMeshStore::meshStats() const {
     auto stats = gpuMeshResidency.stats();
     stats.uploadQueueLength = pendingMeshUploads.size();
