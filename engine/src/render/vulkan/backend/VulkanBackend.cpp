@@ -908,6 +908,8 @@ bool VulkanBackend::create(platform::Window& window, const RendererCreateInfo& i
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     impl_->createInfo = info;
+    const auto* ribbonLods = SDL_getenv("NOVACORE_RIBBON_LOD");
+    impl_->meshStore.enableRibbonLods(!ribbonLods || std::string_view(ribbonLods) != "0");
     const auto* trace = SDL_getenv("NOVACORE_TRACE_PRESENT_FENCES");
     impl_->presentStalls.traceEntry = trace && std::strcmp(trace, "1") == 0;
     impl_->ownerWindow = &window;

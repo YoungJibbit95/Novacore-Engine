@@ -109,7 +109,8 @@ namespace novacore::render::detail::mesh_draw {
     MeshLodHistory* history = nullptr) {
     const bool nominal = mesh.geometryLodHeightMeters > 0.0F;
     const bool fromBounds = mesh.geometryLodFromBounds && asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(slot);
-    if (!asset.hasIndexLods || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
+    const bool ribbon = cameraClip && asset.hasRibbonLods && fromBounds && !nominal;
+    if ((!asset.hasIndexLods && !ribbon) || (!nominal && !fromBounds)) return detail::GeometryLod::Full;
     if (!nominal && cameraClip) {
         const auto choice = screenLodChoice(asset.cameraBounds[slot], *cameraClip,
                                             displayExtent.width, displayExtent.height);

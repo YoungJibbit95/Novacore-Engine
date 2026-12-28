@@ -33,7 +33,7 @@ public:
     void setHiZ(const MeshHiZPacket& packet);
     [[nodiscard]] MeshIndirectSpan append(const Mat4& clip, const CameraBounds& bounds,
         std::uint32_t indexCount, std::span<const BoundedMeshIndexRange> ranges, std::uint32_t firstInstance,
-        bool allowHiZ = false);
+        bool allowHiZ = false, std::uint32_t firstIndex = 0);
     std::uint32_t draw(VkCommandBuffer command, MeshIndirectSpan span);
     [[nodiscard]] bool compactionActive() const { return drawCount_ != nullptr; }
     [[nodiscard]] std::uint32_t count() const { return count_; }

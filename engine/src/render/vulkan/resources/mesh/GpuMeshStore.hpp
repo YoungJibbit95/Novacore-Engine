@@ -31,6 +31,7 @@ public:
     [[nodiscard]] MeshResourceStats meshStats() const;
     [[nodiscard]] VkDeviceSize skinningResidentBytes() const noexcept { return gpuSkinningResidentBytes; }
     [[nodiscard]] std::uint64_t skinningFallbackCount() const noexcept { return gpuSkinningFallbackCount; }
+    void enableRibbonLods(bool enabled) noexcept { ribbonLods_ = enabled; }
     // Borrowed only during preparation/recording, never retain an entry across retirement.
     [[nodiscard]] GpuMeshResourceMap& resources() noexcept { return gpuMeshes; }
     [[nodiscard]] std::vector<MeshResourceHandle>& pendingSkinning() noexcept { return pendingGpuSkinning; }
@@ -42,7 +43,8 @@ private:
     [[nodiscard]] std::vector<VulkanMeshVertex> buildVertices(const assets::GltfPrimitiveData&, MeshBounds&) const;
     [[nodiscard]] bool uploadMeshIndices(std::span<const std::uint32_t>, GpuBuffer&, VkIndexType&);
     [[nodiscard]] std::shared_ptr<const SharedGpuIndexLods> uploadSharedIndexLods(const assets::GltfPrimitiveData&);
-    [[nodiscard]] bool uploadMeshPrimitive(const assets::GltfPrimitiveData&, MeshResourceUsage, bool, GpuMeshPrimitive&);
+    [[nodiscard]] bool uploadMeshPrimitive(const assets::GltfPrimitiveData&, MeshResourceUsage,
+                                           const assets::GltfMaterialData*, GpuMeshPrimitive&);
     [[nodiscard]] bool uploadMeshResource(const PendingMeshUpload&, std::uint64_t frameSerial);
     void destroySkinningAsset(GpuSkinningAsset&);
     [[nodiscard]] bool allocateSkinningDescriptors(GpuSkinningAsset&, std::uint32_t);
@@ -57,6 +59,7 @@ private:
     VkCommandPool& commandPool;
     SkinningPipeline& skinning;
     detail::VulkanBufferUploader bufferUploader;
+    bool ribbonLods_ = true;
     VkDeviceSize gpuSkinningResidentBytes = 0;
     std::vector<MeshResourceHandle> pendingGpuSkinning;
     std::uint64_t gpuSkinningFallbackCount = 0;

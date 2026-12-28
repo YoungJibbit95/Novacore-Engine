@@ -3,6 +3,7 @@
 #include "../../diagnostics/VulkanDiagnostics.hpp"
 #include "GpuSkinningData.hpp"
 #include "MeshIndexPacking.hpp"
+#include "RibbonLods.hpp"
 #include "../../../camera/RenderMath.hpp"
 #include "../../passes/mesh/MeshHiZ.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
@@ -106,7 +107,7 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
 [[nodiscard]] bool GpuMeshStore::uploadMeshPrimitive(
     const assets::GltfPrimitiveData& source,
     MeshResourceUsage usage,
-    bool opaque,
+    const assets::GltfMaterialData* material,
     GpuMeshPrimitive& outPrimitive) {
     if (source.positions.empty() || source.indices.empty()) {
         core::logWarning("render", "Skipping empty glTF primitive during Vulkan upload");
@@ -114,12 +115,17 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
     }
 
     detail::MeshBounds bounds{};
-    const auto vertices = GpuMeshStore::buildVertices(source, bounds);
+    auto vertices = GpuMeshStore::buildVertices(source, bounds);
+    RibbonLods ribbons;
+    if (ribbonLods_ && usage == MeshResourceUsage::Static) {
+        ribbons = buildRibbonLods(source, material, bounds, vertices);
+        outPrimitive.ribbonLods = ribbons.levels;
+    }
     outPrimitive.bounds.fill(bounds);
     const VkDeviceSize vertexBytes = sizeof(VulkanMeshVertex) * vertices.size();
 
     outPrimitive.dynamicVertices = usage == MeshResourceUsage::DynamicVertices;
-    if (!outPrimitive.dynamicVertices && opaque && source.skinIndex < 0) {
+    if (!outPrimitive.dynamicVertices && (!material || material->alphaMode == "OPAQUE") && source.skinIndex < 0) {
         outPrimitive.opaqueUnitBox = isSolidUnitBox(source.positions, source.indices);
         outPrimitive.spatialIndexRanges = detail::buildSpatialIndexRanges(source.positions, source.indices, bounds);
     }
@@ -151,7 +157,8 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
         return false;
     }
     outPrimitive.sharedIndexLods = GpuMeshStore::uploadSharedIndexLods(source);
-    if (!uploadMeshIndices(source.indices, outPrimitive.indexBuffer, outPrimitive.indexType)) {
+    const auto& packed = ribbons.indices.empty() ? source.indices : ribbons.indices;
+    if (!uploadMeshIndices(packed, outPrimitive.indexBuffer, outPrimitive.indexType)) {
         for (auto& buffer : outPrimitive.vertexBuffers) {
             detail::destroyGpuBuffer(deviceContext, buffer);
         }
@@ -195,8 +202,8 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
     for (const auto& primitiveData : upload.resource.meshData->primitives) {
         GpuMeshPrimitive gpuPrimitive{};
         const auto materialIndex = static_cast<std::size_t>(primitiveData.materialIndex);
-        const bool opaque = materialIndex >= asset.materials.size() || asset.materials[materialIndex].alphaMode == "OPAQUE";
-        if (!uploadMeshPrimitive(primitiveData, upload.resource.usage, opaque, gpuPrimitive)) {
+        const auto* material = materialIndex < asset.materials.size() ? &asset.materials[materialIndex] : nullptr;
+        if (!uploadMeshPrimitive(primitiveData, upload.resource.usage, material, gpuPrimitive)) {
             GpuMeshStore::destroyGpuMeshAsset(asset);
             return failPendingUpload();
         }
@@ -204,6 +211,7 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
         asset.indexCount += primitiveData.indices.size();
         asset.hasSpatialIndexRanges |= !gpuPrimitive.spatialIndexRanges.empty();
         asset.hasIndexLods |= gpuPrimitive.sharedIndexLods && gpuPrimitive.sharedIndexLods->counts[0] != 0;
+        asset.hasRibbonLods |= gpuPrimitive.ribbonLods[0].indexCount != 0;
         asset.primitives.push_back(std::move(gpuPrimitive));
     }
 
