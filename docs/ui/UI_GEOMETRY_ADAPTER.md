@@ -54,8 +54,7 @@ To reproduce, build the probe with SDL3, Vulkan and the UI shaders enabled.
 For the before frame, build the `062b9e6` engine with
 `tests/studio_swapchain_probe.cpp` from `45d9860`. The baseline exits 2
 at the first extent. The fixed probe completes after 18 submitted frames.
-On the shared Windows workstation, run the probe through the private-desktop
-runner described in AGENTS.md. On Linux, run from a native build as follows.
+The Windows probe used the private-desktop runner. The Linux probe uses a native build.
 
 ```sh
 cmake --build build/linux-clang-debug --target novacore_studio_swapchain_probe

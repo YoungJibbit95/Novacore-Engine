@@ -65,9 +65,9 @@ This is the intended contract: camera and UI presentation do not determine autho
 | [tests](https://github.com/YoungJibbit95/Novacore-Engine/tree/main/tests) | Regression and contract coverage |
 
 > [!NOTE]
-> The older architecture and renderer documents contain design targets. Current modular rules prohibit introducing a new render graph and discourage broad rewrites. Inspect actual headers and implementation before depending on a planned subsystem.
+> The older architecture and renderer documents contain design targets.
 
-**Contracts:** [Modular architecture](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/architecture/MODULAR_ARCHITECTURE.md) · [Repository ownership](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/00_REPOSITORY_ARCHITECTURE.md) · [Engine architecture design](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/01_ENGINE_ARCHITECTURE.md) · [Working rules](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/AGENTS.md).
+**Contracts:** [Modular architecture](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/architecture/MODULAR_ARCHITECTURE.md) · [Repository ownership](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/00_REPOSITORY_ARCHITECTURE.md) · [Engine architecture design](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/01_ENGINE_ARCHITECTURE.md).
 
 ---
 

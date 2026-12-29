@@ -64,7 +64,7 @@ Current foundations include GPU mesh resources, world and first-person layers, s
 | Resize/device issues | Swapchain lifecycle, framebuffer extent and validation output |
 | Frame-time regression | Reproduce same scene, resolution, profile, hardware and revision; separate CPU and GPU timing |
 
-Use [Validation](./Validation.md) for the evidence standard. The [renderer design notes](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/02_RENDERER_VULKAN.md) include historical render-graph and descriptor ambitions; they are **not** a promise that those systems exist or permission to introduce a new render graph.
+Use [Validation](./Validation.md) for the evidence standard. The [renderer design notes](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/02_RENDERER_VULKAN.md) include historical render-graph and descriptor ambitions; they are **not** a promise that those systems exist.
 
 The long-term visual direction includes richer materials, lighting, shadows and post-processing with measured performance. Implement incrementally under [the modular architecture rules](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/architecture/MODULAR_ARCHITECTURE.md).
 

@@ -72,7 +72,7 @@ cmake --build --preset windows-msvc-debug --target novacore_world_editor
 .\build\windows-msvc-debug\Debug\novacore_world_editor.exe --save-as .\my-room.world.json
 ```
 
-For an existing example, use `--map tools/world_editor/examples/room.world.json` plus an explicit new `--save-as` path. Use an isolated worktree/build if editing while other agents work. The [editor guide](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tools/world_editor/README.md) describes candidate branch pairing and acceptance.
+For an existing example, use `--map tools/world_editor/examples/room.world.json` plus an explicit new `--save-as` path. The [editor guide](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/tools/world_editor/README.md) describes candidate branch pairing and acceptance.
 
 ## First map workflow
 
