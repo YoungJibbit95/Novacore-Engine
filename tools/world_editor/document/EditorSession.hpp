@@ -2,6 +2,9 @@
 
 #include "novacore/world/WorldDocument.hpp"
 #include "document/TransformEdit.hpp"
+#include "document/BodyLinks.hpp"
+#include "document/Authoring.hpp"
+#include <span>
 #include "document/Selection.hpp"
 #include "construction/WallTool.hpp"
 #include <cstddef>
@@ -53,7 +56,16 @@ struct EditorSession {
     std::string status = "READY - GREYBOX CANDIDATE";
     std::filesystem::path source, output, game;
     std::optional<std::string> projectMapSource;
+    BodyLinks bodyLinks;
+    [[nodiscard]] const BodyLinks* projectLinks() const {
+        return !projectMapSource&&bodyLinks.world==doc.id?&bodyLinks:nullptr;
+    }
     FileRequest request=FileRequest::None;
+    // Transient launch diagnostics never participate in map edits or history.
+    struct Playtest {
+        std::string error;
+        bool checking=false,retry=false;
+    } playtest;
     std::size_t firstRow = 0;
     unsigned nextId = 1;
     bool dirty = false;
@@ -75,6 +87,18 @@ struct EditorSession {
     void select(std::string id,SelectionMode mode=SelectionMode::Replace);
     // Exact geometry IDs, independent of catalog availability and surface variants.
     bool selectMeshInstances(std::string_view assetId);
+    bool selectGeometry(std::span<const std::size_t> rows,bool extend,bool includeLinked=false);
+    [[nodiscard]] std::size_t objectLimit() const {
+        return projectMapSource?world::kWorldObjectLimit:authoredObjectLimit;
+    }
+    [[nodiscard]] std::size_t room() const {
+        return objectLimit()-std::min(doc.objects.size(),objectLimit());
+    }
+    [[nodiscard]] bool outline(const std::string& id) const {
+        const auto rank=selectionRank(id);
+        return rank&&(rank<=outlineLimit||id==selected);
+    }
+    static constexpr std::size_t outlineLimit=128;
     [[nodiscard]] const SelectionOrder& selectionOrder() const { return order_; }
     [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }
     // One-based insertion order, zero for objects outside the selection.
@@ -113,6 +137,7 @@ struct EditorSession {
     bool openProjectMap(const struct ProjectMapEntry& entry,bool discardChanges=false);
     bool save();
     void reload();
+    [[nodiscard]] std::string_view savedMapBytes() const;
 
 private:
     friend bool openPassage(EditorSession&,Passage);
@@ -121,6 +146,8 @@ private:
     std::unordered_map<std::string,std::size_t> ranks_;
     // Separate from the original project projection, which owns native object IDs.
     std::shared_ptr<const struct MapBinding> savedMap_;
+    std::size_t activeIndex_{};
+    friend struct Arrangement;
     void restoreSelection(const SelectionOrder& order);
     void commitOrdered(std::vector<ObjectDelta> changes,SelectionOrder after,std::string message,unsigned version);
     [[nodiscard]] std::vector<ObjectDelta> translationTargets();

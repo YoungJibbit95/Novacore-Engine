@@ -1,16 +1,31 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
+// Two independent QA axes. The shipping build keeps the original resolve.
+#ifndef NOVACORE_HISTORY_LAYER_SUPPORT
+#define NOVACORE_HISTORY_LAYER_SUPPORT 0
+#endif
+#ifndef NOVACORE_HISTORY_LIGHT_BOUNDS
+#define NOVACORE_HISTORY_LIGHT_BOUNDS 0
+#endif
+
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D hdrScene;
 layout(binding = 1) uniform sampler2D worldDepth;
 layout(binding = 2) uniform sampler2D previousScene;
 layout(rgba16f, binding = 3) uniform writeonly image2D nextScene;
+#ifdef NOVACORE_HISTORY_DEBUG
+layout(constant_id = 0) const int historyView = 0;
+layout(rgba16f, binding = 4) uniform writeonly image2D historyDiagnostic;
+#endif
 layout(push_constant) uniform Reprojection {
     mat4 previousClipFromView;
     vec4 projection; // horizontal and vertical view slopes, near, far
-    vec4 sampling;   // jitter in UV, history weight or zero, sample phase
-    vec4 lighting;   // reflection, diffuse bounce, stationary projection
+    vec4 sampling;   // jitter in UV, history weight or zero, phase (+8 for native reconstruction)
+    vec4 lighting;   // reflection, diffuse bounce, stationary projection, stable filter (0 = control)
+#ifdef NOVACORE_LOCAL_MIST
+    vec4 mistLight;  // linear solar RGB, bank elevation in world metres
+#endif
 } frame;
 
 float viewDepth(float raw) {
@@ -38,11 +53,48 @@ vec3 normalFromDepth(vec2 uv, vec2 texel, vec3 center) {
 
 #include "reflections.glsl"
 #include "indirect.glsl"
+#if defined(NOVACORE_LOCAL_MIST) || defined(NOVACORE_HISTORY_CONTACT)
+#include "history_sun.glsl"
+#endif
+#ifdef NOVACORE_HISTORY_CONTACT
+#include "../../lighting/contact_solar.glsl"
+#include "contact_work.glsl"
+#include "contact_trace.glsl"
+#include "contact_stability.glsl"
+layout(constant_id = 1) const int contactLevel = 1;
+float contactAttenuation = 0.0;
+float contactShare = 0.0;
+#ifdef NOVACORE_HISTORY_RAY_QUERY
+layout(set = 2, binding = 0) uniform sampler2D filtered;
+layout(constant_id = 2) const int rayDebug = 0;
+vec2 rayVisibility(ivec2 pixel) {
+    // See ray_contact_filter.comp. Read the packed half pair without interpolation.
+    uint payload = floatBitsToUint(texelFetch(filtered, pixel, 0).r);
+    return unpackHalf2x16(payload) - vec2(0.0, 1.0);
+}
+#endif
+#endif
 #include "reprojection.glsl"
+#ifdef NOVACORE_LOCAL_MIST
+#include "local_mist.glsl"
+#endif
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 extent = textureSize(hdrScene, 0);
+#ifdef NOVACORE_HISTORY_RAY_QUERY
+    // Uniform specialization before any mist workgroup barrier. Zero depth
+    // prevents a debug frame from becoming a subsequent radiance sample.
+    if (rayDebug == 1) {
+        if (all(lessThan(pixel, extent)))
+            imageStore(nextScene, pixel, vec4(vec3(rayVisibility(pixel).x), 0.0));
+        return;
+    }
+#endif
+#ifdef NOVACORE_LOCAL_MIST
+    // Edge lanes participate in the workgroup barrier even outside the image.
+    buildMist(extent);
+#endif
     if (any(greaterThanEqual(pixel, extent))) return;
     vec2 texel = 1.0 / vec2(extent);
     vec2 uv = (vec2(pixel) + 0.5) * texel;
@@ -50,23 +102,92 @@ void main() {
     float raw = texelFetch(worldDepth, pixel, 0).r;
     float z = viewDepth(raw);
     vec3 result = source.rgb;
+#ifdef NOVACORE_HISTORY_CONTACT
+    vec2 receiver = contactDecode(source.a);
+    source.a = receiver.x;
+    contactShare = receiver.y;
+#endif
     bool reusable = raw < 1.0 && source.a >= 0.0;
-    if (reusable) {
-        vec3 p = viewPosition(uv, z);
-        if (z < 65.0 && (frame.lighting.x > 0.0 || frame.lighting.y > 0.0)) {
-            vec3 normal = normalFromDepth(uv, texel, p);
-            if (frame.lighting.y > 0.0)
-                result += frame.lighting.y * diffuseBounce(uv, texel, p, normal, source.rgb);
-            if (frame.lighting.x > 0.0)
-                result += frame.lighting.x * localReflection(uv, texel, p, normal, source.a, source.rgb);
+    // The alpha tag never enters lighting or history depth. A negative
+    // value still means no usable previous pose, including at a sky pixel.
+    float tag = source.a < 0.0 ? -1.0 : float(int(source.a * 0.5));
+    float roughness = source.a - tag * 2.0;
+    historyClass = frame.lighting.w > 0.0 ? tag : 0.0;
+#ifdef NOVACORE_HISTORY_DEBUG
+    historyMotion = vec2(0.0);
+    historyReject = source.a < 0.0 ? 5 : (frame.sampling.z <= 0.0 ? 1 : 2);
+    historyDepthSplit = false;
+    historyWeight = 0.0;
+#endif
+    vec3 p = viewPosition(uv, z);
+#ifdef NOVACORE_HISTORY_CONTACT
+    if (reusable && contactShare > 0.0) {
+        // Same shadow receiver, sun and projection as the opaque draw.
+        // The two ray slopes include aspect/FOV. Z is already a unit axis.
+        vec3 sun = vec3(dot(mist.sun.xyz, mist.rightRay.xyz) / frame.projection.x,
+                        dot(mist.sun.xyz, mist.downRay.xyz) / frame.projection.y,
+                        dot(mist.sun.xyz, mist.forwardRay.xyz));
+        vec2 work = contactWork(pixel, extent, p, sun, contactShare, contactLevel, mist.sun.y);
+#ifdef NOVACORE_HISTORY_RAY_QUERY
+        // A ray miss can still hide a masked leaf or an omitted instance.
+        // Skip the screen-space march only at full ray coverage.
+        float rayBlocked = 1.0 - rayVisibility(pixel).y;
+        if (rayBlocked >= 1.0) work.y = 0.0;
+#endif
+        if (work.y > 0.0) {
+            float blocked = contactTrace(pixel, extent, p, sun, work.x, contactLevel);
+            contactAttenuation = contactResponse(blocked, contactShare, work.y, contactLevel);
+#if !defined(NOVACORE_HISTORY_RAY_QUERY)
+            result -= source.rgb * contactAttenuation;
+#endif
         }
-        if (frame.sampling.z > 0.0 && frame.lighting.z == 0.0)
-            result = resolveHistory(pixel, uv, texel, p, result);
+#ifdef NOVACORE_HISTORY_RAY_QUERY
+        // Keep the stronger contact, never subtract the same sunlight twice.
+        contactAttenuation = max(contactAttenuation, contactResponse(rayBlocked, contactShare, 1.0, contactLevel));
+        result -= source.rgb * contactAttenuation;
+#endif
+    }
+#endif
+    if (reusable && z < 65.0 && (frame.lighting.x > 0.0 || frame.lighting.y > 0.0)) {
+        vec3 normal = normalFromDepth(uv, texel, p);
+        if (frame.lighting.y > 0.0)
+            result += frame.lighting.y * diffuseBounce(uv, texel, p, normal, source.rgb);
+        if (frame.lighting.x > 0.0)
+            result += frame.lighting.x * localReflection(uv, texel, p, normal, roughness, source.rgb);
+    }
+#ifdef NOVACORE_LOCAL_MIST
+    // Apply extinction to all linear lighting, including screen-space light.
+    // Deforming meshes receive mist at their own depth but never reuse history.
+    currentMist = mistAtReceiver(length(p));
+    result = historySurface(result);
+#endif
+    if (reusable && frame.sampling.z > 0.0 && frame.lighting.z == 0.0) {
+#if NOVACORE_HISTORY_LIGHT_BOUNDS
+        result = resolveHistory(pixel, uv, texel, p, result, historySurface(source.rgb));
+#else
+        result = resolveHistory(pixel, uv, texel, p, result);
+#endif
     }
     bool sky = raw >= 1.0 && source.a >= 0.0;
     // A sky sample may cover the same pixel as foliage when jitter changes.
     // It must never pass the positive-depth match while the camera moves.
     float storedDepth = sky ? -1.0 : (reusable && z < 65000.0 ? z : 0.0);
+#if NOVACORE_HISTORY_LIGHT_BOUNDS
+    if (frame.lighting.z > 0.0 && storedDepth != 0.0)
+        result = resolveStationary(pixel, result, storedDepth, historySurface(source.rgb));
+#else
     if (frame.lighting.z > 0.0 && storedDepth != 0.0) result = resolveStationary(pixel, result, storedDepth);
+#endif
     imageStore(nextScene, pixel, vec4(clamp(result, 0.0, 65000.0), storedDepth));
+#ifdef NOVACORE_HISTORY_DEBUG
+#ifdef NOVACORE_HISTORY_POSE
+    // The following equal-depth mesh resolve consumes actual linear color,
+    // then replaces only those pixels with its own diagnostic. Never supply
+    // a false-color diagnostic as a new pose-history sample.
+    vec3 display = tag < 0.0 ? result : historyDisplay(tag, sky);
+    imageStore(historyDiagnostic, pixel, vec4(display, tag < 0.0 ? 0.0 : 1.0));
+#else
+    imageStore(historyDiagnostic, pixel, vec4(historyDisplay(tag, sky), 1.0));
+#endif
+#endif
 }

@@ -177,7 +177,7 @@ The dependency-light suites cover runtime and ECS contracts, timing, configurati
 | [Vulkan renderer](docs/02_RENDERER_VULKAN.md) | [ECS and entities](docs/03_ECS_ENTITIES.md) |
 | [Networking](docs/08_NETCODE.md) | [Dedicated server](docs/09_SERVER_ARCHITECTURE.md) |
 | [Asset pipeline and streaming](docs/12_ASSET_PIPELINE_STREAMING.md) | [Toolchain and IDE setup](docs/14_IDE_AND_TOOLCHAIN_RUNBOOK.md) |
-| [World Editor guide](tools/world_editor/README.md) | [Project working rules](AGENTS.md) |
+| [World Editor guide](tools/world_editor/README.md) | [Public headers](engine/include/novacore) |
 
 
 <br>

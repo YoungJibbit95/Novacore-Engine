@@ -1,6 +1,8 @@
 #include "../engine/src/render/lighting/DirectionalShadowMath.hpp"
+#include "../engine/src/render/visibility/ShadowReceiverFootprint.hpp"
 #include "../engine/src/render/visibility/ShadowReceiverVolume.hpp"
 #include "../engine/src/render/visibility/SpatialIndexRanges.hpp"
+#include "../engine/src/render/vulkan/passes/mesh/MeshDrawMath.hpp"
 #include "../engine/src/render/vulkan/passes/shadows/ShadowCasterBindings.hpp"
 
 #include <algorithm>
@@ -408,6 +410,7 @@ void testSweptShadowReceivers() {
                          basis.forward * -1, basis.right, basis.up}) {
             const auto light = *detail::directionalShadowCamera(eye.position, sun, 35, resolution);
             const detail::ShadowReceiverVolume volume(eye, width, 1080, light);
+            const detail::ShadowReceiverFootprint footprint(eye, width, 1080, light);
             for (float x : {-1.0F, 0.0F, 1.0F}) for (float y : {-1.0F, 0.0F, 1.0F}) {
                 const auto ray = detail::normalizedRenderDirection(basis.forward +
                     basis.right * (x * scale.horizontalRayScale) + basis.up * (y * scale.verticalRayScale));
@@ -416,6 +419,165 @@ void testSweptShadowReceivers() {
                     const auto tap = (light.right * x + light.up * y) * (2 * light.texelWorldSize);
                     expect(volume.intersects({caster + tap, {}, true}),
                            "keep filtered offscreen casters along every corner and fog ray");
+                    expect(footprint.classifyPivot({{}, {}, true}, caster + tap, {1, 1, 1}) !=
+                               detail::ShadowReceiverFootprint::Decision::Reject &&
+                           footprint.intersects(light.viewProjection, {caster + tap, {}, true}),
+                           "both disk tests retain offscreen and filtered fog witnesses");
+                }
+            }
+        }
+    }
+}
+
+void testReceiverFootprintCorners() {
+    using Footprint = detail::ShadowReceiverFootprint;
+    using Decision = Footprint::Decision;
+    render::RenderCamera3D eye{};
+    eye.enabled = true;
+    eye.position = {0.016F, 1.7F, -8.016F};
+    const auto light = *detail::directionalShadowCamera(eye.position, {0, 1, 0}, 35, 2048);
+    const detail::ShadowReceiverVolume cone(eye, 1920, 1080, light);
+    const Footprint footprint(eye, 1920, 1080, light);
+    const Vec3 unit{1, 1, 1};
+    // A small shrub in a front corner passes both the old square and the
+    // extruded viewing cone. No receiver or fog sample can see its shadow.
+    const detail::CameraBounds shrub{{0, 0.47F, 0}, {0.694F, 0.47F, 0.691F}, true};
+    const auto pivot = eye.position + Vec3{28, 0, 28};
+    const auto model = detail::mesh_draw::translation(pivot);
+    const auto clip = detail::multiply(light.viewProjection, model);
+    expect(detail::shadowCasterBoxVisible(clip, shrub.center, shrub.extent) &&
+           cone.intersects(detail::worldCameraBounds(shrub, model)), "corner survives old caster tests");
+    expect(footprint.classifyPivot(shrub, pivot, unit) == Decision::Reject &&
+           !footprint.intersects(clip, shrub), "corner can be removed before its model matrix");
+
+    const detail::CameraBounds pole{{}, {0.1F, 16, 0.1F}, true};
+    expect(footprint.classifyPivot(pole, pivot, unit) == Decision::Refine &&
+           !footprint.intersects(clip, pole), "light-axis height needs interval refinement");
+    const detail::CameraBounds wide{{}, {9, 0.1F, 0.1F}, true};
+    expect(footprint.classifyPivot(wide, pivot, unit) == Decision::Refine && footprint.intersects(clip, wide),
+           "edge of wide caster reaches the disk despite its pivot");
+    const detail::CameraBounds enclosing{{}, {9, 16, 1}, true};
+    expect(footprint.intersects(clip, enclosing) && footprint.intersects(clip, wide) &&
+           !footprint.intersects(clip, pole), "only the disjoint child may be dropped");
+    const auto remote = eye.position + light.towardSun * 59.0F;
+    expect(footprint.classifyPivot(shrub, remote, unit) == Decision::Keep &&
+           footprint.intersects(light.viewProjection, {remote, {}, true}),
+           "casters farther than the receiver distance along the sun ray remain");
+
+    const auto failOpen = [&](const Footprint& candidate) {
+        return candidate.classifyPivot(shrub, pivot, unit) == Decision::Keep && candidate.intersects(clip, shrub);
+    };
+    expect(failOpen(Footprint(eye, 0, 1080, light)), "zero width bypasses the disk");
+    auto invalidEye = eye;
+    invalidEye.enabled = false;
+    expect(failOpen(Footprint(invalidEye, 1920, 1080, light)), "disabled camera bypasses the disk");
+    invalidEye = eye;
+    invalidEye.yawDegrees = std::numeric_limits<float>::quiet_NaN();
+    expect(failOpen(Footprint(invalidEye, 1920, 1080, light)), "invalid camera bypasses the disk");
+    auto invalidLight = light;
+    invalidLight.texelWorldSize = 0;
+    expect(failOpen(Footprint(eye, 1920, 1080, invalidLight)), "missing texel size bypasses the disk");
+    auto broken = shrub;
+    broken.valid = false;
+    expect(footprint.classifyPivot(broken, pivot, unit) == Decision::Keep && footprint.intersects(clip, broken),
+           "uncertified bounds cannot remove an instance");
+    broken.valid = true;
+    for (float extent : {-1.0F, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        broken.extent.y = extent;
+        expect(footprint.classifyPivot(broken, pivot, unit) == Decision::Keep && footprint.intersects(clip, broken),
+               "malformed extents fail open");
+    }
+    auto invalidClip = clip;
+    invalidClip.at(0, 0) = std::numeric_limits<float>::quiet_NaN();
+    expect(footprint.intersects(invalidClip, shrub), "nonfinite projection fails open");
+}
+
+void testObliqueCanopyFootprint() {
+    // Frozen approach pose and four observed placements. Full-detail source
+    // counts only, independent of residency, actual shadow LOD and MDI.
+    // Keep this numerical fixture independent of any game or asset loader.
+    render::RenderCamera3D eye{};
+    eye.enabled = true;
+    eye.position = {-55.71328F, 1.65F, -42.5F};
+    eye.yawDegrees = -50.24206F;
+    eye.pitchDegrees = -3.0F;
+    eye.verticalFovDegrees = 74.0F;
+    eye.farPlane = 240.0F;
+    const auto light = *detail::directionalShadowCamera(eye.position, {-0.87F, 0.54F, -0.46F}, 35, 2048);
+    const detail::ShadowReceiverVolume cone(eye, 1920, 1080, light);
+    const detail::ShadowReceiverFootprint footprint(eye, 1920, 1080, light);
+    const auto a = detail::cameraBounds(detail::MeshBounds{
+        {-0.693667F, 0, -0.690700F}, {0.693667F, 0.939388F, 0.690700F}, true});
+    const auto b = detail::cameraBounds(detail::MeshBounds{
+        {-0.558885F, 0, -0.553025F}, {0.556226F, 1.090101F, 0.563974F}, true});
+    struct Placement {
+        Vec3 position;
+        float yaw, scale;
+        detail::CameraBounds local;
+        unsigned indices;
+        bool reject;
+    };
+    const std::array<Placement, 4> placements{{
+        {{-120.0F, 0.01F, -48.0F}, 68, 0.94F, a, 41400, true},
+        {{-123.81F, 0.009F, -40.91F}, 176, 0.55F, b, 56604, true},
+        {{-121.79F, 0.009F, -41.55F}, 131, 1.25F, a, 41400, true},
+        {{-102.88F, 0.009F, -41.18F}, -137, 0.97F, a, 41400, false},
+    }};
+    unsigned before = 0, after = 0;
+    for (const auto& p : placements) {
+        render::RenderMesh3D mesh{};
+        mesh.position = p.position;
+        mesh.scale = {p.scale, p.scale, p.scale};
+        mesh.yawDegrees = p.yaw;
+        const auto model = detail::mesh_draw::modelMatrixForMesh(mesh);
+        const auto clip = detail::multiply(light.viewProjection, model);
+        if (detail::shadowCasterBoxVisible(clip, p.local.center, p.local.extent) &&
+            cone.intersects(detail::worldCameraBounds(p.local, model))) before += p.indices;
+        const auto decision = footprint.classifyPivot(p.local, mesh.position, mesh.scale);
+        const bool rejected = decision == detail::ShadowReceiverFootprint::Decision::Reject;
+        expect(rejected == p.reject && footprint.intersects(clip, p.local) == !p.reject,
+               "pivot rejection agrees with projected intervals at the oblique corner");
+        if (!rejected) after += p.indices;
+    }
+    expect(before == 180804 && after == 41400, "remove only three unreachable full-detail canopy candidates");
+}
+
+void testReceiverFootprintWitnesses() {
+    // Place a known point of a local box exactly on a possible PCF ray. The
+    // pivot can be outside the map. The receiver is constructed independently
+    // of the bound tests, including at the unsnapped edge of the disk.
+    using Footprint = detail::ShadowReceiverFootprint;
+    const detail::CameraBounds bounds{{3, -1, 2}, {1, 2, 0.5F}, true};
+    render::RenderCamera3D eye{};
+    eye.enabled = true;
+    eye.rollDegrees = 29;
+    for (auto position : {Vec3{11.17F, 1.71F, -89.59F}, Vec3{-14512.43F, 301.25F, 10043.51F}}) {
+        eye.position = position;
+        for (auto sun : {Vec3{0, 1, 0}, Vec3{1, 0, 0}, Vec3{-0.83F, 0.36F, 0.2F}}) {
+            for (auto resolution : {256U, 512U, 1024U, 2048U}) {
+                for (float distance : {1.0F, 35.0F, 150.0F}) {
+                    const auto light = *detail::directionalShadowCamera(position, sun, distance, resolution);
+                    const Footprint footprint(eye, 1920, 1080, light);
+                    for (float sign : {-1.0F, 1.0F}) {
+                        const auto radial = light.right * (0.6F * sign) + light.up * 0.8F;
+                        const auto tap = (light.right * sign + light.up) * (2.0F * light.texelWorldSize);
+                        const auto target = position + radial * distance + light.towardSun * (1.8F * distance) + tap;
+                        for (auto point : {bounds.center, bounds.center + bounds.extent, bounds.center - bounds.extent}) {
+                            render::RenderMesh3D mesh{};
+                            mesh.position = {};
+                            mesh.yawDegrees = 127.0F;
+                            mesh.pitchDegrees = sign * 27.0F;
+                            mesh.rollDegrees = -16.0F;
+                            mesh.scale = {-3.5F, 0.75F, sign * 1.4F};
+                            const auto linear = detail::mesh_draw::modelMatrixForMesh(mesh);
+                            mesh.position = target - detail::transformAffinePoint(linear, point);
+                            const auto clip = detail::multiply(light.viewProjection,
+                                                               detail::mesh_draw::modelMatrixForMesh(mesh));
+                            expect(footprint.classifyPivot(bounds, mesh.position, mesh.scale) !=
+                                       Footprint::Decision::Reject && footprint.intersects(clip, bounds),
+                                   "off-centre, rotated and mirrored boxes preserve every constructed witness");
+                        }
+                    }
                 }
             }
         }
@@ -471,6 +633,9 @@ int main() {
     testInstanceBoundsAndIndependentOcclusion();
     testDirectionalCasterIndexRanges();
     testSweptShadowReceivers();
+    testReceiverFootprintCorners();
+    testObliqueCanopyFootprint();
+    testReceiverFootprintWitnesses();
     testShadowCasterPipelineBindings();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

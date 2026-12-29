@@ -1,4 +1,5 @@
 #pragma once
+#include "MeshYawCache.hpp"
 #include "../../../camera/CameraMath.hpp"
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 #include "MeshLodHistory.hpp"
@@ -6,6 +7,7 @@
 #include "../../resources/mesh/GpuMeshResources.hpp"
 #include <vulkan/vulkan.h>
 #endif
+#include <array>
 #include <cmath>
 
 namespace novacore::render::detail::mesh_draw {
@@ -73,7 +75,7 @@ namespace novacore::render::detail::mesh_draw {
         multiply(rotationX(mesh.pitchDegrees), rotationZ(mesh.rollDegrees)));
 }
 
-[[nodiscard]] inline Mat4 modelMatrixForMesh(const RenderMesh3D& mesh) {
+[[nodiscard]] inline Mat4 modelMatrixForMesh(const RenderMesh3D& mesh, MeshYawCache<2>* headings = nullptr) {
     // Both mesh passes validate rotation and scale before calling. For upright
     // geometry each TRS matrix element has at most one nonzero product.
     if (mesh.pitchDegrees == 0.0F && mesh.rollDegrees == 0.0F && finiteVec3(mesh.position)) {
@@ -82,8 +84,11 @@ namespace novacore::render::detail::mesh_draw {
             result.at(0, 0) = mesh.scale.x;
             result.at(2, 2) = mesh.scale.z;
         } else {
-            const float yaw = renderDegreesToRadians(mesh.yawDegrees);
-            const float s = std::sin(yaw), c = std::cos(yaw);
+            const auto rotation = [&] {
+                const float yaw = renderDegreesToRadians(mesh.yawDegrees);
+                return std::array{std::sin(yaw), std::cos(yaw)};
+            };
+            const auto [s, c] = headings ? headings->resolve(mesh.yawDegrees, rotation) : rotation();
             // Preserve multiply()'s positive zero after a product underflows,
             // including on targets that contract multiply-add operations.
             const auto canonicalZero = [](float value) { return value == 0.0F ? 0.0F : value; };

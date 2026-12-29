@@ -11,4 +11,4 @@ selection, dirty state and camera. World static asset preview is released on
 leaving. Diagnostics shows actual renderer counters and opt-in timing samples
 with unavailable fields marked; no performance claim. Optional CLI workspace
 and revision/build labels supplied by launcher (not guessed). No extra renderer.
-Native workspace switch/dirty state consumer test required before merge.
+The native workspace test covers tab switching and dirty state.

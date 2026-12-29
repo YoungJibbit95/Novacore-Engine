@@ -5,6 +5,7 @@
 #include "novacore/assets/StaticWorldMesh.hpp"
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace novacore::platform { class InputSnapshot; }
 namespace novacore::editor {
@@ -26,6 +27,7 @@ struct CameraMemory {
     bool back(render::RenderCamera3D& camera);
 };
 [[nodiscard]] render::RenderCamera3D initialCamera();
+[[nodiscard]] std::optional<render::RenderCamera3D> parseStudioView(std::span<const char* const> values);
 [[nodiscard]] const world::WorldObject* playerStart(const world::WorldDocument& document);
 [[nodiscard]] bool framePlayerStart(render::RenderCamera3D& camera,const world::WorldDocument& document);
 void moveCamera(render::RenderCamera3D& camera,const EditorKeymap& bindings,

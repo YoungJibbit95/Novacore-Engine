@@ -1,4 +1,5 @@
 #include "document/EditorSession.hpp"
+#include "document/CollisionTransform.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -64,15 +65,28 @@ void EditorSession::beginGizmoDrag(const GizmoConstraint& c,float mx,float my) {
         !std::isfinite(mx)||!std::isfinite(my)||!std::isfinite(c.increment)||c.increment<0||
         !std::isfinite(c.units)||c.units<=0||!finite(c.direction)||!finite(c.secondDirection)||
         !finite(c.radial)) return;
-    if (c.mode==GizmoMode::Rotate&&(c.axis>=3||!std::holds_alternative<world::WorldMeshInstance>(current->data))) return;
+    const bool turnGroup=c.mode==GizmoMode::Rotate&&order_.size()>1&&!projectMapSource;
+    if (turnGroup) {
+        if (c.axis!=1||c.local) return;
+    } else if (c.mode==GizmoMode::Rotate&&(c.axis>=3||!std::holds_alternative<world::WorldMeshInstance>(current->data))) return;
     if (c.mode==GizmoMode::Scale&&!std::holds_alternative<world::WorldMeshInstance>(current->data)&&
         !std::holds_alternative<world::WorldBox>(current->data)) return;
     if (c.mode==GizmoMode::Translate&&c.axis>=3) return;
     numericRow.reset();
     AxisDrag gesture{*current,c,mx,my,{}};
-    if (c.mode==GizmoMode::Translate && order_.size()>1) {
+    if (c.mode==GizmoMode::Scale) gesture.group=group::modelParts(*this,*current);
+    else if (order_.size()==1&&!group::modelParts(*this,*current).empty()) {
+        status="Reselect the model with its collision."; return;
+    }
+    if (turnGroup||(c.mode==GizmoMode::Translate && order_.size()>1)) {
         gesture.group=translationTargets();
         if (gesture.group.empty()) return;
+        if (turnGroup) for (const auto& member:gesture.group) {
+            if (!groupGeometry(*member.before)) {
+                status="Use Select hits to exclude markers and references"; return;
+            }
+            if (std::holds_alternative<world::WorldBox>(member.before->data)) gesture.constraint.increment=90.F;
+        }
     }
     drag=std::move(gesture);
 }
@@ -92,6 +106,23 @@ void EditorSession::updateDrag(float mx,float my) {
         const float det=c.dx*c.dy2-c.dy*c.dx2;
         if (std::abs(det)<1) return;
         a=(x*c.dy2-y*c.dx2)/det; b=(c.dx*y-c.dy*x)/det;
+    }
+    if (c.mode==GizmoMode::Scale&&!drag->group.empty()) {
+        const float factor=1+quantize(a,c.increment);
+        if (!std::isfinite(factor)||factor<=0) { status="INVALID POSITIVE SCALE"; return; }
+        auto scale=std::get<world::WorldMeshInstance>(d.original.data).scale;
+        if (c.axis==0||c.axis==3) scale.x*=factor;
+        if (c.axis==1||c.axis==3) scale.y*=factor;
+        if (c.axis==2||c.axis==3) scale.z*=factor;
+        if (!group::resizeModel(*this,drag->group,scale)) {
+            auto error=std::move(status);
+            finishDrag(true);
+            status=std::move(error);
+            return;
+        }
+        for (const auto& delta:drag->group) doc.objects[delta.index]=*delta.after;
+        status="RESIZE MODEL AND COLLISION / ESC TO CANCEL";
+        return;
     }
     if (!drag->group.empty()) {
         const auto offset=c.direction*quantize(a*c.units,c.increment)+
@@ -124,6 +155,22 @@ void EditorSession::updateRotationDrag(float degrees) {
     if (!drag||drag->constraint.mode!=GizmoMode::Rotate||!std::isfinite(degrees)) return;
     auto* current=object();
     if (!current||current->id!=drag->original.id) return;
+    if (!drag->group.empty()) {
+        const auto angle=quantize(degrees,drag->constraint.increment);
+        for (auto& delta:drag->group) {
+            *delta.after=*delta.before;
+            group::turn(*delta.after,drag->original.position,angle);
+            if (!valid(*delta.after)) {
+                auto error=std::move(status);
+                finishDrag(true);
+                status=std::move(error);
+                return;
+            }
+        }
+        for (const auto& delta:drag->group) doc.objects[delta.index]=*delta.after;
+        status="ROTATE SELECTION / RELEASE TO APPLY / ESC TO CANCEL";
+        return;
+    }
     auto candidate=drag->original;
     auto& mesh=std::get<world::WorldMeshInstance>(candidate.data);
     mesh.rotationDegrees=rotatedEuler(mesh.rotationDegrees,drag->constraint.axis,
@@ -133,8 +180,20 @@ void EditorSession::updateRotationDrag(float degrees) {
 void EditorSession::finishDrag(bool cancel) {
     if (!drag) return;
     if (!drag->group.empty()) {
+        const bool rotating=drag->constraint.mode==GizmoMode::Rotate;
+        const bool scaling=drag->constraint.mode==GizmoMode::Scale;
         auto group=std::move(drag->group);
         drag.reset();
+        if (rotating||scaling) {
+            bool changed=false;
+            for (auto& delta:group) {
+                doc.objects[delta.index]=*delta.before;
+                changed|=changedTransform(*delta.before,*delta.after);
+            }
+            if (cancel||!changed) { status=cancel?"TRANSFORM CANCELLED":"TRANSFORM UNCHANGED"; return; }
+            commitChanges(std::move(group),selected,rotating?"SELECTION ROTATED":"MODEL AND COLLISION RESIZED",doc.schemaVersion);
+            return;
+        }
         for (const auto& delta:group) doc.objects[delta.index].position=delta.before->position;
         if (cancel) { status="MOVE CANCELLED"; return; }
         commitTranslation(std::move(group));

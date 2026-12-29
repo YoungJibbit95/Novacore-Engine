@@ -374,10 +374,27 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
         source!=renderer.staticMeshData(sampleFrame.worldMeshes.front().mesh)) return false;
     sample.close();
     if (sample.surfaceSample() || sample.active() || renderer.meshResourceStats().registeredResources) return false;
-    if (!resources.applyTexture(browser,editor,"stone",3)) return false;
+    if (resources.previewTexture(browser,editor,"missing",3)||resources.textureTrial()||
+        resources.previewTexture(browser,editor,"stone",-1)||resources.textureTrial()||
+        !resources.previewTexture(browser,editor,"stone",3)||editor.cursor||editor.dirty) return false;
+    auto submitted=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
+    if (submitted.worldMeshes.size()!=1||submitted.worldBoxes.size()!=1||
+        !resources.surfaceInfo(*editor.object())||submitted.worldMeshes.front().assetId!="stone") return false;
+    const auto stagedBox=submitted.worldMeshes.front().mesh;
+    resources.showTexture(false);
+    if (resources.commitTexture(browser,editor)||editor.cursor||resources.surfaceInfo(*editor.object())||
+        !frameFor(editor,{},Layout{800,600},false,-1,-1,&resources).worldMeshes.empty()) return false;
+    resources.showTexture(true);
+    if (!resources.commitTexture(browser,editor)||resources.textureTrial()||editor.cursor!=1) return false;
     resources.refresh(browser,editor);
     auto preview=frameFor(editor,{},Layout{800,600},false,-1,-1,&resources);
-    if (preview.worldMeshes.size()!=1) return false;
+    if (preview.worldMeshes.size()!=1||preview.worldMeshes.front().mesh!=stagedBox) return false;
+    if (!resources.previewTexture(browser,editor,{},1)||
+        !frameFor(editor,{},Layout{800,600},false,-1,-1,&resources).worldMeshes.empty()) return false;
+    editor.select("box2");
+    if (resources.commitTexture(browser,editor)||resources.textureTrial()||editor.cursor!=1) return false;
+    editor.select("box");
+    resources.refresh(browser,editor);
     const auto surface=resources.surfaceInfo(*editor.object());
     if (!surface || surface->materials!=1 || surface->normalMaps!=1 ||
         surface->roughnessMaps!=1 || surface->occlusionMaps!=1) return false;
@@ -413,12 +430,29 @@ bool surfaceOverrideContract(const std::filesystem::path& root) {
         editor.revision!=unchanged) return false;
     const auto old=frame.worldMeshes[2].mesh;
     const auto revision=editor.revision;
+    if (!resources.previewTexture(browser,editor,"paint",4)||
+        !resources.previewTexture(browser,editor,resources.textureTrial()->textureAssetId,5)||
+        resources.count()!=3||resources.previewReplacement(browser,editor,"model")) return false;
+    submitted={};
+    resources.append(editor,submitted);
+    if (submitted.worldMeshes.size()!=1||submitted.worldMeshes.front().mesh==old||
+        editor.object()->textureTiling!=2||editor.revision!=revision) return false;
+    resources.cancelTexture();
+    resources.refresh(browser,editor);
+    if (!resources.surfacePreview().enabled||resources.count()!=2||renderer.staticMeshData(submitted.worldMeshes.front().mesh)||
+        !resources.previewTexture(browser,editor,"paint",6)||browser.load("surfaces.json",root)||
+        resources.commitTexture(browser,editor)||resources.textureTrial()||editor.revision!=revision) return false;
+    // A catalog reload replaces every handle. Use the refreshed source for the eviction check.
+    frame={};
+    resources.append(editor,frame);
+    if (frame.worldMeshes.size()!=1) return false;
+    const auto reloaded=frame.worldMeshes.front().mesh;
     if (resources.applyTexture(browser,editor,"model",2)||editor.revision!=revision||
         !resources.applyTexture(browser,editor,"paint",3)) return false;
     resources.refresh(browser,editor);
     frame={};
     resources.append(editor,frame);
-    if (frame.worldMeshes.size()!=1||frame.worldMeshes.front().mesh==old||renderer.staticMeshData(old)) return false;
+    if (frame.worldMeshes.size()!=1||frame.worldMeshes.front().mesh==reloaded||renderer.staticMeshData(reloaded)) return false;
     const auto hit=resources.pickMesh(editor.doc,{0,1,-5},{0,0,1},10);
     if (!hit||hit->objectId!="model") return false;
     // Simulate reopening after the cooked texture becomes unavailable.

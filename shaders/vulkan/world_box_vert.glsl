@@ -19,10 +19,12 @@ layout(location = 2) out vec3 v_world_normal;
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
 layout(location = 3) out vec2 v_ambient_diffuse;
 layout(location = 5) flat out float v_receives_shadow;
+layout(location = 6) flat out float v_exclude_caster;
 #else
 layout(location = 5) flat out vec3 v_base_color;
 #endif
 layout(location = 4) flat out vec3 v_to_sun;
+layout(location = 7) flat out uint v_box_flags;
 
 #include "box_geometry.glsl"
 
@@ -30,10 +32,12 @@ void main() {
 #ifdef INSTANCED_BOXES
     vec3 center = instance_center_receiver.xyz;
     vec3 extent = instance_extent.xyz;
+    v_box_flags = uint(instance_extent.w);
     vec4 color = instance_color;
 #else
     vec3 center = pc.center.xyz;
     vec3 extent = pc.half_extents.xyz;
+    v_box_flags = uint(pc.half_extents.w);
     vec4 color = pc.color;
 #endif
     vec3 world_position = center + (k_corners[gl_VertexIndex] * extent);
@@ -53,6 +57,7 @@ void main() {
 #else
     v_receives_shadow = 1.0; // Direct draws select the receiver descriptor per box.
 #endif
+    v_exclude_caster = float(v_box_flags & 1u);
     v_ambient_diffuse = vec2(ambient, diffuse * (1.0 - ambient));
 #else
     v_color = vec4(color.rgb * shade, color.a);

@@ -32,6 +32,7 @@ public:
     [[nodiscard]] std::size_t catalogRevision() const { return revision_; }
     [[nodiscard]] const assets::AssetManifest& manifest() const { return manifest_; }
     [[nodiscard]] const std::filesystem::path& projectRoot() const { return root_; }
+    [[nodiscard]] const std::string& manifestBytes() const { return manifestBytes_; }
     [[nodiscard]] const assets::AssetRecord* find(std::string_view id) const { return manifest_.find(id); }
     [[nodiscard]] const std::vector<assets::AssetRecord>& records() const { return manifest_.records(); }
     [[nodiscard]] const std::vector<std::string>& tags() const { return tags_; }
@@ -51,6 +52,7 @@ public:
     [[nodiscard]] std::optional<std::string> loadCharacterPreview(std::string_view id,assets::GltfMeshData& mesh) const;
 private:
     assets::AssetManifest manifest_;
+    std::string manifestBytes_;
     std::filesystem::path root_;
     CatalogThumbnails thumbnails_;
     AssetCategoryCounts objectCounts_;

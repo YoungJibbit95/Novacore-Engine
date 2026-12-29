@@ -36,6 +36,10 @@ def cpu(work, compiler):
                     ROOT / "engine/src/render/environment/SkyEnvironment.cpp", "-o", exe],
                    check=True, cwd=work)
     subprocess.run([exe], check=True, cwd=work)
+    probe = work / "local_irradiance_shader.exe"
+    subprocess.run([compiler, "-std=c++23", "-O2", "-ffp-contract=off", "-I", ROOT / "engine/include",
+                    ROOT / "tests/fixtures/local_irradiance_shader.cpp", "-o", probe], check=True, cwd=work)
+    subprocess.run([probe], check=True, cwd=work)
 
 
 def shaders(work, destination, reference):

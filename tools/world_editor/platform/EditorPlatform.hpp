@@ -1,5 +1,7 @@
 #pragma once
 #include <string>
+#include <memory>
+#include <filesystem>
 
 struct SDL_Process;
 namespace novacore::platform { class Window; class InputSnapshot; }
@@ -25,9 +27,14 @@ public:
     bool mayClose(EditorSession& editor,bool unsavedTake=false);
     bool poll(EditorSession& editor);
     void dispatch(EditorSession& editor);
+    // The Studio catalog actually opened for World. Omit for a catalog-free editor.
+    void bindPlaytestCatalog(std::filesystem::path path,std::string bytes);
 private:
     platform::Window& window_;
     SDL_Process* game_=nullptr;
     std::string gameError_;
+    std::filesystem::path manifest_;
+    std::string manifestBytes_;
+    std::unique_ptr<struct PlaytestCheck> check_;
 };
 } // namespace novacore::editor

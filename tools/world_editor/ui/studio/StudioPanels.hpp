@@ -29,6 +29,12 @@ struct ProjectMapPicker {
 struct StudioPanelState {
     std::array<char,256> search{};
     SceneHierarchyFilter hierarchyFilter;
+    SceneKind sceneKind=SceneKind::All;
+    bool selectedOnly=false;
+    bool includeLinked=false;
+    bool arrangeRequested=false;
+    bool inspectSurface=false;
+    std::uint64_t sceneGeneration=0;
     MapAssetUsage mapUsage;
     bool revealActiveMesh=false;
     std::string lastPressedObject;

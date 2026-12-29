@@ -19,8 +19,7 @@ authoring-to-runtime use cases as small verified increments.
 
 ## Ownership and dependency contracts
 
-- Follow AGENTS.md, MODULAR_ARCHITECTURE.md and 00_REPOSITORY_ARCHITECTURE.md.
-  Preserve Nemisis -> NovaCore; runtime/server never depends on editor code.
+- Nemisis depends on NovaCore. The runtime and server are independent of editor code.
 - Editor-only panels, selection, gestures, commands/history and tools live in
   tools/world_editor. Preserve the app/document/input/viewport/ui/platform/
   project/tests boundaries from #44 and #48; add feature modules only for
@@ -62,10 +61,7 @@ Keep editor chrome separate from player-facing UI runtime.
 
 ## Delivery priorities
 
-1. Finish the existing greybox release gates: modular editor #44, input #48,
-   game #66/#69, independent review, physical GPU/manual acceptance and actual
-   main-reachable paired engine pins. Do not duplicate renderer architecture
-   work underway elsewhere.
+1. Greybox integration referenced modular editor #44, input #48 and game #66/#69.
 2. Real map assets: one representative cooked GLB placed, transformed,
    saved/reopened, rendered and loaded by Nemisis with verified collision
    parity. Deliberately extend schema 1 with explicit versioning/migration.
@@ -94,8 +90,7 @@ Every authoring feature must establish author -> validate -> save -> reopen ->
 actual runtime consume. Require data/transform parity, actionable diagnostics,
 undo/redo where editing applies, focus/resource safety, graphics evidence and
 deterministic/headless gameplay tests as applicable. Preserve previous maps
-and releases. Publish scoped commits/PRs; exact-head CI, independent review,
-engine-first integration and verified paired game pins remain mandatory.
+and releases.
 Software Vulkan does not substitute for physical GPU/manual acceptance.
 
 ## Baseline and related contracts

@@ -138,7 +138,8 @@ void GpuMeshStore::destroySkinningAsset(GpuSkinningAsset& skin) {
         primitive.vertexCount = static_cast<std::uint32_t>(source.positions.size());
         for (auto& output : primitive.outputVertices) {
             if (!detail::createGpuBuffer(deviceContext, source.positions.size() * sizeof(VulkanMeshVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, output, remaining())) {
+                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, output, remaining())) {
                 return false;
             }
             skin.allocationBytes += output.allocationBytes;

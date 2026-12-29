@@ -17,6 +17,8 @@ target_sources(novacore_engine PRIVATE
     engine/src/render/effects/AtmosphericParticles.cpp
     engine/src/render/vulkan/passes/effects/AtmosphericParticlePass.cpp
     engine/src/render/vulkan/backend/VulkanBackend.cpp
+    engine/src/render/vulkan/rayquery/ContactScene.cpp
+    engine/src/render/vulkan/rayquery/RayContactPass.cpp
     engine/src/render/vulkan/passes/DebugOverlayPass.cpp
     engine/src/render/vulkan/passes/environment/EnvironmentPass.cpp
     engine/src/render/vulkan/passes/mesh/MeshPass.cpp

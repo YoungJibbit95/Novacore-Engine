@@ -50,6 +50,9 @@ jobs:
             timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_world_box_visibility_probe "${args[@]}" 2>&1 | tee "world-box-$mode.log"
             if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' "world-box-$mode.log"; then exit 1; fi
           done
+          # Keep the original draw-count and Hi-Z comparisons on mesh_cull.comp.spv.
+          # SDR devices with indirect counts otherwise prefer the dense module.
+          export NOVACORE_DENSE_CULL=0
           for mode in reference gpu; do
             timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_mesh_visibility_probe "--$mode" 2>&1 | tee "mesh-$mode.log"
             if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' "mesh-$mode.log"; then exit 1; fi
@@ -57,6 +60,7 @@ jobs:
           # Keep the instrumented run separate from the shipping shader and
           # restore the original module even if the refined probe fails.
           python3 -B tests/check_mesh_hiz.py
+          python3 -B tests/check_mesh_instance_runs.py
           module=build/linux-clang-debug/generated/novacore/shaders/mesh_cull.comp.spv
           work=$(mktemp -d)
           cp "$module" "$work/default.spv"
@@ -70,6 +74,12 @@ jobs:
             timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_mesh_visibility_probe "--hiz-$mode" 2>&1 | tee "hiz-$mode.log"
             if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' "hiz-$mode.log"; then exit 1; fi
           done
+          # Restore the control first so even an accidental fallback is observable.
+          cp "$work/default.spv" "$module"
+          test -s build/linux-clang-debug/generated/novacore/shaders/mesh_cull_dense.comp.spv
+          NOVACORE_DENSE_CULL=1 timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_mesh_visibility_probe --hiz-dense 2>&1 | tee hiz-dense.log
+          grep -q '^Dense Hi-Z and instance compaction passed$' hiz-dense.log
+          if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' hiz-dense.log; then exit 1; fi
       - name: Exercise existing compute skinning parity fixture
         shell: bash
         run: |
@@ -94,7 +104,7 @@ jobs:
           export SDL_VIDEODRIVER=x11
           timeout 90s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_studio_pipeline_probe 2>&1 | tee studio-pipelines.log
           grep -q 'Studio pipeline contracts passed' studio-pipelines.log
-          grep -q 'Vulkan SDR bloom pipeline created' studio-pipelines.log
+          grep -Fq 'Vulkan Bloom pipeline created' studio-pipelines.log
           if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' studio-pipelines.log; then exit 1; fi
       - name: Exercise real resize and minimize/restore lifecycle
         shell: bash
@@ -177,6 +187,8 @@ jobs:
           path: |
             studio-device-lifetime.log
             world-box-*.log
+            mesh-*.log
+            hiz-*.log
             studio-skinning-parity.log
             studio-pipelines.log
             studio-swapchain.log

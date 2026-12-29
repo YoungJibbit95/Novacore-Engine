@@ -19,7 +19,7 @@ ObjectDelta replacement(const WorldDocument& doc,const WorldObject& before,World
 std::optional<BuildingParts> activeBuilding(EditorSession& editor) {
     if (!buildingEditable(editor)) return {};
     const auto* active=editor.object();
-    return active?buildingParts(editor.doc,*active):std::nullopt;
+    return active?buildingParts(editor.doc,*active,editor.projectLinks()):std::nullopt;
 }
 }
 
@@ -28,7 +28,7 @@ bool buildingEditable(const EditorSession& e) {
         !e.projectMapSource && e.request==FileRequest::None;
 }
 
-std::optional<BuildingParts> buildingParts(const WorldDocument& doc,const WorldObject& active) {
+std::optional<BuildingParts> buildingParts(const WorldDocument& doc,const WorldObject& active,const BodyLinks* project) {
     const auto* model=&active;
     if (!std::holds_alternative<WorldMeshInstance>(active.data)) {
         if (!blocking(&active)) return {};
@@ -45,6 +45,12 @@ std::optional<BuildingParts> buildingParts(const WorldDocument& doc,const WorldO
     const auto* lintel=world::findWorldObject(doc,core->id+".lintel");
     const auto* jamb=world::findWorldObject(doc,core->id+".jamb");
     if ((lintel || jamb) && !(blocking(lintel) && blocking(jamb))) return {};
+    // The facade tool edits a fixed set of pieces. Defer to group tools
+    // when any piece has been released/reassigned or the model has extras.
+    for (const auto* part:{core,lintel,jamb})
+        if (part&&(body::marked(*part)||!body::owner(*part,project).empty())) return {};
+    for (const auto& part:doc.objects)
+        if (body::owner(part,project)==model->id) return {};
     return BuildingParts{model,core,lintel,jamb};
 }
 
@@ -120,7 +126,7 @@ bool openPassage(EditorSession& editor,Passage cut) {
         editor.status="Allow 0.90 x 1.90 m clearance and 0.05 m on both sides and above.";
         return false;
     }
-    if (editor.doc.objects.size()>world::kWorldObjectLimit-2) {
+    if (editor.room()<2) {
         editor.status="No room for two additional parts.";
         return false;
     }

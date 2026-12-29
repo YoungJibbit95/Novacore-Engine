@@ -1,4 +1,14 @@
 
+// Separate shader comparisons for direct work and diffuse material response.
+// The shipping path keeps its original interface and lighting equations.
+#ifndef NOVACORE_MESH_SHARED_GGX
+#define NOVACORE_MESH_SHARED_GGX 0
+#endif
+#ifndef NOVACORE_MESH_ROUGH_DIFFUSE
+#define NOVACORE_MESH_ROUGH_DIFFUSE 0
+#endif
+
+
 layout(location = 0) in vec4 v_color;
 layout(location = 8) flat in uint v_dynamic;
 layout(location = 1) in vec3 v_normal;
@@ -16,15 +26,18 @@ layout(location = 0) out vec4 out_color;
 #ifndef NOVACORE_MESH_SKY_CONTACT
 #define NOVACORE_MESH_SKY_CONTACT 1
 #endif
-#if NOVACORE_MESH_SKY_CONTACT && defined(MATERIAL_TEXTURES) && defined(DIRECTIONAL_SHADOW_RECEIVER)
+#if NOVACORE_MESH_SKY_CONTACT && !NOVACORE_MESH_SHARED_GGX && defined(MATERIAL_TEXTURES) && defined(DIRECTIONAL_SHADOW_RECEIVER)
 #define MESH_RECEIVER_COVER 1
 #endif
 #ifdef DIRECTIONAL_SHADOW_RECEIVER
 #include "shadow_data.glsl"
 #include "shadow_sampling.glsl"
+#include "lighting/contact_solar.glsl"
 #endif
+vec3 contactSolar = vec3(0.0);
 layout(location = 6) in vec3 v_world_position;
 #include "material_frame.glsl"
+#include "lighting/local_irradiance.glsl"
 #include "height_fog.glsl"
 #include "material_filter.glsl"
 #ifdef MATERIAL_TEXTURES
@@ -37,15 +50,21 @@ layout(location = 6) in vec3 v_world_position;
 #endif
 #if NOVACORE_REFERENCE_LOOK
 #include "materials/weather_response.glsl"
+#include "materials/shore_bed.glsl"
 #endif
 #if NOVACORE_REFERENCE_LOOK
 // Per-fragment value shared by all direct lights and the filtered environment.
 float surfaceDielectricF0;
 #endif
+#if NOVACORE_MESH_SHARED_GGX
+#undef NOVACORE_MESH_LIGHT_REUSE
+#define NOVACORE_MESH_LIGHT_REUSE 1
+#endif
 #ifndef NOVACORE_MESH_LIGHT_REUSE
 #define NOVACORE_MESH_LIGHT_REUSE 1
 #endif
 #include "material_direct_light.glsl"
+#include "lighting/downlight.glsl"
 #include "environment/atmosphere/solar_atmosphere.glsl"
 #include "environment/atmosphere/cloud_shadow_math.glsl"
 #ifdef MATERIAL_ENVIRONMENT
@@ -74,9 +93,67 @@ float cloudSunVisibility(vec3 position, vec3 sun) {
 
 #if NOVACORE_REFERENCE_LOOK
 #include "materials/outdoor.glsl"
+#include "materials/terrain_layers.glsl"
 #endif
 
-#if NOVACORE_MESH_LIGHT_REUSE
+#if NOVACORE_MESH_SHARED_GGX
+// Called after the normal, base and ORM samples. Early returns leave only
+// this helper. Indirect lighting, emissive sampling and fog stay in main.
+vec3 materialSceneDirect(vec3 position, vec3 geometricNormal, vec3 normal, vec3 view, float nv,
+                         vec3 albedo, float metallic, float alphaSquared,
+                         vec3 lightDir, vec3 fillDir, float ambient, float fill) {
+    if (!(nv > 0.0)) return vec3(0.0);
+    float keyCos = clamp(dot(normal, lightDir), 0.0, 1.0);
+    float fillCos = clamp(dot(normal, fillDir), 0.0, 1.0);
+    float keyVisibility = 0.0;
+    if (keyCos > 0.0 || materialTransmittedSun > 0.0) {
+#ifdef DIRECTIONAL_SHADOW_RECEIVER
+        keyVisibility = directionalVisibility(position, materialTransmittedSun > 0.0 ? -geometricNormal : geometricNormal);
+#else
+        keyVisibility = 1.0;
+#endif
+    }
+    bool useFill = fillCos > 0.0 && fill > 0.0;
+    int count = int(material_frame.parameters.w);
+    if (!(keyVisibility > 0.0) && !useFill && count == 0) return vec3(0.0);
+
+    MaterialLightView prepared = materialLightView(normal, view, albedo, metallic, alphaSquared, nv);
+    vec3 radiance = vec3(0.0);
+    if (keyVisibility > 0.0) {
+        keyVisibility *= cloudSunVisibility(position, lightDir);
+        radiance = (materialTransmittedSun > 0.0 ? albedo * materialTransmittedSun
+                                                : materialDirectLobe(prepared, lightDir, keyCos))
+                 * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
+#ifdef NOVACORE_WATER_LIGHTING
+        radiance += waterBedTint * (waterBedFocus * keyCos * (1.0 - ambient) * keyVisibility)
+             * material_frame.key_radiance.rgb;
+#endif
+    }
+    contactSolar = radiance;
+    if (useFill) {
+        radiance += materialDirectLobe(prepared, fillDir, fillCos) * fill * material_frame.fill_radiance.rgb;
+    }
+    for (int i = 0; i < count; ++i) {
+        vec3 toLight = material_frame.position_radius[i].xyz - position;
+        float r = material_frame.position_radius[i].w;
+        float d2 = dot(toLight, toLight);
+        if (d2 <= 0.000001 || d2 >= r * r) continue;
+        vec3 direction = toLight * inversesqrt(d2);
+        float beam = downlightWeight(material_frame.point_radiance[i], toLight, d2, direction.y);
+        float nl = clamp(dot(normal, direction), 0.0, 1.0);
+        if (!(nl > 0.0 && beam > 0.0)) continue;
+#ifdef NOVACORE_DAYLIGHT_FRAME
+        beam *= lanternVisibility(material_frame.point_radiance[i], material_frame.position_radius[i].xyz, position);
+#endif
+        float ratio2 = d2 / (r * r);
+        float window = 1.0 - ratio2 * ratio2;
+        float attenuation = window * window / max(d2, 0.04);
+        radiance += materialDirectLobe(prepared, direction, nl)
+                  * material_frame.point_radiance[i].rgb * (attenuation * beam);
+    }
+    return radiance;
+}
+#elif NOVACORE_MESH_LIGHT_REUSE
 // Double-sided geometry can present a closed shading hemisphere even
 // when a triangle is visible. Only the direct lobes vanish in that case.
 // Texture gradients, ambient, environment, emissive and fog stay outside.
@@ -117,10 +194,11 @@ vec3 meshDirectLighting(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
                : materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared, prepared, keyCosine))
             * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
 #ifdef NOVACORE_WATER_LIGHTING
-        direct += albedo * (waterBedFocus * keyCosine * (1.0 - ambient) * keyVisibility)
+        direct += waterBedTint * (waterBedFocus * keyCosine * (1.0 - ambient) * keyVisibility)
              * material_frame.key_radiance.rgb;
 #endif
     }
+    contactSolar = direct;
     if (hasFill) {
         direct += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared, prepared, fillCosine)
             * fill * material_frame.fill_radiance.rgb;
@@ -131,13 +209,17 @@ vec3 meshDirectLighting(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
         float d2 = dot(delta, delta);
         if (d2 <= 0.000001 || d2 >= r * r) continue;
         vec3 direction = delta * inversesqrt(d2);
+        float beam = downlightWeight(material_frame.point_radiance[i], delta, d2, direction.y);
         float nl = clamp(dot(normal, direction), 0.0, 1.0);
-        if (!(nl > 0.0)) continue;
+        if (!(nl > 0.0 && beam > 0.0)) continue;
+#ifdef NOVACORE_DAYLIGHT_FRAME
+        beam *= lanternVisibility(material_frame.point_radiance[i], material_frame.position_radius[i].xyz, v_world_position);
+#endif
         float ratio2 = d2 / (r * r);
         float window = 1.0 - ratio2 * ratio2;
         float attenuation = window * window / max(d2, 0.04);
         direct += materialDirectLight(normal, view, direction, albedo, metallic, alphaSquared, prepared, nl)
-            * material_frame.point_radiance[i].rgb * attenuation;
+            * material_frame.point_radiance[i].rgb * (attenuation * beam);
     }
     return direct;
 }
@@ -175,6 +257,10 @@ void main() {
     float metallic = clamp(v_material_response.z, 0.0, 1.0);
     float roughness = clamp(v_material_response.w, 0.04, 1.0);
 #ifdef MATERIAL_TEXTURES
+    vec3 glassEmission = vec3(0.0);
+    if (material_frame.ambient_radiance.w > 0.0)
+        glassEmission = lanternGlass(v_uv1, v_world_position, normal, material_frame.eye.xyz,
+                                     material_frame.ambient_radiance.w);
     vec2 uv_base = materialUv(material.uv_sets.x, v_uv, v_uv1);
     vec2 uv_mr = materialUv(material.uv_sets.y, v_uv, v_uv1);
     vec2 uv_normal = materialUv(material.uv_sets.z, v_uv, v_uv1);
@@ -195,11 +281,24 @@ void main() {
     // The flag is constant over the entire draw. Evaluate derivatives before
     // the normal-dependent slope mask so edge pixels have valid footprints.
     float bedDepth = 0.0;
+    float bedFootprint = 0.0;
     if (v_material_response.x > 0.5) {
         normal = rippleSurfaceNormal(normal, geometricY, v_world_position.xz, v_material_response.y, mapVariance);
         waterCoverage = smoothstep(0.48, 0.88, geometricY);
         bedDepth = clamp(8.0 * (1.0 - v_material_response.x), 0.0, 3.75);
-        waterBedFocus = waterFocus(v_world_position.xz, fwidth(v_world_position.xz), lightDir,
+        vec2 footprint = fwidth(v_world_position.xz);
+        meshWater = lakeDepthAvailable(v_uv1);
+        if (meshWater) bedDepth = min(v_uv1.x, 3.75);
+        float depthWidth = fwidth(bedDepth);
+        if (meshWater) {
+            waterCoverage *= lakeCoverage(bedDepth, depthWidth);
+            normal = normalize(mix(surfaceNormal, normal, waterCoverage));
+            mapVariance *= waterCoverage * waterCoverage;
+            bedFootprint = max(footprint.x, footprint.y);
+            // Bound the change in the refracted sun footprint on steep shelves.
+            footprint += abs(lightDir.xz) * (1.14 * depthWidth);
+        }
+        waterBedFocus = waterFocus(v_world_position.xz, footprint, lightDir,
                                    bedDepth, v_material_response.y) * waterCoverage;
     }
     float normalVariance = geometryVariance + mapVariance;
@@ -219,6 +318,7 @@ void main() {
         sampledOcclusion = texture(occlusion_map, materialUv(uint(material.occlusion.z), v_uv, v_uv1)).r;
     }
     float ambientVisibility = mix(1.0, sampledOcclusion, material.occlusion.x);
+    if (meshWater) roughness = mix(0.86, roughness, waterCoverage);
     // Evaluate texture gradients before entering the per-surface weather branch.
     // Change the shared BRDF inputs once, before direct lights, sky IBL and
     // the roughness hint consumed by reflections. Debug base color stays raw.
@@ -226,7 +326,15 @@ void main() {
     vec3 surfaceAlbedo = materialBaseColor(v_color.rgb, uv_base);
     const float waterRatio = (1.333 - 1.0) / (1.333 + 1.0);
     bool thinFoliage = materialThinFoliage(v_material_response.x);
-    if (materialTerrain(v_material_response.x))
+    int layer = terrainLayer(v_material_response.x);
+    if (layer != 0 && material_frame.terrain_info.w > 0.5 && material.enabled_maps.x > 0.5 &&
+        (layer == 1 || (material.enabled_maps.y > 0.5 && material.enabled_maps.z > 0.5))) {
+        applyGroundLayers(layer, v_world_position, surfaceNormal, v_color.rgb, v_material_response.zw,
+                          surfaceAlbedo, normal, metallic, roughness, ambientVisibility, mapVariance);
+        normalVariance = geometryVariance + mapVariance;
+        vec2 slope = vec2(dFdx(roughness), dFdy(roughness));
+        roughnessGradientSquared = dot(slope, slope);
+    } else if (materialTerrain(v_material_response.x) || (layer >= 1 && layer <= 3))
         applyTerrainDetail(v_world_position.xz, geometricY, metallic, surfaceAlbedo, normal, roughness);
     vec2 weather = vec2(materialProfileWetness(v_material_response.x), v_material_response.y);
     if (v_material_response.x < 0.5 && any(greaterThan(weather, vec2(0.0)))) {
@@ -245,6 +353,16 @@ void main() {
     // Lambertian concentration on the bed only. Opaque material AO
     // and the same directional/cloud visibility as the primary sun apply.
     waterBedFocus *= (1.0 - metallic) * ambientVisibility * 0.318309886;
+    // The fallback atlas also serves unlit previews. Do not copy its
+    // stone relief or chalky diffuse response onto the opal glass.
+    bool pane = lanternPane(v_uv1);
+    if (pane) {
+        metallic = 0.0;
+        roughness = 0.24;
+        normal = surfaceNormal;
+        normalVariance = geometryVariance;
+        roughnessGradientSquared = 0.0;
+    }
     normalVariance += materialRoughnessVariance(roughness, roughnessGradientSquared);
     float alphaSquared = materialGgxAlphaSquared(roughness, normalVariance);
 #endif
@@ -272,6 +390,7 @@ void main() {
 #else
     albedo = materialBaseColor(albedo, uv_base);
 #endif
+    if (pane) albedo = vec3(0.14, 0.17, 0.18);
 #else
     albedo *= fallbackAlbedoVariation(v_uv, roughness);
 #endif
@@ -286,18 +405,37 @@ void main() {
     }
 #endif
     vec3 view = materialSafeDirection(material_frame.eye.xyz - v_world_position);
+    waterBedTint = albedo;
 #if NOVACORE_REFERENCE_LOOK && defined(NOVACORE_WATER_LIGHTING)
     // Avoid tinting the specular sky, mirror image, emission or the air
     // between camera and lake. Thin films carry no virtual water column.
+    if (meshWater)
+        albedo = shoreBed(albedo, v_world_position.xz, bedFootprint, bedDepth);
     if (bedDepth > 0.0 && waterCoverage > 0.0) {
         albedo = mix(albedo, lakeDiffuse(albedo, bedDepth, lightDir.y, view.y),
                      waterCoverage * (1.0 - metallic));
     }
 #endif
+    if (!meshWater) waterBedTint = albedo;
+#ifdef NOVACORE_LOCAL_TRANSPORT
+    // Keep projection bias in the geometric frame, even when a normal map,
+    // rain or a ripple changes the direction of the incoming light.
+    bool enhanced = enhancedMaterialLighting() && (v_dynamic & 4u) == 0u;
+    LocalSky localSky = openLocalSky();
+    if (localIrradianceEnabled() && (v_dynamic & 4u) == 0u) {
+        localSky = localSkyAt(v_world_position, surfaceNormal);
+        // Fill is a broad sky lobe. Sun and actual emitters retain their
+        // own visibility, including the value used by contact shadows.
+        if (enhanced) fill *= localSkyVisibility(localSky, fillDir);
+    }
+#endif
 #if MESH_RECEIVER_COVER
     float skyCover = 0.0;
 #endif
-#if NOVACORE_MESH_LIGHT_REUSE
+#if NOVACORE_MESH_SHARED_GGX
+    vec3 lit = materialSceneDirect(v_world_position, surfaceNormal, normal, view, clamp(dot(normal, view), 0.0, 1.0), albedo,
+                                   metallic, alphaSquared, lightDir, fillDir, ambient, fill);
+#elif NOVACORE_MESH_LIGHT_REUSE
     vec3 lit = meshDirectLighting(normal, surfaceNormal, view, albedo, metallic,
                                   alphaSquared, lightDir, fillDir, ambient, fill
 #if MESH_RECEIVER_COVER
@@ -325,11 +463,12 @@ void main() {
                  : materialDirectLight(normal, view, lightDir, albedo, metallic, alphaSquared))
                 * (1.0 - ambient) * keyVisibility * material_frame.key_radiance.rgb;
 #ifdef NOVACORE_WATER_LIGHTING
-            lit += albedo * (waterBedFocus * max(dot(normal, lightDir), 0.0) * (1.0 - ambient) * keyVisibility)
+            lit += waterBedTint * (waterBedFocus * max(dot(normal, lightDir), 0.0) * (1.0 - ambient) * keyVisibility)
                  * material_frame.key_radiance.rgb;
 #endif
         }
     }
+    contactSolar = lit;
     lit += materialDirectLight(normal, view, fillDir, albedo, metallic, alphaSquared)
         * fill * material_frame.fill_radiance.rgb;
     for (int i = 0; i < int(material_frame.parameters.w); ++i) {
@@ -340,8 +479,13 @@ void main() {
         float ratio2 = d2 / (r * r);
         float window = 1.0 - ratio2 * ratio2;
         float attenuation = window * window / max(d2, 0.04);
-        lit += materialDirectLight(normal, view, to_light * inversesqrt(d2), albedo, metallic, alphaSquared)
-            * material_frame.point_radiance[i].rgb * attenuation;
+        vec3 direction = to_light * inversesqrt(d2);
+        float beam = downlightWeight(material_frame.point_radiance[i], to_light, d2, direction.y);
+#ifdef NOVACORE_DAYLIGHT_FRAME
+        beam *= lanternVisibility(material_frame.point_radiance[i], material_frame.position_radius[i].xyz, v_world_position);
+#endif
+        lit += materialDirectLight(normal, view, direction, albedo, metallic, alphaSquared)
+            * material_frame.point_radiance[i].rgb * (attenuation * beam);
     }
 #endif
 #if NOVACORE_MESH_LIGHT_REUSE && defined(MATERIAL_ENVIRONMENT)
@@ -350,7 +494,12 @@ void main() {
     if (linearHdr || material_frame.parameters.y > 0.5)
         filteredRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
 #endif
-    vec3 indirect = materialDiffuseAmbient(albedo, metallic, ambient, normal);
+    vec3 indirect = materialDiffuseAmbient(albedo, metallic, ambient, normal
+#if NOVACORE_MESH_ROUGH_DIFFUSE
+                                           , view.y, clamp(dot(normal, view), 0.0, 1.0), roughness
+#endif
+                                           );
+    float skyAccess = 1.0;
 #if MESH_RECEIVER_COVER
     // The local blocker only informs the diffuse sky term, never a mirror
     // ray, the sun, local lights, emission or the air between eye and surface.
@@ -358,7 +507,27 @@ void main() {
     // A below-horizon shadow map provides no information about sky access.
     skyCover *= mix(1.0, smoothstep(0.0, 0.12, lightDir.y), dynamicDaylight());
 #endif
-    indirect *= diffuseSkyAccess(skyCover, ambientVisibility, dot(normal, lightDir), dot(normal, view));
+    skyAccess = diffuseSkyAccess(skyCover, ambientVisibility, dot(normal, lightDir), dot(normal, view));
+#endif
+#ifdef NOVACORE_LOCAL_TRANSPORT
+    if (enhanced) {
+        // A near blocker and the field can observe the same roof. Use the
+        // stronger visibility bound once and retain the colored first bounce.
+        float access = min(skyAccess, localSkyVisibility(localSky, normal));
+        indirect *= min(vec3(1.0), access + localSky.bounce.rgb);
+    } else {
+        indirect *= skyAccess;
+        if (localIrradianceEnabled() && (v_dynamic & 4u) == 0u)
+            indirect *= localSkyVisibility(localSky, surfaceNormal) + localSky.bounce.rgb;
+    }
+#else
+    indirect *= skyAccess;
+#ifdef NOVACORE_DAYLIGHT_FRAME
+    // Both terrain and skinned surfaces use the final world-space geometry.
+    // Apply transport before adding specular IBL, reflections and emission.
+    if (localIrradianceEnabled() && (v_dynamic & 4u) == 0u)
+        indirect *= localIrradianceFactor(v_world_position, surfaceNormal);
+#endif
 #endif
 #ifdef MATERIAL_ENVIRONMENT
     if (material_frame.parameters.y > 0.5) {
@@ -368,7 +537,22 @@ void main() {
         float environmentRoughness = materialEffectiveRoughness(roughness, normalVariance, alphaSquared);
 #endif
         vec4 environment = materialSkyEnvironment(normal, surfaceNormal, view, albedo, metallic,
-                                                   environmentRoughness, lightDir);
+                                                   environmentRoughness, lightDir
+#ifdef NOVACORE_LOCAL_TRANSPORT
+                                                   , localSky, enhanced
+#endif
+                                                   );
+#ifdef NOVACORE_LOCAL_TRANSPORT
+        if (enhanced && ambientVisibility < 1.0) {
+            // Separate material-cavity visibility from the world-space sky
+            // aperture. The latter was applied before any planar replacement.
+            float specularAccess = materialSpecularAccess(dot(normal, view), ambientVisibility,
+                                                          environmentRoughness);
+            // Replace the scalar AO applied below. Fade to the bed's original
+            // visibility continuously along the edges of water and puddles.
+            lit += environment.rgb * ((specularAccess - ambientVisibility) * (1.0 - waterCoverage));
+        }
+#endif
 #ifdef NOVACORE_WATER_LIGHTING
         // A visible reflected silhouette has already passed a depth test.
         // Substrate AO still shades the bed and the fallback environment.
@@ -394,12 +578,26 @@ void main() {
     vec3 fresnelColor = mix(vec3(0.04), albedo, metallic);
     float rim = pow(1.0 - clamp(abs(normal.z), 0.0, 1.0), 2.4) * rimStrength;
     vec3 diffuseColor = albedo * (1.0 - metallic * 0.72);
-    vec3 lit = diffuseColor * (ambient + keyDiffuse * (1.0 - ambient) + fillDiffuse);
+    vec3 localAmbient = vec3(ambient);
+    if (localIrradianceEnabled() && (v_dynamic & 4u) == 0u) {
+        LocalSky sky = localSkyAt(v_world_position, normal);
+        float access = localSkyVisibility(sky, normal);
+        vec3 factor = access + sky.bounce.rgb;
+        if (enhancedMaterialLighting()) {
+            factor = min(factor, vec3(1.0));
+            fillDiffuse *= localSkyVisibility(sky, fillDir);
+            rim *= access;
+        }
+        localAmbient *= factor;
+    }
+    contactSolar = diffuseColor * (keyDiffuse * (1.0 - ambient)) + fresnelColor * specular;
+    vec3 lit = diffuseColor * (localAmbient + keyDiffuse * (1.0 - ambient) + fillDiffuse);
     lit += fresnelColor * (specular + rim * 0.28);
     if (dynamicDaylight()) {
         vec3 key = material_frame.key_radiance.rgb;
         vec3 bounce = material_frame.ambient_radiance.rgb;
-        lit = diffuseColor * (bounce * ambient + key * (keyDiffuse * (1.0 - ambient))
+        contactSolar *= key;
+        lit = diffuseColor * (bounce * localAmbient + key * (keyDiffuse * (1.0 - ambient))
                              + material_frame.fill_radiance.rgb * fillDiffuse);
         lit += fresnelColor * (key * specular + bounce * (rim * 0.28));
     }
@@ -409,6 +607,10 @@ void main() {
     if (material.enabled_maps.w > 0.5) {
         emissive *= texture(emissive_map, uv_emissive).rgb;
     }
+    // Classify actual emissive texels before scintillation so the history
+    // response does not switch on and off with the brightness of a star.
+    emissive += glassEmission;
+    vec3 sampledEmission = emissive;
     if (material_frame.panorama.z > 0.0) {
         float bright = max(emissive.r, max(emissive.g, emissive.b));
         float high = smoothstep(0.08, 0.30, 0.5 - uv_emissive.y);
@@ -432,11 +634,34 @@ void main() {
 #if defined(NOVACORE_WATER_LIGHTING) && defined(MATERIAL_ENVIRONMENT)
         // The history SSR path stops at 0.83. Leave misses unchanged.
         hint = mix(hint, 1.0, planarHit);
+        // Never fill a depth-rejected mirror ray with a second, screen-space hit.
+        if (meshWater && (material_frame.inspection.w & 4u) != 0u) hint = 1.0;
 #endif
         if (material_frame.panorama.w > 0.5) hint = 1.0;
+#ifdef NOVACORE_WATER_LIGHTING
+        // Textured draws only. WorldHistory point-fetches disjoint FP16
+        // bands and subtracts the offset before SSR, including planar hits.
+        // Coverage includes rain pools but excludes dry surfaces and banks.
+        float band = waterCoverage > 0.0 ? 2.0 : 0.0;
+        band = materialThinFoliage(v_material_response.x) ? 4.0 : band;
+        // Also pick up dimmer moving emissions above the panorama horizon.
+        float peak = max(sampledEmission.r, max(sampledEmission.g, sampledEmission.b));
+        float skyThreshold = material_frame.panorama.y > 0.0 ? 0.04 : 0.55;
+        float threshold = uv_emissive.y < 0.44 ? skyThreshold : 0.55;
+        hint += peak >= threshold ? 6.0 : band;
+#endif
         // A negative alpha excludes deforming vertices from both sides of
         // the temporal match until a previous pose is available.
-        if (v_dynamic != 0u) hint = -1.0;
+        if ((v_dynamic & 8u) != 0u) hint = 4.0 + clamp(roughness, 0.0, 1.0);
+        if ((v_dynamic & 1u) != 0u) hint = -1.0;
+#ifdef DIRECTIONAL_SHADOW_RECEIVER
+        if ((material_frame.inspection.w & 8u) != 0u) {
+            if (shadow.parameters.w >= 0.5 && hint >= 0.0 && hint <= 1.0)
+                hint = contactHint(hint, contactSolar * fog.a, mix(fog.rgb, lit, fog.a));
+            // All material classes contribute depth, even without a solar tag.
+            hint = contactCasterHint(hint, (v_dynamic & 2u) == 0u);
+        }
+#endif
         out_color = vec4(clamp(mix(fog.rgb, lit, fog.a), vec3(0.0), vec3(65504.0)), hint);
         return;
     }

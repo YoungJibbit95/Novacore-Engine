@@ -44,7 +44,7 @@
 | Question | Authoritative source |
 | :--- | :--- |
 | What can I call today? | [Public headers](https://github.com/YoungJibbit95/Novacore-Engine/tree/main/engine/include/novacore) and contract tests |
-| How must changes be structured? | [Modular architecture](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/architecture/MODULAR_ARCHITECTURE.md) · [AGENTS.md](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/AGENTS.md) |
+| Where are module boundaries documented? | [Modular architecture](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/architecture/MODULAR_ARCHITECTURE.md) |
 | What was actually verified? | [Recovery progress](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/recovery/PROGRESS.md) |
 | What is the active milestone? | [Recovery roadmap](https://github.com/YoungJibbit95/Novacore-Engine/blob/main/docs/recovery/ROADMAP.md) |
 | How is the game using the engine? | [Project Nemisis](https://github.com/YoungJibbit95/Nemisis) · [pinned engine revision](https://github.com/YoungJibbit95/Nemisis/blob/main/cmake/novacore-revision.txt) |

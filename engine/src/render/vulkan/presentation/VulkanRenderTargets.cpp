@@ -41,7 +41,7 @@ bool VulkanRenderTargets::create(VulkanDeviceContext& deviceContext, VkFormat co
 }
 
 void VulkanRenderTargets::resolveHdr(VkCommandBuffer cmd, std::uint32_t imageIndex,
-                                     VkRenderPassBeginInfo& begin, bool inspection) const {
+                                     VkRenderPassBeginInfo& begin, bool inspection) {
     if (!linearHdr()) return;
     begin.renderPass = displayPass_;
     begin.framebuffer = displayFramebuffers_[imageIndex];

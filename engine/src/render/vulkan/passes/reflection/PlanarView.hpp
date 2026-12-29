@@ -45,6 +45,21 @@ inline constexpr float maxReceiverHalfHeight = 0.30F;
         b.extent.x >= 0 && b.extent.y >= 0 && b.extent.z >= 0;
 }
 
+// The capture vertex shader bends the same blades as the world pass.
+// Expand only their world-space candidate bounds, never the water receiver.
+[[nodiscard]] inline CameraBounds grassCaptureBounds(CameraBounds box, math::Vec3 eye,
+                                                     bool grass, const RenderGrassMotion& motion) {
+    if (!grass || !box.valid || (!motion.count && motion.wind.x == 0.F && motion.wind.y == 0.F))
+        return box;
+    const auto offset = box.center - eye;
+    const math::Vec3 nearest{std::max(0.F, std::abs(offset.x) - box.extent.x),
+                             std::max(0.F, std::abs(offset.y) - box.extent.y),
+                             std::max(0.F, std::abs(offset.z) - box.extent.z)};
+    if (nearest.lengthSquared() < 32.F * 32.F)
+        box.extent = box.extent + math::Vec3{.23F, .23F, .23F};
+    return box;
+}
+
 struct Receiver final {
     float height{};
     float score{};
@@ -122,7 +137,8 @@ struct Candidates final {
     std::size_t serial{};
 
     void consider(const RenderMesh3D& mesh, const CameraBounds& bounds, const CameraFrustum& frustum,
-                  math::Vec3 eye, const Receiver& receiver, std::size_t indexCount = 0) {
+                  math::Vec3 eye, const Receiver& receiver, std::size_t indexCount = 0,
+                  const RenderWorldLighting* lighting = nullptr) {
         if (mesh.layer != RenderMeshLayer::World || mesh.skyPanorama || water(mesh) || mesh.color[3] < 1 ||
             !usable(bounds) || bounds.center.y + bounds.extent.y <= receiver.height + 0.005F ||
             frustum.classify(bounds) == FrustumRelation::Outside || !receiver.overlaps(bounds, eye)) return;
@@ -133,7 +149,21 @@ struct Candidates final {
         if (!std::isfinite(coverage) || coverage < 0.0001F) return;
         // Give inexpensive geometry a chance to fill holes between very
         // dense meshes. The hard submission cap uses the actual LOD below.
-        const float score = coverage * relevance / (1.F + static_cast<float>(indexCount) / 16384.F);
+        float score = coverage * relevance / (1.F + static_cast<float>(indexCount) / 16384.F);
+        // A small luminous shade is much more visible than its projected
+        // area suggests. Keep its actual geometry in the depth-tested pass
+        // ahead of distant scenery, within the same draw and index limits.
+        if (lighting && receiver.lake && bounds.extent.y > std::max(bounds.extent.x, bounds.extent.z)) {
+            const auto lightCount = std::min<std::size_t>(lighting->pointLightCount, lighting->pointLights.size());
+            for (std::size_t i = 0; i < lightCount; ++i) {
+                const auto& light = lighting->pointLights[i];
+                if (!light.downlight || !(light.emitterHalfHeight > 0) || !(light.intensity > 0)) continue;
+                const auto offset = light.position - bounds.center;
+                if (std::abs(offset.x) <= bounds.extent.x && std::abs(offset.y) <= bounds.extent.y &&
+                    std::abs(offset.z) <= bounds.extent.z)
+                    score = std::max(score, relevance * std::min(.15F, .02F * light.intensity));
+            }
+        }
         Candidate entry{&mesh, score, serial++};
         if (count == items.size()) {
             if (!(entry < items.front())) return;

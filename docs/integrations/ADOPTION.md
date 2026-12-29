@@ -13,4 +13,4 @@
 | Alternative graphics | Filament isolated GLB preview; Wicked per-pass candidates; CACAO SPIR-V; FSR2, SDK, NRD and NVRHI reference trees | Execute an AO pass with real depth and normals; prove motion vectors before temporal upscaling. GI, SSR, volumetrics and GPU-driven culling require individual measured routes. |
 | Studio and QA | Real asset-cooker entry points, canonical roster and independent contract tests; Windows/Linux CI for enabled native targets | Port only one approved visual workspace at a time. Repeat hardware, accessibility and performance tests for the actual editor action and selected game workload. |
 
-The full editor suite, reference engines, asset libraries and experimental backends are separate owner-directed packages. The [team handoff](handoffs/TEAMS.md) names the next observable test for each department.
+The full editor suite, reference engines, asset libraries and experimental backends are separate owner-directed packages. The [integration reference](handoffs/TEAMS.md) lists tests by subsystem.

@@ -31,6 +31,9 @@ public:
     const bool linearHdr;
 
     [[nodiscard]] VkDevice device() const { return context_.device(); }
+    [[nodiscard]] PipelineBuildTarget forPass(VkRenderPass pass, VkExtent2D extent) const {
+        return {context_, pass, extent, counters_, linearHdr};
+    }
     void setObjectName(std::uint64_t handle, VkObjectType type, std::string_view name) {
         context_.setObjectName(handle, type, name);
     }
@@ -54,7 +57,7 @@ struct WorldOutputSpecialization final {
     const VkSpecializationInfo info{1, &entry, sizeof(enabled), &enabled};
 };
 
-enum class FullscreenPass { Sky, Bloom, Fxaa, Gtao, HdrResolve };
+enum class FullscreenPass { Sky, Bloom, Fxaa, Gtao, HdrResolve, HdrReduce, HdrExposure, HdrComposite };
 [[nodiscard]] bool createFullscreenPipeline(PipelineBuildTarget build, FullscreenPass pass, VkDescriptorSetLayout descriptor,
     VkPipelineLayout& layout, VkPipeline& pipeline);
 [[nodiscard]] bool createContactShadowPipeline(PipelineBuildTarget build, VkPipelineLayout& contactShadowPipelineLayout, VkPipeline& contactShadowPipeline);

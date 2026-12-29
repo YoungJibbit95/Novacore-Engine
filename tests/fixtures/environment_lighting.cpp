@@ -81,14 +81,31 @@ vec3 skyScatter(vec3 background, vec3, vec3, vec3, vec4, float) { return backgro
 #include "environment.inc"
 #include "environment/atmosphere/fog_transport.glsl"
 
+// The probe fixture executes the spatial lookup. Supply a known response
+// here to test which terms the actual material composition modulates.
+bool useLocal;
+unsigned v_dynamic;
+int probeQueries;
+bool localIrradianceEnabled() { return useLocal; }
+vec3 localIrradianceFactor(vec3 p, vec3 n) {
+    ++probeQueries;
+    check(p.z == 4.f && n.y == 1.f, "probe world position or geometric normal");
+    return {0.f, .25f, .75f};
+}
+
 vec3 shade(vec3 albedo, float metallic, float roughness, float nv, float elevation = 1.f) {
     vec3 normal = {0, 1, 0}, surfaceNormal = {0, elevation, 0}, lightDir = normal;
+    vec3 v_world_position{2, 3, 4};
     vec3 view = {sqrt(1.f - nv * nv), nv, 0};
     float ambient = 1, normalVariance = 0, alphaSquared = materialGgxAlphaSquared(roughness, normalVariance);
     reads = 0;
+    probeQueries = 0;
 #define MATERIAL_ENVIRONMENT
+#define NOVACORE_DAYLIGHT_FRAME 1
 #include "indirect.inc"
+#undef NOVACORE_DAYLIGHT_FRAME
 #undef MATERIAL_ENVIRONMENT
+    check(probeQueries == int(useLocal && !(v_dynamic & 4u)), "disabled material probe access");
     check(reads == ((nv > 0 && material_frame.parameters.y > .5f) ? 2 : 0), "IBL lookup budget");
     return indirect;
 }
@@ -144,14 +161,34 @@ void checkEnergy() {
                 size * size, previousPeak, error);
     check(shade(vec3(1), 1, 1, 1, -1).x == 0, "reflection below geometric horizon");
     check(shade(vec3(.4f), 0, .4f, 0).x == .4f, "back-facing view");
+    const vec3 conductor = shade(vec3(.5f), 1, .4f, 1);
+    useLocal = true;
+    const vec3 reflected = shade(vec3(.5f), 1, .4f, 1);
+    for (int c = 0; c < 3; ++c) check(conductor[c] == reflected[c], "probe tinted sky reflection");
+    useLocal = false;
     material_frame.parameters.y = 0;
     material_frame.hemisphere_slope.y = .25f;
     vec3 fallback = shade(vec3(.5f), .5f, .4f, 1);
     check(fallback.x == .25f && fallback.y == .3125f, "unprepared sky preserves diffuse hemisphere");
+    useLocal = true;
+    material_frame.ambient_radiance = vec4(.5f, .25f, .125f, 0);
+    const vec3 dusk = shade(vec3(.5f), .5f, .4f, 1);
+    for (unsigned flags = 0; flags < 8; ++flags) {
+        v_dynamic = flags;
+        const vec3 actual = shade(vec3(.5f), .5f, .4f, 1);
+        const vec3 expected = (flags & 4u) ? fallback * vec3{.5f,.25f,.125f} : dusk;
+        for (int c = 0; c < 3; ++c) check(actual[c] == expected[c], "camera exclusion or TP illumination");
+    }
+    v_dynamic = 0;
+    check(dusk.x == 0.f && dusk.y == fallback.y * .25f * .25f && dusk.z == fallback.z * .75f * .125f,
+          "probe transfer follows ambient daylight and hemisphere");
+    material_frame.ambient_radiance = vec4(1);
+    useLocal = false;
 }
 
-struct { vec4 parameters{0, 0, 1, 0}, toward_sun{0, 1, 0, 8}; } shadow;
-constexpr int directional_shadow = 0;
+struct { vec4 parameters{0, 0, 1, 0}, toward_sun{0, 1, 0, 8}, cascade{}; } shadow;
+constexpr int directional_shadow = 0, directional_shadow_near = 1;
+vec4 mix(vec4 a, vec4 b, float t) { return a + (b-a)*t; }
 int mask, gathers;
 vec4 textureGather(int, vec2, int) {
     check(gathers < 6, "unexpected shadow read");
@@ -179,7 +216,7 @@ void checkShadows() {
               visibility > 0 && visibility < 1, "full or partial blocker classification");
     }
     vec3 normal = {0, 1, 0}, view = normal, lightDir = normal, surfaceNormal = normal;
-    vec3 v_world_position{}, albedo = vec3(1);
+    vec3 v_world_position{}, albedo = vec3(1), contactSolar{};
     float metallic = 0, alphaSquared = .5f, ambient = .25f;
     for (float v : {0.f, 1e-7f, .2f, .95f, 1.f}) {
         visibility = v;

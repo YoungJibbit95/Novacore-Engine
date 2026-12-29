@@ -1,8 +1,10 @@
 #include "document/EditorSession.hpp"
+#include "document/CollisionTransform.hpp"
 #include "assets/Meadow.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <unordered_set>
 
 namespace novacore::editor {
 using namespace world;
@@ -30,8 +32,12 @@ WorldDocument example() {
 }
 
 WorldObject* EditorSession::object() {
+    if (selected.empty()) return nullptr;
+    if (activeIndex_<doc.objects.size()&&doc.objects[activeIndex_].id==selected)
+        return &doc.objects[activeIndex_];
     const auto it = std::find_if(doc.objects.begin(), doc.objects.end(),
         [&](const WorldObject& o) { return o.id == selected; });
+    activeIndex_=static_cast<std::size_t>(it-doc.objects.begin());
     return it == doc.objects.end() ? nullptr : &*it;
 }
 
@@ -65,7 +71,20 @@ void EditorSession::commit(std::size_t index,std::optional<WorldObject> before,
 void EditorSession::commitChanges(std::vector<ObjectDelta> changes,std::string selection,std::string message,unsigned version) {
     if (changes.empty()||drag) return;
     SelectionOrder after;
-    if (selection==selected) after=order_;
+    if (selection==selected) {
+        after=order_;
+        // A deleted or released child must not move again on the next model
+        // gesture. A body selected on its own stays active for hand edits.
+        std::unordered_set<std::string_view> removed;
+        for (const auto& change:changes) if (change.before) {
+            if (!change.after) removed.insert(change.before->id);
+            else if (body::detached(*change.after)) {
+                const auto owner=body::owner(*change.before,projectLinks());
+                if (!owner.empty()&&selectionRank(std::string(owner))) removed.insert(change.before->id);
+            }
+        }
+        if (!removed.empty()) std::erase_if(after,[&](const auto& id){return removed.contains(id);});
+    }
     else if (!selection.empty()) after.push_back(std::move(selection));
     else if (!order_.empty()) {
         // Delete acts on the active object, leaving the preceding member active.
@@ -86,13 +105,17 @@ void EditorSession::commitOrdered(std::vector<ObjectDelta> changes,SelectionOrde
 
 bool EditorSession::appendObjects(std::vector<WorldObject> objects,std::string message,BatchSelection selection) {
     if (drag) return false;
-    if (objects.empty()||doc.objects.size()>=kWorldObjectLimit||objects.size()>kWorldObjectLimit-doc.objects.size()) {
-        status="OBJECT LIMIT OR EMPTY BATCH"; return false;
-    }
+    if (objects.empty()) { status="EMPTY BATCH"; return false; }
+    if (objects.size()>room()) { status=objectBudgetError(objects.size(),room()); return false; }
     const auto previousId=nextId;
+    // A dense map can already contain thousands of generated IDs. Scan those
+    // names once per transaction, not once per candidate in every copy.
+    std::unordered_set<std::string_view> used;
+    used.reserve(doc.objects.size());
+    for (const auto& current:doc.objects) used.insert(current.id);
     unsigned version=doc.schemaVersion;
     for (auto& object:objects) {
-        object.id=newId();
+        do { object.id="box-"+std::to_string(nextId++); } while (used.contains(object.id));
         version=schemaFor(object,version);
     }
     if (auto error=validateWorldDocument({version,doc.id,objects})) {
@@ -165,6 +188,23 @@ void EditorSession::setValue(unsigned row,float amount) {
     }
     *v=amount;
     if (!valid(changed)) return;
+    if (auto parts=group::modelParts(*this,*current);!parts.empty()) {
+        if (row==4) {
+            const auto turn=amount-std::get<WorldMeshInstance>(current->data).rotationDegrees.y;
+            if (std::remainder(turn,90.F)!=0) { status="Collision boxes require quarter turns."; return; }
+            for (auto& part:parts) {
+                group::turn(*part.after,current->position,turn);
+                if (!valid(*part.after)) return;
+            }
+        } else if (row>=6) {
+            if (!group::resizeModel(*this,parts,std::get<WorldMeshInstance>(changed.data).scale)) return;
+        } else {
+            status="Select the model and its bodies. Only upright quarter turns are supported.";
+            return;
+        }
+        commitChanges(std::move(parts),selected,"MODEL AND COLLISION CHANGED",doc.schemaVersion);
+        return;
+    }
     commit(static_cast<std::size_t>(current-doc.objects.data()),*current,changed,selected,"TRANSFORM CHANGED");
 }
 
@@ -174,6 +214,7 @@ void EditorSession::change(unsigned row,float amount) {
 
 void EditorSession::toggleCollision() {
     if (auto* current=object()) {
+        if (group::linkedModel(*this,*current)) { status="Detach or delete the body to remove its collision."; return; }
         auto changed=*current;
         if (auto* box=std::get_if<WorldBox>(&changed.data)) {
             box->blocksMovement=!box->blocksMovement;
@@ -188,6 +229,7 @@ void EditorSession::setMeshCollision(std::optional<bool> blocks) {
     auto changed=*current;
     auto* mesh=std::get_if<WorldMeshInstance>(&changed.data);
     if (!mesh||mesh->blocksMovement==blocks) return;
+    if (group::hasColliders(doc,*current)) { status="Remove the custom bodies first."; return; }
     mesh->blocksMovement=blocks;
     if (valid(changed)) commit(static_cast<std::size_t>(current-doc.objects.data()),*current,std::move(changed),selected,"MESH COLLISION UPDATED");
 }
@@ -195,6 +237,7 @@ void EditorSession::setMeshCollision(std::optional<bool> blocks) {
 bool EditorSession::setTexture(std::string assetId,float tiling) {
     if (drag) return false;
     auto* current=object();
+    if (current&&group::colliderModel(doc,*current)) { status="Apply the texture to the model."; return false; }
     if (!current||(!std::holds_alternative<WorldBox>(current->data)&&
                    !std::holds_alternative<WorldMeshInstance>(current->data))) return false;
     if (assetId.empty()) tiling=1.0F;
@@ -209,14 +252,18 @@ bool EditorSession::setTexture(std::string assetId,float tiling) {
 }
 
 std::string EditorSession::newId() {
-    std::string id;
-    do { id="box-"+std::to_string(nextId++); } while (findWorldObject(doc,id));
+    std::string id="box-"+std::to_string(nextId++);
+    if (!findWorldObject(doc,id)) return id;
+    std::unordered_set<std::string_view> used;
+    used.reserve(doc.objects.size());
+    for (const auto& current:doc.objects) used.insert(current.id);
+    do { id="box-"+std::to_string(nextId++); } while (used.contains(id));
     return id;
 }
 
 void EditorSession::addBox() {
     if (drag) return;
-    if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return; }
+    if (!room()) { status=objectBudgetError(1,0); return; }
     const auto id=newId();
     commit(doc.objects.size(),{},WorldObject{id,"New box",{0,0.5F,2},WorldBox{}},id,"BOX ADDED");
 }
@@ -227,7 +274,7 @@ bool EditorSession::addMesh(std::string assetId,Vec3 position,Vec3 rotationDegre
         return applyMeadow(*plan,position,rotationDegrees.y);
     }
     if (drag) return false;
-    if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return false; }
+    if (!room()) { status=objectBudgetError(1,0); return false; }
     const auto id=newId();
     WorldObject mesh{id,assetId,position,WorldMeshInstance{assetId,rotationDegrees}};
     if (!valid(mesh)) return false;
@@ -239,7 +286,41 @@ void EditorSession::duplicateObject() {
     if (drag) return;
     const auto* current=object();
     if (!current) { status="SELECT AN OBJECT"; return; }
-    if (doc.objects.size()>=kWorldObjectLimit) { status="OBJECT LIMIT"; return; }
+    if (!room()) { status=objectBudgetError(1,0); return; }
+    if (const auto* model=group::linkedModel(*this,*current)) current=model;
+    if (auto parts=group::modelParts(*this,*current);!parts.empty()) {
+        if (parts.size()>room()) { status=objectBudgetError(parts.size(),room()); return; }
+        const auto first=nextId;
+        std::unordered_set<std::string_view> used;
+        used.reserve(doc.objects.size());
+        for (const auto& o:doc.objects) used.insert(o.id);
+        const auto allocate=[&] {
+            std::string fresh;
+            do { fresh="box-"+std::to_string(nextId++); } while (used.contains(fresh));
+            return fresh;
+        };
+        std::string id;
+        do { id=allocate(); } while (std::ranges::any_of(group::suffixes,[&](auto ending) {
+            return used.contains(id+std::string(ending));
+        }));
+        for (std::size_t i=0;i<parts.size();++i) {
+            auto& delta=parts[i];
+            if (!body::owner(*delta.before,projectLinks()).empty()) {
+                delta.after->id=allocate();
+                if (!body::setOwner(*delta.after,id)) {
+                    nextId=first;
+                    status="Cannot store copied link for "+delta.before->id;
+                    return;
+                }
+            } else delta.after->id=id+delta.before->id.substr(current->id.size());
+            delta.after->position.x+=snap;
+            if (!valid(*delta.after)) { nextId=first; return; }
+            delta.index=doc.objects.size()+i;
+            delta.before.reset();
+        }
+        commitChanges(std::move(parts),id,"MODEL AND COLLISION DUPLICATED",doc.schemaVersion);
+        return;
+    }
     auto copy=*current;
     copy.id=newId();
     copy.position.x+=snap;
@@ -249,8 +330,16 @@ void EditorSession::duplicateObject() {
 }
 
 void EditorSession::deleteObject() {
-    if (auto* current=object())
-        commit(static_cast<std::size_t>(current-doc.objects.data()),*current,{},{},"OBJECT DELETED");
+    auto* current=object();
+    if (!current||drag) return;
+    if (auto parts=group::modelParts(*this,*current);!parts.empty()) {
+        std::ranges::sort(parts,std::greater{},&ObjectDelta::index);
+        for (auto& item:parts) item.after.reset();
+        commitOrdered(std::move(parts),{},"MODEL AND COLLISION DELETED",doc.schemaVersion);
+        return;
+    }
+    const auto* model=group::linkedModel(*this,*current);
+    commit(static_cast<std::size_t>(current-doc.objects.data()),*current,{},model?model->id:std::string{},"OBJECT DELETED");
 }
 
 } // namespace novacore::editor

@@ -175,6 +175,10 @@ bool EditorSession::openProjectMap(const ProjectMapEntry& entry,bool discardChan
     return true;
 }
 
+std::string_view EditorSession::savedMapBytes() const {
+    return savedMap_?std::string_view(savedMap_->bytes):std::string_view{};
+}
+
 bool EditorSession::load(const fs::path& path) {
     const auto parent=identity(parentOf(path)),file=identity(path);
     if (!parent||!file) { status="MAP UNAVAILABLE OR LINKED"; return false; }
@@ -187,6 +191,8 @@ bool EditorSession::load(const fs::path& path) {
     }
     finishDrag(true);
     doc=std::move(candidate);
+    playtest.error.clear();
+    playtest.retry=false;
     savedMap_=std::make_shared<MapBinding>(MapBinding{*parent,*file,std::move(data)});
     if (path.extension()==".map") projectMapSource=savedMap_->bytes;
     else projectMapSource.reset();

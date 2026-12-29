@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MeshYawCache.hpp"
 #include "../../../camera/RenderMath.hpp"
 #include "../../../lighting/MeshLighting.hpp"
 #include "../../VulkanShaderInterfaces.hpp"
@@ -9,20 +10,21 @@
 #include <array>
 #include <bit>
 #include <cstdint>
-#include <optional>
 
 namespace novacore::render::detail::mesh_draw {
 
-// Axis-aligned instances need the same reciprocal validation but no trigonometry.
-// Negative zero goes through the original formula to preserve quaternion sign bits.
-[[nodiscard]] inline std::optional<MeshNormalTransform> drawNormalTransform(const RenderMesh3D& mesh) {
-    const auto angleBits = std::bit_cast<std::uint32_t>(mesh.yawDegrees) |
-                           std::bit_cast<std::uint32_t>(mesh.pitchDegrees) |
-                           std::bit_cast<std::uint32_t>(mesh.rollDegrees);
-    if (angleBits != 0) return meshNormalTransform(mesh);
-    const auto inverseScale = meshInverseScale(mesh);
-    if (!inverseScale) return std::nullopt;
-    return MeshNormalTransform{{0.0F, 0.0F, 0.0F, 1.0F}, *inverseScale};
+// Called only after meshInverseScale admitted this same immutable instance.
+// Keep the original quaternion arithmetic on misses, including signed zeros.
+// The reciprocal scale always belongs to this instance, even on a cache hit.
+[[nodiscard]] inline MeshNormalTransform drawNormalTransform(
+    const RenderMesh3D& mesh, const std::array<float, 3>& inverseScale, MeshYawCache<4>& rotations) {
+    const auto tilt = std::bit_cast<std::uint32_t>(mesh.pitchDegrees) |
+                      std::bit_cast<std::uint32_t>(mesh.rollDegrees);
+    if (tilt != 0) return *meshNormalTransform(mesh);
+    if (std::bit_cast<std::uint32_t>(mesh.yawDegrees) == 0) {
+        return {{0.0F, 0.0F, 0.0F, 1.0F}, inverseScale};
+    }
+    return {rotations.resolve(mesh.yawDegrees, [&] { return meshNormalTransform(mesh)->rotation; }), inverseScale};
 }
 
 [[nodiscard]] inline std::uint32_t packMetallicRoughness(const assets::GltfMaterialData* material) {

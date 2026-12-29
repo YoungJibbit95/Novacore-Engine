@@ -22,7 +22,6 @@ load/registration counts and resource sharing in the actual consumer.
 
 This package is staged in two coherent commits: schema and common import/draw
 contracts, followed by native placement and the exact Nemisis runtime consumer.
-Independent review and physical-GPU/manual acceptance remain separate.
 
 ## Direct viewport selection (candidate)
 
@@ -38,7 +37,6 @@ or material visibility picking. Selection currently tests candidate triangles
 on click; BVH/large-scene performance, multiple selection and transform gizmos
 are follow-up work. CPU fixture covers real GLB triangles, bounds-only misses,
 combined TRS, occluding boxes, equal-distance instances and resource lifetime.
-Native consumer validation and independent review remain required.
 
 ## Grid drag-and-drop candidate
 

@@ -24,9 +24,13 @@ void check(bool ok, const char* message) {
 }
 
 vec2 make2(float x) { return x; }
+vec2 make2(vec2 xy) { return xy; }
 vec2 make2(float x, float y) { return {x, y}; }
 vec3 make3(float x) { return x; }
 vec3 make3(float x, float y, float z) { return {x, y, z}; }
+vec4 make4(float x) { return x; }
+vec4 make4(vec3 xyz, float w) { return {xyz.x, xyz.y, xyz.z, w}; }
+#define vec4(...) make4(__VA_ARGS__)
 #define vec2(...) make2(__VA_ARGS__)
 #define vec3(...) make3(__VA_ARGS__)
 float dot(vec2 a, vec2 b) { return a.x * b.x + a.y * b.y; }
@@ -34,8 +38,12 @@ float dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 vec3 sin(vec3 a) { return {std::sin(a.x), std::sin(a.y), std::sin(a.z)}; }
 vec3 exp(vec3 a) { return {std::exp(a.x), std::exp(a.y), std::exp(a.z)}; }
 vec3 fract(vec3 a) { return a - __builtin_elementwise_floor(a); }
+vec2 fract(vec2 a) { return a - __builtin_elementwise_floor(a); }
 vec3 abs(vec3 a) { return __builtin_elementwise_abs(a); }
 vec2 min(vec2 a, vec2 b) { return __builtin_elementwise_min(a, b); }
+vec4 step(vec4 edge, vec4 v) { return __builtin_convertvector(v >= edge, vec4) * -1.F; }
+float mix(float a, float b, float t) { return a * (1 - t) + b * t; }
+vec4 mix(vec4 a, vec4 b, float t) { return a * (1 - t) + b * t; }
 vec3 mix(vec3 a, vec3 b, float t) { return a * (1 - t) + b * t; }
 float smoothstep(float a, float b, float x) {
     float t = std::clamp((x - a) / (b - a), 0.F, 1.F);
@@ -47,16 +55,24 @@ vec3 smoothstep(vec3 a, vec3 b, vec3 x) {
 using std::abs;
 struct {
     vec4 right{1, 0, 0, 0}, down{0, -1, 0, 0}, forward{0, 0, 1, 0};
-    vec4 inspection{}, eye{};
+    struct { unsigned w; } inspection{};
+    vec4 eye{};
 } material_frame;
 vec3 v_world_position{};
 constexpr int planar_capture = 2;
 int samples{};
 vec4 pixel{};
+vec4 baseDepth{}, shiftedDepth{};
+bool displaced(vec2 uv) { return uv.x > .501F; }
+vec2 textureSize(int, int) { return {480, 270}; }
+vec4 textureGather(int, vec2 uv, int channel) {
+    check(channel == 3, "depth in capture alpha");
+    return displaced(uv) ? shiftedDepth : baseDepth;
+}
 vec4 textureLod(int sampler, vec2 uv, float level) {
     check(sampler == 2 && level == 0 && std::isfinite(uv.x) && std::isfinite(uv.y), "capture sample");
     ++samples;
-    return pixel;
+    return displaced(uv) ? vec4(vec3(0, 1, 0), 1) : pixel;
 }
 #define MATERIAL_ENVIRONMENT
 #include "water_light.inc"
@@ -139,6 +155,59 @@ void checkBlend() {
     pixel = {1, 0, 0, 1};
     check(blend().x == 1 && planarHit == 1, "full hit");
 }
+
+void checkShore() {
+    const vec2 column{.125F, -4096.F};
+    check(!lakeDepthAvailable(column), "R55 ignores bathymetry");
+    material_frame.inspection.w = 2;
+    check(lakeDepthAvailable(column) && !lakeDepthAvailable(vec2(0)) &&
+          !lakeDepthAvailable(vec2(4, -4096)) && !lakeDepthAvailable(vec2(-1, -4096)),
+          "require opted-in, finite, tagged metric depths");
+    check(lakeCoverage(0, 0) == 0 && lakeCoverage(.3F, .1F) == 1 &&
+          lakeCoverage(.1F, .1F) < lakeCoverage(.1F, 0), "soft contact at grazing angle");
+    float previous = 1.F;
+    for (int i = 0; i <= 375; ++i) {
+        float depth = i * .01F;
+        auto bright = lakeDiffuse(vec3(.4F), depth, .7F, .25F);
+        auto dark = lakeDiffuse(vec3(.05F), depth, .7F, .25F);
+        float contrast = bright.y - dark.y;
+        check(contrast > 0 && contrast < previous, "bed contrast must fall along longer paths");
+        previous = contrast;
+    }
+    const vec3 sky{.2F, .4F, .8F}, mirror{.3F, .25F, 1}, view{0, .25F, -1};
+    auto blend = [&] { planarHit = 0; return planarRadiance(sky, view, mirror, .12F); };
+    meshWater = true;
+    check(blend().x == sky.x, "missing capture");
+    material_frame.inspection.w = 3;
+    check(blend().x == sky.x, "puddle capture cannot light a depth lake");
+    material_frame.inspection.w = 7;
+    meshWater = false;
+    check(blend().x == sky.x, "no lake mirror on coplanar wet rock");
+    meshWater = true;
+    shiftedDepth = 23.F;
+    check(blend().x == sky.x && planarHit == 0, "sky cannot pull in a displaced silhouette");
+    baseDepth = 4.F;
+    check(blend().x == 1 && planarHit == 1, "foremost rock occludes a more distant reflection");
+    shiftedDepth = 4.F;
+    check(blend().y == 1, "continuous depths retain wave motion");
+    shiftedDepth.x = 0;
+    check(blend().x == 1, "a single uncovered offset tap rejects the distortion");
+    vec4 boundary = {4, 4, 8, 4};
+    float trust = 1;
+    bool partial = false;
+    for (int i = 0; i <= 250; ++i) {
+        float weight = planarContinuity(vec4(4), vec2(0), boundary, vec2(i * .0001F, 0));
+        check(weight <= trust && trust - weight < .03F, "continuous distortion at a depth edge");
+        partial |= weight > 0 && weight < 1;
+        trust = weight;
+    }
+    check(partial && trust == 0, "feather before the occluder");
+    check(planarCoverage(vec4{0,0,0,1}, vec2{.25F,.5F}) == .375F, "Vulkan gather order and fractional edge");
+    waterCoverage = 0;
+    check(blend().x == sky.x && planarHit == 0, "no mirror on dry bed");
+    std::printf("376 depths, shallow/deep green contrast %.5f/%.5f, occlusion guards passed\n",
+                .35F, previous);
+}
 } // namespace
 
 int main() {
@@ -146,4 +215,5 @@ int main() {
     checkWaterColumn();
     checkFocus();
     checkBlend();
+    checkShore();
 }

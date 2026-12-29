@@ -18,13 +18,22 @@ bool packet() {
     box.center = {1, -3, 5};
     box.halfExtents = {-1, 0, 0.125F};
     box.color = {1.5F, 0.4F, 0.2F, 0.75F};
-    box.receivesShadow = false;
-    const auto instance = worldBoxInstance(box);
-    box.receivesShadow = true;
-    box.castsShadow = false;
-    return instance.centerReceiver == std::array{1.0F, -3.0F, 5.0F, 0.0F} &&
-           instance.extent == std::array{0.001F, 0.001F, 0.125F, 0.0F} &&
-           instance.color == box.color && worldBoxInstance(box).centerReceiver[3] == 1.0F;
+    for (bool receives : {false, true}) {
+        for (bool casts : {false, true}) {
+            box.receivesShadow = receives;
+            box.castsShadow = casts;
+            box.receivesLocalIrradiance = true;
+            const auto instance = worldBoxInstance(box);
+            if (instance.centerReceiver != std::array{1.0F, -3.0F, 5.0F, receives ? 1.0F : 0.0F} ||
+                instance.extent != std::array{0.001F, 0.001F, 0.125F, casts ? 0.0F : 1.0F} ||
+                instance.color != box.color) return false;
+            box.receivesLocalIrradiance = false;
+            const auto camera = worldBoxInstance(box);
+            if (camera.centerReceiver != instance.centerReceiver || camera.color != instance.color ||
+                camera.extent[3] != instance.extent[3] + 2.F) return false;
+        }
+    }
+    return true;
 }
 
 bool planes() {

@@ -38,13 +38,15 @@ struct DirectionalShadowCamera final {
     float radius = 0;
     float texelWorldSize = 0;
     float receiverDistance = 0;
+    bool stableFiltering = false;
 };
 
 // Covers a camera-centred receiver sphere of radius distance. Casters may lie
 // outside that sphere toward the sun, but must intersect the bounded light
-// frustum: XY +/-distance and depth 0..4*distance. No cascade/world-size claim.
+// frustum: XY +/-extent and depth 0..4*extent.
 [[nodiscard]] inline std::optional<DirectionalShadowCamera>
-directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float distance, std::uint32_t resolution) {
+directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float distance, std::uint32_t resolution,
+                        bool stableFiltering = false) {
     if (!finiteVec3(cameraPosition) || !finiteVec3(towardSun) ||
         !validDirectionalShadowSettings(resolution, distance, 0, 0)) {
         return std::nullopt;
@@ -66,7 +68,8 @@ directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float d
     const float extent = distance + texel;
     const float centerX = std::round(dotVec3(cameraPosition, right) / texel) * texel;
     const float centerY = std::round(dotVec3(cameraPosition, up) / texel) * texel;
-    const float centerZ = dotVec3(cameraPosition, forward);
+    const float eyeDepth = dotVec3(cameraPosition, forward);
+    const float centerZ = stableFiltering ? std::round(eyeDepth / texel) * texel : eyeDepth;
     const auto center = right * centerX + up * centerY + forward * centerZ;
     if (!finiteVec3(center)) {
         return std::nullopt;
@@ -84,8 +87,52 @@ directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float d
     projection.at(0, 0) = 1.0F / extent;
     projection.at(1, 1) = -1.0F / extent; // same Vulkan Y convention as world geometry
     projection.at(2, 2) = 1.0F / (4.0F * extent);
-    return DirectionalShadowCamera{
-        multiply(projection, view), towardSun, right, up, forward, center, extent, texel, distance};
+    auto clip = multiply(projection, view);
+    if (stableFiltering) {
+        // Build translation directly from integer grid cells. Projecting
+        // the eye back through the basis lets depth movement perturb XY.
+        const float step = 2.0F / static_cast<float>(resolution);
+        clip.at(0, 3) = -std::round(centerX / texel) * step;
+        clip.at(1, 3) = std::round(centerY / texel) * step;
+        clip.at(2, 3) = 0.5F - std::round(centerZ / texel) * (0.25F * step);
+    }
+    return DirectionalShadowCamera{clip, towardSun, right, up, forward, center, extent, texel, distance, stableFiltering};
+}
+
+// Crop the far light in XY only. At grazing angles a building well outside
+// the near receiver sphere can still cast a shadow on the player's feet.
+[[nodiscard]] inline std::optional<DirectionalShadowCamera>
+nearShadowCamera(const DirectionalShadowCamera& farLight, math::Vec3 cameraPosition, std::uint32_t resolution) {
+    constexpr float scale = 4.0F;
+    const float distance = farLight.receiverDistance / scale;
+    if (!finiteVec3(cameraPosition) || !validDirectionalShadowSettings(resolution, distance, 0, 0) ||
+        !(farLight.texelWorldSize > 0) ||
+        std::round(2.0F * farLight.radius / farLight.texelWorldSize) != static_cast<float>(resolution)) {
+        return std::nullopt;
+    }
+
+    auto light = farLight;
+    light.radius /= scale;
+    light.texelWorldSize /= scale;
+    // End the radial blend three texels inside the projection. Half a texel
+    // can go to snapping and the 4x4 gather reaches two more in each axis.
+    light.receiverDistance = distance - 2.0F * light.texelWorldSize;
+
+    // Snap the actual eye, not the already snapped far centre. Write the
+    // translation in integer texel steps so motion along Z cannot perturb XY.
+    const float x = std::round(dotVec3(cameraPosition, light.right) / light.texelWorldSize);
+    const float y = std::round(dotVec3(cameraPosition, light.up) / light.texelWorldSize);
+    light.center = light.right * (x * light.texelWorldSize) + light.up * (y * light.texelWorldSize) +
+                   light.forward * dotVec3(farLight.stableFiltering ? farLight.center : cameraPosition, light.forward);
+    if (!finiteVec3(light.center)) return std::nullopt;
+    for (std::size_t column = 0; column < 3; ++column) {
+        light.viewProjection.at(0, column) *= scale;
+        light.viewProjection.at(1, column) *= scale;
+    }
+    const float clipStep = 2.0F / static_cast<float>(resolution);
+    light.viewProjection.at(0, 3) = -x * clipStep;
+    light.viewProjection.at(1, 3) = y * clipStep; // Vulkan Y is inverted
+    return light;
 }
 
 // An affine projection of a local box has an exact interval on each shadow
@@ -131,19 +178,39 @@ directionalShadowCamera(math::Vec3 cameraPosition, math::Vec3 towardSun, float d
 struct DirectionalShadowUniforms final {
     std::array<float, 16> lightViewProjection{};
     std::array<float, 4> cameraRight{}; // xyz ray basis, w world metres per shadow texel
-    std::array<float, 4> cameraDown{};
+    std::array<float, 4> cameraDown{}; // xyz ray basis, w wind clock in cycles
     std::array<float, 4> cameraForward{};
     std::array<float, 4> cameraPositionDistance{};
-    std::array<float, 4> parameters{}; // receiver depth bias, normal bias, texel size, enabled
+    std::array<float, 4> parameters{}; // depth bias, normal bias, texel size, mode (0 off, 1 classic, 2 stable)
     std::array<float, 4> towardSun{}; // xyz light direction, w penumbra texels per unit of light depth
+    std::array<float, 4> cascade{}; // clip XY scale, offset X/Y, near blend end in metres (zero for one map)
 };
-static_assert(sizeof(DirectionalShadowUniforms) == 160);
+static_assert(sizeof(DirectionalShadowUniforms) == 176);
 static_assert(offsetof(DirectionalShadowUniforms, cameraRight) == 64);
 static_assert(offsetof(DirectionalShadowUniforms, cameraDown) == 80);
 static_assert(offsetof(DirectionalShadowUniforms, cameraForward) == 96);
 static_assert(offsetof(DirectionalShadowUniforms, cameraPositionDistance) == 112);
 static_assert(offsetof(DirectionalShadowUniforms, parameters) == 128);
 static_assert(offsetof(DirectionalShadowUniforms, towardSun) == 144);
+static_assert(offsetof(DirectionalShadowUniforms, cascade) == 160);
+
+inline void setNearShadow(DirectionalShadowUniforms& uniforms, const DirectionalShadowCamera& farLight,
+                          const DirectionalShadowCamera& nearLight) {
+    const float scale = farLight.radius / nearLight.radius;
+    uniforms.cascade = {
+        scale,
+        nearLight.viewProjection.at(0, 3) - scale * farLight.viewProjection.at(0, 3),
+        nearLight.viewProjection.at(1, 3) - scale * farLight.viewProjection.at(1, 3),
+        nearLight.receiverDistance,
+    };
+}
+
+// Use the same integrated wind clock as solar clouds. A paused or scrubbed
+// presentation remains deterministic. Both bank waves wrap in whole turns.
+[[nodiscard]] inline float shadowWindCycle(const RenderSky& sky) {
+    const float seconds = sky.solarAtmosphere ? sky.cloudSeconds : sky.panoramaSeconds;
+    return std::isfinite(seconds) ? std::fmod(seconds, 2048.F) / 2048.F : 0.F;
+}
 
 [[nodiscard]] inline DirectionalShadowUniforms
 directionalShadowUniforms(const DirectionalShadowCamera& light, const RenderCamera3D& camera, std::uint32_t width,
@@ -162,7 +229,8 @@ directionalShadowUniforms(const DirectionalShadowCamera& light, const RenderCame
         {rays.down.x, rays.down.y, rays.down.z, 0},
         {rays.forward.x, rays.forward.y, rays.forward.z, 0},
         {camera.position.x, camera.position.y, camera.position.z, light.receiverDistance},
-        {depthBias, normalBias, light.texelWorldSize / (2.0F * light.radius), enabled ? 1.0F : 0.0F},
+        {depthBias, normalBias, light.texelWorldSize / (2.0F * light.radius),
+         enabled ? (light.stableFiltering ? 2.0F : 1.0F) : 0.0F},
         {light.towardSun.x, light.towardSun.y, light.towardSun.z, penumbraScale},
     };
 }

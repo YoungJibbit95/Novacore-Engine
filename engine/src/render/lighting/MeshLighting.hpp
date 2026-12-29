@@ -76,7 +76,8 @@ struct MeshNormalTransform final {
 // The textured pipeline uses GGX and has no legacy rim/specular multipliers.
 // Reuse their two lanes. Water has low=1-depth/8 and high=phase. Solids
 // reserve low=0..0.25 for exposure to rain and high=0..1 for snow.
-// The gap below 0.5 holds terrain and foliage with 12-bit wetness.
+// The gap below 0.5 holds terrain and foliage with 12-bit wetness, plus
+// five opt-in substrate bands from 0x4200..0x4aff with 8-bit wetness.
 // Zero optical depth preserves the original water encoding.
 [[nodiscard]] inline std::uint32_t packMeshSurfaceResponse(
     const RenderMesh3D& mesh, bool textured, float rim, float specular) {
@@ -87,6 +88,12 @@ struct MeshNormalTransform final {
         if (mesh.surfaceWetness == 0 && mesh.surfaceSnow == 0 &&
             mesh.surfaceProfile == RenderSurfaceProfile::Standard) return 0;
         const auto wet = std::isfinite(mesh.surfaceWetness) ? std::clamp(mesh.surfaceWetness, 0.F, 1.F) : 0.F;
+        if (mesh.surfaceProfile >= RenderSurfaceProfile::Meadow &&
+            mesh.surfaceProfile <= RenderSurfaceProfile::WeatheredStone) {
+            const auto layer = static_cast<unsigned>(mesh.surfaceProfile) -
+                               static_cast<unsigned>(RenderSurfaceProfile::Meadow);
+            return packUnitPair(wet / 257.F, mesh.surfaceSnow) + 0x4200U + layer * 0x200U;
+        }
         // See materialProfileWetness in material_filter.glsl. Both bands
         // have a guard interval on either side for interpolated UNORMs.
         if (mesh.surfaceProfile == RenderSurfaceProfile::Terrain)

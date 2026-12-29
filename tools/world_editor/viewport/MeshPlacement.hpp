@@ -28,14 +28,24 @@ private:
 struct EditorSession;
 class WorldMeshResources;
 
+// Hit the horizontal plane through a group pivot, in framebuffer pixels.
+[[nodiscard]] std::optional<math::Vec3> placementOnPlane(
+    const render::RenderCamera3D& camera,unsigned width,unsigned height,
+    float x,float y,float planeHeight);
+
 // Intersect the actual framebuffer ray with Y=0 and snap X/Z.
 [[nodiscard]] std::optional<math::Vec3> meshPlacementOnGrid(
     const render::RenderCamera3D& camera,unsigned width,unsigned height,
     float x,float y,float originHeight,float gridStep=0.25F);
 
 // First surface slice: nearest visible box or imported mesh geometry.
-// Only upward horizontal support is accepted; a wall or slope occluding
-// a floor is an invalid target, not a reason to place through it.
+// Placement requires horizontal support by default. Footway points can
+// also snap to visible walkable slopes. Never pick through an occluder.
+[[nodiscard]] std::optional<math::Vec3> placementOnSupport(
+    const EditorSession& editor,const WorldMeshResources* meshes,
+    const render::RenderCamera3D& camera,unsigned width,unsigned height,float x,float y,float originHeight=0,
+    float minimumUp=.99999F);
+
 // Surface mode uses exact unsnapped X/Z and the same local bottom offset.
 // Both click placement and drag preview/release call this shared function.
 [[nodiscard]] std::optional<math::Vec3> meshPlacementPosition(

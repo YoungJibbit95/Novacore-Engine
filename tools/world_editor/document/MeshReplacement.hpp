@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace novacore::assets { class AssetManifest; }
@@ -22,7 +23,9 @@ enum class MovementChoice { Unreviewed, KeepBlockingState, InheritTarget };
 // A proposed edit. No preview object enters the document or save stream.
 class MeshReplacement {
 public:
-    [[nodiscard]] bool prepare(EditorSession& editor,const std::string& target);
+    // The catalog tool can replace a mixed selection. Cost comparisons are
+    // scoped to one original mesh while retaining the whole selection.
+    [[nodiscard]] bool prepare(EditorSession& editor,const std::string& target,std::string_view onlySource={});
     [[nodiscard]] bool current(const EditorSession& editor) const;
     [[nodiscard]] bool commit(EditorSession& editor);
     [[nodiscard]] MovementImpact movementImpact(const assets::AssetManifest& catalog) const;

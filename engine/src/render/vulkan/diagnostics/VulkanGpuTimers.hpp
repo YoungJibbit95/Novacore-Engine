@@ -14,7 +14,7 @@ namespace novacore::render::detail {
 template <std::uint32_t FrameSlots>
 class VulkanGpuTimers final {
 public:
-    enum Marker : std::uint32_t { Start, AfterSkinning, AfterShadow, AfterWorld, AfterPost, End, MarkerCount };
+    enum Marker : std::uint32_t { Start, AfterSkinning, AfterShadow, AfterReflection, BeforeOcclusion, BeforeHistory, AfterHistory, AfterWorld, AfterHdr, AfterPost, End, MarkerCount };
 
     void initialize(VkPhysicalDevice physical, VkDevice device, std::uint32_t family) {
         if (attempted_) return;
@@ -36,6 +36,8 @@ public:
         VkQueryPool pool = VK_NULL_HANDLE;
         if (vkCreateQueryPool(device, &info, nullptr, &pool) == VK_SUCCESS) pool_ = pool;
     }
+
+    [[nodiscard]] bool available() const { return pool_ != VK_NULL_HANDLE; }
 
     void begin(VkCommandBuffer command, std::uint32_t slot, bool enabled) {
         recording_ = enabled && pool_ != VK_NULL_HANDLE;
@@ -65,7 +67,11 @@ public:
             return static_cast<double>((ticks[last] - ticks[first]) & mask_) * millisecondsPerTick_;
         };
         latest = {submission, elapsed(AfterSkinning, AfterShadow), elapsed(AfterShadow, AfterWorld),
-                  elapsed(AfterWorld, AfterPost), elapsed(AfterPost, End), elapsed(Start, AfterSkinning)};
+                  elapsed(AfterWorld, AfterPost), elapsed(AfterPost, End), elapsed(Start, AfterSkinning),
+                  elapsed(AfterShadow, AfterReflection), elapsed(BeforeOcclusion, BeforeHistory),
+                  elapsed(BeforeHistory, AfterHistory)};
+        latest.opaqueMs = elapsed(AfterReflection, BeforeOcclusion);
+        latest.hdrResolveMs = elapsed(AfterWorld, AfterHdr);
     }
 
     void shutdown(VkDevice device) {

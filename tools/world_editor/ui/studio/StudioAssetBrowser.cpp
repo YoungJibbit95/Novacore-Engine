@@ -8,6 +8,8 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "ui/studio/StudioDrawData.hpp"
 #include "ui/studio/StudioTheme.hpp"
+#include "ui/studio/StudioKits.hpp"
+#include "ui/studio/StudioPalettes.hpp"
 #include "imgui.h"
 #include <cmath>
 #include <algorithm>
@@ -798,6 +800,9 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
     // Invalidate before any lookup, including while the dock tab is hidden.
     // Different project catalogs can have the same local revision number.
     if (state.catalog!=&browser || state.catalogRevision!=browser.catalogRevision()) {
+        resources.clearKit();
+        state.kits={};
+        state.palettes={};
         if (state.catalog) {
             preview.close();
             if (!state.reference.id.empty()) editor.status="Catalog changed. Pin a new comparison.";
@@ -817,6 +822,15 @@ bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMes
     }
     if (ImGui::Begin(catalogWorkspace?"Content Browser":"Asset Browser",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
+        if (catalogWorkspace&&drawKitNavigation(state,preview,resources,probes)) {
+            // Reopen the catalog sample when returning from a kit preview.
+            state.inspected.clear();
+            placed=state.palettes.active?palettes::draw(state.palettes,browser,preview,resources,editor,probes):
+                drawKitLibrary(state.kits,browser,preview,resources,editor,probes);
+            ImGui::EndDisabled();
+            ImGui::End();
+            return placed;
+        }
         probes.mapUsage.update(editor,&browser.manifest(),browser.catalogRevision());
         updateMapLinks(browser,editor,state,probes.mapUsage);
         const auto width=ImGui::GetContentRegionAvail().x;

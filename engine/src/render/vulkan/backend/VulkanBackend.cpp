@@ -14,6 +14,8 @@
 #include "../passes/environment/EnvironmentPass.hpp"
 #include "../passes/effects/AtmosphericParticlePass.hpp"
 #include "../passes/mesh/MeshPass.hpp"
+#include "../passes/mesh/MeshDrawMath.hpp"
+#include "../../visibility/CameraCulling.hpp"
 #include "../passes/reflection/PlanarReflectionPass.hpp"
 #include "../passes/mesh/GpuMeshDraws.hpp"
 #include "../passes/mesh/MeshHiZ.hpp"
@@ -21,6 +23,7 @@
 #include "../passes/world/WorldBoxPass.hpp"
 #include "../passes/shadows/DirectionalShadowPass.hpp"
 #include "../passes/compute/SkinningPass.hpp"
+#include "../rayquery/RayContactPass.hpp"
 #include "../../postprocessing/PostProcessPass.hpp"
 #include "../../postprocessing/gtao/GtaoPass.hpp"
 #include "../../postprocessing/history/WorldHistoryPass.hpp"
@@ -68,6 +71,7 @@
 #endif
 #include <vulkan/vulkan.h>
 #include "../diagnostics/VulkanGpuTimers.hpp"
+#include "../diagnostics/HistoryProfile.hpp"
 #include "../diagnostics/VulkanFrameCapture.hpp"
 #include "../presentation/VulkanPresentTiming.hpp"
 #include "../presentation/PresentationPolicy.hpp"
@@ -160,6 +164,11 @@ struct VulkanBackend::Impl final {
     detail::PostProcessPass postProcess;
     detail::GtaoPass gtao;
     detail::WorldHistoryPass worldHistory;
+    detail::RayContactPass rayContacts;
+    detail::HistoryOptions historyOptions{};
+    detail::MistBudget mistBudget{};
+    std::array<detail::MistBudget::Submission, kMaxFramesInFlight> submittedMist{};
+    detail::HistoryProfile historyProfile;
     detail::MeshLodHistory meshLodHistory;
     detail::GpuWorldBoxes gpuWorldBoxes;
     detail::GpuMeshDraws gpuMeshDraws;
@@ -457,10 +466,13 @@ struct VulkanBackend::Impl final {
             skyEnvironmentPrepared = worldMeshEnvironmentPipeline != VK_NULL_HANDLE &&
                 (!directionalShadowsPrepared || worldMeshEnvironmentShadowedPipeline != VK_NULL_HANDLE);
         }
+        const bool prioritize = createInfo.materialStreamImagesPerFrame &&
+                                materialTextureOwner.imageBudgetBytes() <= 1024ULL * 1024 * 1024;
+        std::optional<detail::CameraFrustum> view;
         detail::prepareMeshMaterials(frame.worldMeshes, meshStore.resources(), detail::resourceKey,
-            [this](detail::GpuMeshAsset& asset) {
+            [this](detail::GpuMeshAsset& asset, bool viewModel) {
                 asset.materialTextures = materialTextureOwner.upload(*asset.textureSource, asset.materialStream,
-                                                                      commandPool, deviceContext.graphicsQueue());
+                                                                      commandPool, deviceContext.graphicsQueue(), viewModel);
                 if (materialTextureOwner.streamDeferred()) {
                     return detail::MeshMaterialUpload::Deferred;
                 }
@@ -470,6 +482,13 @@ struct VulkanBackend::Impl final {
                     return detail::MeshMaterialUpload::Failed;
                 }
                 return detail::MeshMaterialUpload::Complete;
+            }, prioritize, [&](const RenderMesh3D& mesh, const detail::GpuMeshAsset& asset) {
+                if (asset.hasGpuPose(currentFrame)) return true;
+                if (!view) view = detail::cameraFrustum(viewProjectionForCamera(
+                    frame.camera3D, renderTargets.worldExtent()));
+                const auto box = detail::worldCameraBounds(asset.cameraBounds[currentFrame],
+                                                           detail::mesh_draw::modelMatrixForMesh(mesh));
+                return view->classify(box) != detail::FrustumRelation::Outside;
             });
     }
 
@@ -495,12 +514,25 @@ struct VulkanBackend::Impl final {
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(commandBuffer, &beginInfo);
-        gpuTimers.begin(commandBuffer, currentFrame, frame.gpuTimingEnabled);
+        const bool tryRays = frame.rayContactMode && worldHistory.contacts() && deviceContext.rayQueriesEnabled();
+        gpuTimers.begin(commandBuffer, currentFrame, tryRays || frame.gpuTimingEnabled || worldHistory.mistPrepared() || historyProfile.enabled());
         detail::recordGpuSkinning(deviceContext, commandBuffer, skinning, meshStore.resources(),
             meshStore.pendingSkinning(), currentFrame, lastGpuSkinningDispatchCount, lastGpuSkinnedVertexCount);
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterSkinning);
+        // The raster receiver must be fully usable before attempting the optional
+        // path. The current frame's skinning buffers are valid at this point.
+        const bool raysReady = tryRays &&
+            worldHistory.prepareRayProgram(deviceContext, renderTargets, pipelineBuildCounters,
+                                           directionalShadowMap, rayContacts, frame.rayContactMode) &&
+            rayContacts.prepare(deviceContext, frame, meshStore.resources(), currentFrame,
+                                worldHistory.jitter(), worldHistory.contacts());
+        worldHistory.selectRayProgram(raysReady);
+        if (historyProfile.enabled())
+            historyProfile.prepare(frame, mistBudget.requested(), worldHistory.usingMist(), mistBudget.blocked,
+                                   materialTextureOwner.streamDeferred());
         auto* indirectMeshes = frame.gpuDrivenMeshes && frame.camera3D.enabled && !frame.worldMeshes.empty() &&
-            gpuMeshDraws.begin(deviceContext, commandBuffer, currentFrame, frame.gpuTimingEnabled, frame.gpuMeshCompaction)
+            gpuMeshDraws.begin(deviceContext, commandBuffer, currentFrame,
+                               frame.gpuTimingEnabled || historyProfile.geometryEnabled(), frame.gpuMeshCompaction)
             ? &gpuMeshDraws : nullptr;
         auto* instances = indirectMeshes && frame.gpuMeshMultiDraw && meshInstances.begin(deviceContext, currentFrame)
             ? &meshInstances : nullptr;
@@ -510,18 +542,34 @@ struct VulkanBackend::Impl final {
              lastDirectionalShadowMeshIndexCount, lastDirectionalShadowLodReducedIndices}, indirectMeshes, instances);
         lastGpuDrivenShadowMeshDrawCount = indirectMeshes ? indirectMeshes->count() : 0;
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterShadow);
+        if (historyProfile.shadowsEnabled())
+            historyProfile.captureShadows(frame, directionalShadowsReady ? directionalShadowMap.cascadeCount() : 0,
+                                          directionalShadowMap.depthBytes(), lastDirectionalShadowCasterDrawCount,
+                                          lastDirectionalShadowDynamicCasterDrawCount, lastDirectionalShadowMeshIndexCount);
 
         const auto worldViewProjection = frame.camera3D.enabled
             ? worldHistory.projection(viewProjectionForCamera(frame.camera3D, renderTargets.worldExtent())) : Mat4{};
         const auto reflection = reflections.record(deviceContext, pipelineBuildCounters, commandBuffer,
             renderTargets.worldExtent(), frame, worldViewProjection, meshStore.resources(), materialTextureOwner,
             currentFrame, frameSerial, skyEnvironmentPrepared);
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterReflection);
+        if (historyProfile.enabled())
+            historyProfile.capture(reflections.depthReceiver(), reflections.draws(), reflections.indices());
         // Current fence slot is writable until submit. Capture and world use
         // the same camera rays, temporal jitter and dynamic light snapshot.
         if (frame.camera3D.enabled) {
+            const auto begin = historyProfile.irradianceEnabled()
+                ? detail::HistoryProfile::Clock::now() : detail::HistoryProfile::Clock::time_point{};
             materialTextureOwner.updateFrame(currentFrame, frame, renderTargets.worldExtent(), swapchainResources.format(),
                                              skyPipeline != VK_NULL_HANDLE, worldHistory.jitter(),
-                                             swapchainResources.extent().height, reflection);
+                                             swapchainResources.extent().height, reflection, reflections.depthReceiver(),
+                                             worldHistory.contacts() != 0, worldHistory.poses() != nullptr);
+            if (historyProfile.irradianceEnabled()) {
+                const double us = std::chrono::duration<double, std::micro>(detail::HistoryProfile::Clock::now() - begin).count();
+                historyProfile.captureIrradiance(frame.localIrradianceEnabled && localIrradianceAllowed(),
+                    materialTextureOwner.localIrradianceActive(), materialTextureOwner.localIrradianceBytes(),
+                    materialTextureOwner.localIrradianceUploadBytes(), us);
+            }
         }
         const auto* boxShadows = directionalShadowsPrepared ? &directionalShadowMap : nullptr;
         const bool indirectBoxes = worldBoxPipeline && frame.camera3D.enabled && frame.gpuDrivenWorldBoxes &&
@@ -580,7 +628,8 @@ struct VulkanBackend::Impl final {
         const detail::MeshPassInputs meshInputs{frame, renderTargets.worldExtent(), swapchainResources.extent(),
             currentFrame, frameSerial, directionalShadowsPrepared, materialTexturesPrepared, skyEnvironmentPrepared};
         const detail::MeshPassResources meshResources{
-            meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes, instances, hiZ, &meshLodHistory};
+            meshStore.resources(), materialTextureOwner, directionalShadowMap, indirectMeshes, instances, hiZ,
+            &meshLodHistory, worldHistory.poses()};
         const detail::MeshPassDiagnostics meshDiagnostics{worldMeshVisibility, lastSkyEnvironmentDrawCount,
             materialDraws, loggedInvalidMeshTransform, loggedTexturedViewModel};
 
@@ -599,19 +648,32 @@ struct VulkanBackend::Impl final {
             deviceContext.endDebugRegion(commandBuffer);
         }
 
+        if (historyProfile.geometryEnabled()) {
+            const auto start = static_cast<std::uint32_t>(lastGpuDrivenShadowMeshDrawCount);
+            if (indirectMeshes) indirectMeshes->markWorld(start);
+            historyProfile.geometry(frame.camera3D, worldMeshVisibility,
+                indirectMeshes ? indirectMeshes->count() - start : 0,
+                indirectMeshes && indirectMeshes->denseActive(), indirectMeshes && indirectMeshes->compactionActive());
+        }
+
         // Keep world depth for the background and projected shadows until the viewmodel resets it.
         detail::recordSky(deviceContext, commandBuffer, renderTargets.worldExtent(),
             skyPipeline, skyPipelineLayout, frame.sky, frame.camera3D, frame.lighting, loggedSkySubmission);
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::BeforeOcclusion);
         gtao.record(commandBuffer, imageIndex, renderTargets, renderPassInfo, frame.camera3D);
-        worldHistory.record(commandBuffer, renderTargets, renderPassInfo);
-        detail::recordContactShadows(deviceContext, commandBuffer, renderTargets.worldExtent(),
-            contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lighting,
-            frame.contactShadows, loggedContactShadowSubmission);
-        detail::recordLightImpulses(deviceContext, commandBuffer, renderTargets.worldExtent(),
-            contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lightImpulses, RenderMeshLayer::World);
-        lastAtmosphericParticleCount = atmosphericParticles.record(deviceContext, commandBuffer);
-        detail::recordViewModel(deviceContext, commandBuffer, meshInputs, meshPipelines, meshResources,
-            meshDiagnostics, {contactShadowPipeline, contactShadowPipelineLayout});
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::BeforeHistory);
+        worldHistory.record(commandBuffer, renderTargets, renderPassInfo, directionalShadowMap, currentFrame);
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterHistory);
+        if (!worldHistory.rayDebug()) {
+            detail::recordContactShadows(deviceContext, commandBuffer, renderTargets.worldExtent(),
+                contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lighting,
+                frame.contactShadows, loggedContactShadowSubmission);
+            detail::recordLightImpulses(deviceContext, commandBuffer, renderTargets.worldExtent(),
+                contactShadowPipeline, contactShadowPipelineLayout, frame.camera3D, frame.lightImpulses, RenderMeshLayer::World);
+            lastAtmosphericParticleCount = atmosphericParticles.record(deviceContext, commandBuffer);
+            detail::recordViewModel(deviceContext, commandBuffer, meshInputs, meshPipelines, meshResources,
+                meshDiagnostics, {contactShadowPipeline, contactShadowPipelineLayout});
+        } else lastAtmosphericParticleCount = 0;
         lastGpuDrivenMeshDrawCount = indirectMeshes ? indirectMeshes->count() - lastGpuDrivenShadowMeshDrawCount : 0;
         if (hiZ) {
             worldMeshVisibility.hiZCoveredTiles = detail::finishMeshHiZ(*hiZ);
@@ -620,7 +682,7 @@ struct VulkanBackend::Impl final {
         }
         if (indirectMeshes) indirectMeshes->finish();
 
-        if (worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
+        if (!worldHistory.rayDebug() && worldLinePipeline != VK_NULL_HANDLE && frame.camera3D.enabled && !frame.worldLines.empty()) {
             if (!loggedWorldLineSubmission) {
                 core::logInfo(
                     "render",
@@ -645,10 +707,17 @@ struct VulkanBackend::Impl final {
         }
 
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterWorld);
-        renderTargets.resolveHdr(commandBuffer, imageIndex, renderPassInfo, frame.debugView != RenderDebugView::Lit);
+        renderTargets.resolveHdr(commandBuffer, imageIndex, renderPassInfo,
+            frame.debugView != RenderDebugView::Lit || worldHistory.inspecting() || worldHistory.rayDebug());
+        gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterHdr);
+        if (historyProfile.enabled()) {
+            const auto& hdr = renderTargets.adaptiveHdr();
+            const auto display = swapchainResources.extent();
+            historyProfile.hdr(renderTargets.linearHdr(), hdr.active(), hdr.bytes(), display.width, display.height);
+        }
         fxaaRequested = frame.antiAliasing == RenderAntiAliasing::Fxaa;
         postProcess.record(commandBuffer, currentFrame, swapchainResources.image(imageIndex),
-                           renderTargets.hudPass(), renderPassInfo, frame);
+                           renderTargets.hudPass(), renderPassInfo, frame, worldHistory.nativeResolved(), worldHistory.rayDebug());
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::AfterPost);
         detail::recordDebugOverlay(deviceContext, commandBuffer, swapchainResources.extent(),
             {uiRectPipeline, uiRectPipelineLayout, uiLinePipeline, uiLinePipelineLayout},
@@ -659,6 +728,13 @@ struct VulkanBackend::Impl final {
         skyEnvironmentReflectionsReady = lastSkyEnvironmentDrawCount > 0;
         lastUiGeometryDrawCount = uiRenderer.record(commandBuffer, frame.ui, currentFrame, swapchainResources.extent());
         vkCmdEndRenderPass(commandBuffer);
+        auto* poses = worldHistory.poses();
+        if (poses) poses->finish(commandBuffer);
+        if (historyProfile.enabled()) {
+            historyProfile.captureContact(worldHistory.contacts(), worldHistory.residentBytes());
+            historyProfile.capturePose(poses ? detail::HistoryProfile::Pose{
+                poses->indices(), poses->copiedBytes(), poses->bytes(), poses->draws()} : detail::HistoryProfile::Pose{});
+        }
         gpuTimers.mark(commandBuffer, decltype(gpuTimers)::End);
 
         if (frameCapture) frameCapture->record(commandBuffer, swapchainResources.image(imageIndex));
@@ -679,6 +755,7 @@ struct VulkanBackend::Impl final {
         meshInstancePipelines.destroy(deviceContext.device());
         reflections.destroy(deviceContext.device(), materialTextureOwner);
         worldHistory.destroy(deviceContext.device());
+        rayContacts.destroy(deviceContext.device());
         meshLodHistory = {};
         gtao.destroy(deviceContext.device());
         postProcess.destroy(deviceContext.device());
@@ -818,7 +895,10 @@ struct VulkanBackend::Impl final {
             }
             materialTextureOwnerInitialized = true;
         }
-        (void)directionalShadowMap.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight);
+        // The player can enable mist after the shadow layout was created.
+        // No additional depth image or draw pass is needed.
+        (void)directionalShadowMap.create(deviceContext.physicalDevice(), deviceContext.device(), kMaxFramesInFlight,
+            renderTargets.linearHdr() && historyOptions.filter && detail::WorldHistoryPass::supportsCompute(deviceContext));
         fxaaSupported = swapchainResources.readableSceneColor() &&
             SceneColorCopy::supports(deviceContext.physicalDevice(), swapchainResources.format(), true);
         (void)detail::createFullscreenPipeline(pipelineBuildTarget(), detail::FullscreenPass::Sky,
@@ -908,8 +988,35 @@ bool VulkanBackend::create(platform::Window& window, const RendererCreateInfo& i
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
     impl_->createInfo = info;
+    impl_->mistBudget = {};
+    impl_->submittedMist = {};
+    const auto* profile = SDL_getenv("NOVACORE_HISTORY_PROFILE");
+    const auto* waterProfile = SDL_getenv("NOVACORE_WATER_PROFILE");
+    const auto* terrainProfile = SDL_getenv("NOVACORE_TERRAIN_PROFILE");
+    const auto* hdrProfile = SDL_getenv("NOVACORE_HDR_PROFILE");
+    const auto* lightProfile = SDL_getenv("NOVACORE_LIGHT_PROFILE");
     const auto* ribbonLods = SDL_getenv("NOVACORE_RIBBON_LOD");
     impl_->meshStore.enableRibbonLods(!ribbonLods || std::string_view(ribbonLods) != "0");
+    const auto* denseCull = SDL_getenv("NOVACORE_DENSE_CULL");
+    impl_->gpuMeshDraws.enableDense(denseCull ? std::string_view(denseCull) == "1" : !info.linearHdr);
+    const auto* geometryProfile = SDL_getenv("NOVACORE_GEOMETRY_PROFILE");
+    const auto* shadowProfile = SDL_getenv("NOVACORE_SHADOW_PROFILE");
+    const auto* irradianceProfile = SDL_getenv("NOVACORE_IRRADIANCE_PROFILE");
+    impl_->historyProfile.start(profile && std::string_view(profile) == "1",
+                                waterProfile && std::string_view(waterProfile) == "1",
+                                terrainProfile && std::string_view(terrainProfile) == "1",
+                                hdrProfile && std::string_view(hdrProfile) == "1",
+                                lightProfile && std::string_view(lightProfile) == "1",
+                                geometryProfile && std::string_view(geometryProfile) == "1",
+                                shadowProfile && std::string_view(shadowProfile) == "1",
+                                irradianceProfile && std::string_view(irradianceProfile) == "1");
+    impl_->historyOptions = detail::historyOptions(SDL_getenv("NOVACORE_HISTORY_VIEW"),
+        SDL_getenv("NOVACORE_LOCAL_MIST"), SDL_getenv("NOVACORE_HISTORY_FILTER"));
+    const auto* poseMode = SDL_getenv("NOVACORE_HISTORY_POSE");
+    impl_->historyOptions.pose = !poseMode || std::string_view(poseMode) != "0";
+    impl_->historyOptions.contactOverride = detail::contactQuality(SDL_getenv("NOVACORE_CONTACT_SHADOWS"));
+    if (!impl_->historyOptions.valid)
+        core::logWarning("render", "Invalid history option. Using normal output and disabling local mist");
     const auto* trace = SDL_getenv("NOVACORE_TRACE_PRESENT_FENCES");
     impl_->presentStalls.traceEntry = trace && std::strcmp(trace, "1") == 0;
     impl_->ownerWindow = &window;
@@ -922,7 +1029,7 @@ bool VulkanBackend::create(platform::Window& window, const RendererCreateInfo& i
 #if defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     presentTiming = &impl_->presentTiming;
 #endif
-    if (!impl_->deviceContext.initialize(window, presentTiming) ||
+    if (!impl_->deviceContext.initialize(window, presentTiming, info.requestRayQueries) ||
         !impl_->createSwapchainResources(window) ||
         !impl_->createCommandPoolAndBuffers() ||
         !impl_->createSyncObjects() ||
@@ -991,10 +1098,25 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
     }
     {
         const ScopedCpuTiming prepareTime(timings, &RenderCpuTimings::prepareMs);
-        if (frame.gpuTimingEnabled) impl_->gpuTimers.initialize(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->deviceContext.graphicsFamily());
+        impl_->mistBudget.request(impl_->historyOptions.wantsMist(frame), impl_->submittedFrameCount + 1);
+        const bool tryRays = frame.rayContactMode && impl_->deviceContext.rayQueriesEnabled();
+        if (tryRays || frame.gpuTimingEnabled || impl_->mistBudget.requested() || impl_->historyProfile.enabled())
+            impl_->gpuTimers.initialize(impl_->deviceContext.physicalDevice(), impl_->deviceContext.device(), impl_->deviceContext.graphicsFamily());
         if (impl_->frameCapture) impl_->frameCapture->retire(impl_->currentFrame);
         impl_->gpuTimers.retire(impl_->deviceContext.device(), impl_->currentFrame);
+        const auto [mistId, uploadBacklog] = std::exchange(impl_->submittedMist[impl_->currentFrame], {});
+        auto& completed = impl_->gpuTimers.latest;
+        impl_->rayContacts.retire(impl_->deviceContext.device(), impl_->currentFrame, tryRays, completed);
+        completed.localMistActive = mistId && completed.submittedFrame == mistId;
+        impl_->historyProfile.retire(completed);
+        if (impl_->mistBudget.retire(mistId, completed, uploadBacklog))
+            core::logWarning("render", "Local mist disabled after eight over-budget or unavailable GPU samples");
         impl_->gpuMeshDraws.retire(impl_->currentFrame);
+        if (impl_->historyProfile.geometryEnabled()) {
+            const auto mesh = impl_->gpuMeshDraws.latest();
+            impl_->historyProfile.retireGeometry(mesh.frame, mesh.worldRejectedIndices, mesh.worldRejected,
+                                                mesh.worldOccluded, mesh.worldJoined);
+        }
         impl_->meshStore.processDeferredMeshDestroys(impl_->frameSerial);
         impl_->meshStore.processMeshUploadQueue(impl_->worldMeshPipeline != VK_NULL_HANDLE, 32, impl_->frameSerial);
         if (impl_->deviceContext.deviceLost()) {
@@ -1005,7 +1127,11 @@ void VulkanBackend::beginFrame(const RenderFrameInfo& frame) {
         }
         impl_->meshStore.processDynamicMeshUpdates(impl_->currentFrame);
         impl_->prepareDirectionalShadows(frame);
-        impl_->worldHistory.prepare(impl_->deviceContext, impl_->renderTargets, impl_->pipelineBuildCounters, frame);
+        auto historyOptions = impl_->historyOptions;
+        historyOptions.mist = impl_->mistBudget.requested() && impl_->gpuTimers.available() && !impl_->mistBudget.blocked;
+        impl_->worldHistory.prepare(impl_->deviceContext, impl_->renderTargets, impl_->pipelineBuildCounters,
+            frame, historyOptions, impl_->directionalShadowsPrepared ? &impl_->directionalShadowMap : nullptr,
+            impl_->swapchainResources.extent());
         impl_->prepareMaterialTextures(frame);
         impl_->prepareMeshInstances(frame);
         impl_->gtao.prepare(impl_->deviceContext, impl_->renderTargets, impl_->swapchainResources,
@@ -1094,9 +1220,13 @@ void VulkanBackend::endFrame() {
     }
 
     const auto submittedFrame = impl_->submittedFrameCount + 1;
+    impl_->renderTargets.hdrSubmitted();
     if (timings.measured) timings.submittedFrame = submittedFrame;
     if (impl_->frameCapture) impl_->frameCapture->submitted(impl_->currentFrame);
+    impl_->submittedMist[impl_->currentFrame] = {
+        impl_->worldHistory.usingMist() ? submittedFrame : 0, impl_->materialTextureOwner.streamDeferred()};
     impl_->gpuTimers.submitted(impl_->currentFrame, submittedFrame);
+    impl_->rayContacts.submitted(impl_->currentFrame, submittedFrame);
     impl_->gpuMeshDraws.submitted(impl_->currentFrame, submittedFrame);
     VkPresentInfoKHR presentInfo{};
     presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -1126,6 +1256,11 @@ void VulkanBackend::endFrame() {
         timeCpuCall(timings, &RenderCpuTimings::presentMs, [&] {
             return vkQueuePresentKHR(impl_->deviceContext.presentQueue(), &presentInfo);
         });
+    if (impl_->historyProfile.enabled()) {
+        const auto extent = impl_->renderTargets.worldExtent();
+        impl_->historyProfile.presented(submittedFrame, extent.width, extent.height,
+            presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR);
+    }
     if (timings.measured) {
         timings.presentAccepted = presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;
         if (timings.presentAccepted) {
@@ -1281,11 +1416,16 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.residentReducedMaterialImageCount = impl_->materialTextureOwner.residentReducedImageCount();
     stats.residentBlockCompressedImageCount = impl_->materialTextureOwner.residentBlockCompressedImageCount();
     stats.materialStreamDeferralCount = impl_->materialTextureOwner.streamDeferralCount();
+    stats.materialUploads = impl_->materialTextureOwner.uploadStats();
     stats.residentMaterialImageBytes = impl_->materialTextureOwner.residentImageBytes();
     stats.menuBackdropBlurActive = impl_->postProcess.backdropBlurActive();
     stats.fxaaSupported = impl_->fxaaSupported;
     stats.fxaaRequested = impl_->fxaaRequested;
     stats.linearHdrActive = impl_->renderTargets.linearHdr();
+    const auto& hdr = impl_->renderTargets.adaptiveHdr();
+    stats.adaptiveHdrDeviceBytes = hdr.bytes();
+    stats.adaptiveExposureActive = (hdr.active() & detail::hdrMeter) != 0;
+    stats.multiscaleBloomActive = (hdr.active() & detail::hdrScatter) != 0;
     stats.worldRenderWidth = impl_->renderTargets.worldExtent().width;
     stats.worldRenderHeight = impl_->renderTargets.worldExtent().height;
     stats.lastGpuDrivenWorldBoxCount = impl_->lastGpuDrivenWorldBoxCount;
@@ -1299,6 +1439,12 @@ RenderBackendFrameStats VulkanBackend::frameStats() const {
     stats.completedGpuMeshCompactedDraws = meshResults.compactedDraws;
     stats.completedGpuMeshOcclusionRejects = meshResults.occlusionRejectedDraws;
     impl_->worldHistory.report(stats);
+    stats.rayQueriesRequested = impl_->createInfo.requestRayQueries;
+    stats.rayQueriesEnabled = impl_->deviceContext.rayQueriesEnabled();
+    impl_->rayContacts.report(stats);
+    stats.nativeReconstructionActive = impl_->worldHistory.nativeResolved();
+    stats.localMistBudgetBlocked = impl_->mistBudget.requested() &&
+        (impl_->mistBudget.blocked || !impl_->gpuTimers.available());
     stats.gtaoActive = impl_->gtao.active();
     stats.fxaaActive = impl_->postProcess.fxaaActive();
     stats.materialImageBudgetBytes = impl_->materialTextureOwner.imageBudgetBytes();
@@ -1347,6 +1493,20 @@ void VulkanBackend::shutdown() {
             for (auto& buffer : impl_->frameCapture->buffers) detail::destroyGpuBuffer(impl_->deviceContext, buffer);
             impl_->frameCapture.reset();
         }
+        if (impl_->historyProfile.enabled() && completion == detail::TransferWait::Complete) {
+            for (std::uint32_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
+                impl_->gpuTimers.retire(impl_->deviceContext.device(), slot);
+                impl_->rayContacts.retire(impl_->deviceContext.device(), slot, false, impl_->gpuTimers.latest);
+                impl_->historyProfile.retire(impl_->gpuTimers.latest);
+                if (impl_->historyProfile.geometryEnabled()) {
+                    impl_->gpuMeshDraws.retire(slot);
+                    const auto mesh = impl_->gpuMeshDraws.latest();
+                    impl_->historyProfile.retireGeometry(mesh.frame, mesh.worldRejectedIndices, mesh.worldRejected,
+                                                        mesh.worldOccluded, mesh.worldJoined);
+                }
+            }
+        }
+        impl_->historyProfile.writeAndReset();
         impl_->gpuTimers.shutdown(impl_->deviceContext.device());
     }
 

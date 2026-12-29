@@ -20,10 +20,7 @@ for CPU and GPU timings. Animation renders actual channel keys and seeks
 through the runtime on a track click. Imported clip editing, attachment
 authoring and the five additional design-reference views remain planned.
 
-For the next design review, compare the ten originals in the Studio Vault to
-the same task on a real project. Prioritize a thumbnail-backed modular asset
-grid, ordered World selection and group undo, then authoring of saved clip and
-socket data. Keep the 1280 × 800 interaction suite and Windows acceptance.
+Design goals include a thumbnail-backed modular asset grid, ordered World selection, group undo and saved clip and socket data. The interaction suite covers 1280 × 800.
 
 ## Checkpoint 05 · native workflow
 
@@ -40,12 +37,7 @@ five current wishes cover the Content Browser, modular map-object construction,
 a starter asset library, LOD/culling and renderer quality/performance. Each
 has its own owning department and acceptance task in the vault.
 
-Status: product and engineering specification; implementation proceeds in
-verified slices. This extends the existing World Editor (Map Design Studio),
-not a new engine or a claim that the following tools already exist. Keep the
-existing native executable, CLI and project launch workflow until a separately
-validated migration warrants a rename. Follow AGENTS.md, the permanent modular
-architecture rules and the existing Phase A-F acceptance/release gates.
+The design describes extensions to the native World Editor. The following sections include planned capabilities.
 
 ## 1. Product experience
 
@@ -292,18 +284,9 @@ configure player movement/ability preset, preview and playtest actual game
 without rebuilding the data-only changes. This is a long-term acceptance
 scenario, not an available feature today.
 
-## 8. Delivery, UX and performance gates
+## 8. Performance considerations
 
-Sequence: finish Phase A integration; UI shell and real asset vertical slice;
-modular building/presentation; first real skeletal/rig/first-person authoring
-slices; gameplay and UI authoring in parallel only where dependencies permit.
-Each milestone delivers real runtime behavior, not placeholder pages. Use
-isolated worktrees, focused PRs and exact-head CI. Require independent review,
-real software/native checks and separate physical GPU/manual acceptance,
-correct game pins and legacy compatibility before merging. Keep benchmarks
-for large hierarchies/content search, resource reuse, viewport and pose
-sampling; no performance claims without measured evidence. Respect the
-existing 5% usage reserve; report unavailable account reading.
+Benchmark areas include large hierarchies, content search, resource reuse, viewport rendering and pose sampling.
 
 Current references: NovaCore #44/#48, Nemisis #66/#69; the starter package
 Phase A-F acceptance and original UI concept. Existing animation and game
@@ -313,15 +296,14 @@ No new runtime contracts are implied merely by this specification.
 ## 9. Checkpoint 04 implementation status (2026-12-01)
 
 Published candidates, not a release claim. See [recovery progress](../../recovery/PROGRESS.md)
-for exact commits and CI. Repair the wall candidate's Main reachability first
-(Engine #94), then use a clean game pin migration to verified Main. Nemisis #92
+for exact commits and CI. The wall candidate was tracked in Engine #94.
+Nemisis #92
 implements the canonical update/build/test launcher and shared native suite.
 Engine #95 establishes native workspace IDs and docking/state/input boundaries;
 #96 adds real catalog GLB character/animation preview via existing animation
 runtime; #97 adds atomic rectangular room/floor/doorway construction. These
 are independent scoped slices with native consumer gates, not a completed
 Studio. Keep planned workspaces explicitly unavailable; do not regress world
-editing during workspace switches. Next priorities remain multi-selection and
+editing during workspace switches. Proposals at this checkpoint included multi-selection and
 transactional group transforms, collision proxy authoring with the actual game
-adapter, validated animation editing, rigging and First Person. Preserve all
-existing UX/runtime, independent-review and hardware acceptance rules.
+adapter, validated animation editing, rigging and First Person.

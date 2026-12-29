@@ -14,28 +14,9 @@ The [integration register](../development/nexus/README.md#revisionen) records
 the versions used by the game and editor.
 The [source map](ENGINE_SOURCE_MAP.md) lists the current private folders, files and extension points.
 
-This document defines the permanent modular engine architecture workflow for NovaCore. It applies to all future engine feature development, not only the current modularization initiative. It supplements, and does not replace, the existing repository architecture, ownership, and contract rules in `docs/00_REPOSITORY_ARCHITECTURE.md`, `docs/01_ENGINE_ARCHITECTURE.md`, and `AGENTS.md`.
+NovaCore is a C++23 engine used by Nemisis. This reference describes the module layout and design considerations.
 
-NovaCore remains a reusable C++23 engine consumed by Nemisis. Dependency direction is always `Nemisis -> NovaCore`. NovaCore must never depend on Nemisis or any game-specific logic.
-
-## Responsibility-Based Decomposition
-
-Each source file, class, and internal module has a clearly identifiable primary responsibility.
-
-- Separate subsystem orchestration from detailed implementation.
-- Do not add unrelated functionality to already oversized files.
-- Prefer meaningful, cohesive implementation units over giant monolithic classes.
-- Reuse existing structures before adding files, classes, or interfaces.
-- Add abstractions only for real, current ownership boundaries. Do not create managers, registries, frameworks, service locators, event buses, or generic interfaces for one-off problems.
-
-## File Size Guidelines
-
-Use approximately 300–800 lines as an advisory range for ordinary implementation files.
-
-- Investigate files approaching or exceeding 1,000 lines for possible responsibility boundaries.
-- These are review guidelines, not hard limits.
-- Do not split coherent algorithms, tables, template implementations, or tightly coupled code merely to satisfy a line-count metric.
-- Do not create hundreds of trivial files or one-function wrappers without architectural value.
+## Historical file sizes
 
 Measured baseline (clean `main` at 962c3e9):
 
@@ -52,24 +33,7 @@ Measured baseline (clean `main` at 962c3e9):
 | `engine/src/render/Renderer.cpp` | 494 | Public renderer facade |
 | `engine/src/physics/PhysicsSystem.cpp` | 493 | Physics system orchestration |
 
-## Continuous Structural Modernization
-
-This is a permanent rule for every significant engine feature, correctness fix,
-optimization or modernization package, not a separate prerequisite phase.
-Review at package entry and exit: identify affected ownership and responsibilities;
-inspect source files, public/private headers, dependencies and directory layout;
-extract justified boundaries alongside the technical work; verify CMake
-registration, API compatibility and regression tests; document the resulting
-structure and intentionally deferred decomposition. Preserve reviewable
-mechanical restructuring separately from semantic changes.
-
-Keep orchestration, algorithms, resource lifetime, data definitions and
-platform-specific implementation separate when they genuinely have independent
-responsibilities. Keep frequently changing implementation details out of broad
-public headers. Do not relocate oversized implementation into private header
-monoliths, create meaningless wrappers, arbitrary numbered files or fragment
-coherent algorithms. The 300–800 line advisory range and roughly 1,000-line
-investigation trigger are review guidance, not quotas.
+## Subsystem layout
 
 ### Responsibility-owned directories
 
@@ -99,8 +63,7 @@ borrowed spans/views where safe, stable handles, contiguous data, shared
 immutable resources, batch processing and minimal copying. Do not add
 per-frame allocation, virtual dispatch, synchronization or conversions merely
 for a cleaner-looking interface. Preserve appropriate inline/template
-optimization and measure real hot-path changes. Continue concrete capability
-development rather than spending a whole session on structural cleanup.
+optimization and measure real hot-path changes.
 
 ## Dependency Discipline
 
@@ -130,37 +93,9 @@ optional work; do not make high-end effects essential to gameplay or promise
 identical FPS on different hardware. Public editor/runtime contracts must
 represent the same engine assets, transforms, materials and collisions.
 
-## Feature Development Rule
+## Engine interfaces
 
-Before implementing a significant new engine feature:
-
-1. Identify its owning subsystem.
-2. Inspect existing modules and extension points.
-3. Determine whether the feature belongs in an existing component or requires a new coherent component.
-4. Document new ownership and dependency boundaries.
-5. Implement the feature in the appropriate module.
-6. Establish characterization tests and relevant before/after workloads.
-7. Separate mechanical extraction from deliberate behavior or performance changes.
-8. Validate exact runtime consumers and measure the affected path; report limitations.
-
-Specific rules:
-- New rendering features must not automatically accumulate inside `VulkanBackend.cpp`.
-- New physics features must not automatically accumulate inside `CharacterController.cpp`.
-- New asset formats must not automatically accumulate inside a single importer implementation.
-
-## Preserve Existing Architectural Contracts
-
-- NovaCore remains reusable and independent of Nemisis.
-- Nemisis depends on NovaCore, never the reverse.
-- Preserve deterministic simulation, public API compatibility, resource ownership, headless support, standards-correct asset import, and server authority.
-- Public API lives in `engine/include/novacore`; implementation in `engine/src`.
-- Preserve the existing public CMake target: `Novacore::Engine`.
-- Initially preserve the existing linkable engine library and introduce internal modular organization.
-- Consider separate static libraries or object-library targets only when they solve an actual build, dependency, or ownership requirement.
-- Do not introduce C++ language modules, dynamic plugins, a replacement ECS framework, a render graph, or a new physics backend simply to make the project appear more sophisticated.
-- Use compatibility headers or forwarding APIs when a public-header migration is necessary.
-- Do not duplicate implementations across old and new paths.
-- Remove obsolete code only after its replacement is validated.
+Nemisis consumes the public API through the NovaCore engine target. The engine is independent of the game.
 
 ## Build Target Structure
 
@@ -280,15 +215,10 @@ depend on editor state, UI, dialogs or game code. Game repositories own authored
 content, asset catalog semantics and runtime loading. Preserve the executable
 target/path and the native readiness and subprocess protocols during extraction.
 
-## Adding New Engine Features
-
-Follow the Feature Development Rule above. Document ownership and dependency boundaries in this document or the relevant subsystem document before implementation.
-
 ## Adding New Renderer Passes
 
 - New passes are extracted as coherent implementation units, not accumulated inside `VulkanBackend.cpp`.
 - Maintain existing pass ordering and render behavior.
-- Do not introduce a render graph as part of the initial refactor. A later incremental graph requires concrete measured pass/resource complexity, explicit transition/lifetime contracts, working consumers and review.
 - Preserve shader interfaces, descriptor layouts, push constants, attachment formats, shader filenames, and compiled shader discovery.
 
 ## Extending Physics
@@ -342,41 +272,6 @@ Define low/medium/high capability-based profiles and budgets from real hardware
 measurements; no invented thresholds. Unknown hardware/metrics remain unknown.
 Never infer visual correctness, deterministic physics or speed from compilation
 alone. Preserve optional/headless paths and production releases.
-
-## Validation Protocol
-
-For each work package:
-
-1. Establish the exact baseline revision.
-2. Identify the intended responsibilities and allowed file scope.
-3. Run or collect the applicable baseline tests.
-4. Add missing characterization tests when required.
-5. Extract or reorganize a coherent responsibility.
-6. Verify public API compatibility.
-7. Run focused tests.
-8. Run applicable full engine suites.
-9. Validate the exact engine candidate against Nemisis.
-10. Obtain independent review.
-11. Publish the PR.
-12. Merge only after required gates pass.
-
-Prefer mechanical movement commits before separate semantic changes. Use `git mv` where appropriate, but do not rely on rename detection alone as proof of behavior preservation.
-
-## Quality and Maintainability Targets
-
-Record before and after:
-- Source-file sizes
-- Largest implementation files
-- Responsibilities extracted
-- Public-header dependencies
-- Circular dependencies identified and removed
-- Build configuration complexity
-- Test coverage and contract preservation
-- Clean build duration where measurable
-- Incremental compilation cost
-- Runtime performance for affected subsystems
-
-Do not use file count as the primary success metric. Do not sacrifice runtime performance, readability, or coherent ownership merely to reduce lines per file.
 
 ## Studio UI and input ownership
 

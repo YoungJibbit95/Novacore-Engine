@@ -4,6 +4,7 @@
 #include "document/EditorSession.hpp"
 #include "input/EditorCommands.hpp"
 #include "ui/studio/StudioPanels.hpp"
+#include "ui/studio/StudioPlaytest.hpp"
 #include "viewport/EditorCamera.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
 #include "ui/studio/StudioTheme.hpp"
@@ -39,7 +40,8 @@ void focusPanel(const char* label) {
     if (ImGui::MenuItem(label)) ImGui::SetWindowFocus(label);
 }
 
-void worldTools(EditorSession& editor,AssetPreview* preview,StudioPanelState& panels,bool mapEditing) {
+void worldTools(EditorSession& editor,AssetPreview* preview,StudioPanelState& panels,bool mapEditing,
+                bool* assemblies,bool* costs,bool* links,bool* routes) {
     using A=EditorAction;
     ImGui::BeginDisabled(!mapEditing);
     if (ImGui::Button("Save")) (void)executeDocumentCommand(editor,A::Save);
@@ -52,24 +54,73 @@ void worldTools(EditorSession& editor,AssetPreview* preview,StudioPanelState& pa
     ImGui::SameLine();
     ImGui::BeginDisabled(editor.cursor>=editor.history.size());
     if (ImGui::Button("Redo")) (void)executeDocumentCommand(editor,A::Redo);
+    probeStudioWidget(panels,"toolbar-redo");
     ImGui::EndDisabled();
     ImGui::SameLine(0,14);
-    const auto* unavailable=editor.game.empty()?"No game configured":editor.source.empty()?
-        "Save a map first":editor.dirty?"Save changes before playing":nullptr;
+    const auto* unavailable=playMapUnavailable(editor);
     ImGui::BeginDisabled(unavailable!=nullptr);
     ImGui::PushStyleColor(ImGuiCol_Button,{0.11F,0.31F,0.20F,1});
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,{0.16F,0.41F,0.26F,1});
-    if (ImGui::Button("Play Map")) editor.request=FileRequest::Play;
+    if (ImGui::Button(editor.playtest.checking?"Checking...":"Play Map")) editor.request=FileRequest::Play;
     probeStudioWidget(panels,"play-map");
     if (unavailable&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s",unavailable);
     ImGui::PopStyleColor(2);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    if (routes) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!mapEditing||editor.projectMapSource.has_value());
+        if (ImGui::Button("Walk routes")) {
+            *routes=!*routes;
+            if (links) *links=false;
+            if (assemblies) *assemblies=false;
+            if (costs) *costs=false;
+        }
+        probeStudioWidget(panels,"route-open");
+        ImGui::EndDisabled();
+    }
+    if (links) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!mapEditing||editor.projectMapSource.has_value());
+        if (ImGui::Button("Body links")) {
+            *links=!*links;
+            if (routes) *routes=false;
+            if (assemblies) *assemblies=false;
+            if (costs) *costs=false;
+        }
+        probeStudioWidget(panels,"body-links-open");
+        ImGui::EndDisabled();
+    }
     if (preview) {
         ImGui::SameLine();
         if (ImGui::Button("Asset Browser")) ImGui::SetWindowFocus("Asset Browser");
         probeStudioWidget(panels,"asset-browser");
+        if (assemblies) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!mapEditing);
+            if (ImGui::Button("Assemblies")) {
+                *assemblies=true;
+                if (routes) *routes=false;
+                if (links) *links=false;
+                if (costs) *costs=false;
+            }
+            probeStudioWidget(panels,"assembly-open");
+            ImGui::EndDisabled();
+        }
+        if (costs) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!mapEditing);
+            if (ImGui::Button("View costs")) {
+                *costs=true;
+                panels.inspectSurface=false;
+                if (routes) *routes=false;
+                if (links) *links=false;
+                if (assemblies) *assemblies=false;
+            }
+            probeStudioWidget(panels,"cost-open");
+            ImGui::EndDisabled();
+        }
         if (preview->active()) {
             ImGui::SameLine();
             if (ImGui::Button("Return to Map")) preview->close();
@@ -207,14 +258,14 @@ bool drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace w
 }
 
 void drawStudioToolbar(EditorSession& editor,Workspace workspace,AssetPreview* preview,
-    CharacterPreview& character,StudioPanelState& panels,bool enabled,bool mapEditing) {
+    CharacterPreview& character,StudioPanelState& panels,bool enabled,bool mapEditing,bool* assemblies,bool* costs,bool* links,bool* routes) {
     if (workspace==Workspace::Diagnostics||workspace==Workspace::Content) return;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{10,4});
     if (ImGui::BeginViewportSideBar("##studio-actions",ImGui::GetMainViewport(),ImGuiDir_Up,
         ImGui::GetFrameHeight()+8,barFlags)) {
         ImGui::BeginDisabled(!enabled);
         studioRibbon(workspace,0.55F);
-        if (workspace==Workspace::World) worldTools(editor,preview,panels,mapEditing);
+        if (workspace==Workspace::World) worldTools(editor,preview,panels,mapEditing,assemblies,costs,links,routes);
         else previewTools(workspace,character);
         ImGui::EndDisabled();
     }

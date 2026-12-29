@@ -29,10 +29,17 @@ struct WorldBoxInstance final {
 static_assert(sizeof(WorldBoxInstance) == 48 && offsetof(WorldBoxInstance, extent) == 16 &&
               offsetof(WorldBoxInstance, color) == 32);
 
+// Shared by push constants and instances. The culler only uses xyz.
+// Bit 0 excludes contact casting, bit 1 local irradiance. Default is zero.
+[[nodiscard]] inline std::array<float, 4> worldBoxExtent(math::Vec3 extent, const RenderBox3D& box) {
+    const unsigned flags = (box.castsShadow ? 0U : 1U) | (box.receivesLocalIrradiance ? 0U : 2U);
+    return {extent.x, extent.y, extent.z, static_cast<float>(flags)};
+}
+
 [[nodiscard]] inline WorldBoxInstance worldBoxInstance(const RenderBox3D& box) {
     const auto extent = worldBoxCameraBounds(box.center, box.halfExtents).extent;
     return {{box.center.x, box.center.y, box.center.z, box.receivesShadow ? 1.0F : 0.0F},
-            {extent.x, extent.y, extent.z, 0.0F}, box.color};
+            worldBoxExtent(extent, box), box.color};
 }
 
 // Same planes and conservative roundoff scale as CameraFrustum::classify.

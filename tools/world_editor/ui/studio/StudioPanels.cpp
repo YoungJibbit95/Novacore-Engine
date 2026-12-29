@@ -4,10 +4,13 @@
 #include "ui/studio/StudioNumericField.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
 #include "ui/studio/StudioMeshAudit.hpp"
+#include "ui/studio/StudioCollision.hpp"
 #include "assets/AssetPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
 #include "document/EditorSession.hpp"
 #include "document/BuildingSelection.hpp"
+#include "document/GroupTransform.hpp"
+#include "document/CollisionTransform.hpp"
 #include "input/EditorCommands.hpp"
 #include "input/EditorKeymap.hpp"
 #include "imgui.h"
@@ -46,15 +49,63 @@ void hierarchy(EditorSession& e,StudioPanelState& state,bool enabled) {
     bool pressedObject=false;
     if (ImGui::Begin("Scene Hierarchy",nullptr,ImGuiWindowFlags_NoCollapse)) {
         ImGui::BeginDisabled(!enabled);
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##search","Search names or IDs...",state.search.data(),state.search.size(),
+        const auto clear=[&] {
+            state.search.fill(0);
+            state.sceneKind=SceneKind::All;
+            state.selectedOnly=false;
+        };
+        if (state.revealActiveMesh||state.sceneGeneration!=e.documentGeneration) {
+            clear();
+            state.sceneGeneration=e.documentGeneration;
+        }
+        const float gap=ImGui::GetStyle().ItemSpacing.x;
+        const float width=ImGui::GetContentRegionAvail().x;
+        const float resetWidth=ImGui::CalcTextSize("Clear").x+ImGui::GetStyle().FramePadding.x*2;
+        ImGui::SetNextItemWidth(std::max(32.F,width-resetWidth-gap));
+        ImGui::InputTextWithHint("##search","Name, ID, asset...",state.search.data(),state.search.size(),
             ImGuiInputTextFlags_EscapeClearsAll);
         probeStudioWidget(state,"hierarchy-search");
-        state.hierarchyFilter.update(e.doc,e.documentGeneration,e.revision,state.search.data());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(
+            "Match all words. Limit with asset:, tex:, id: or name:.\nExclude with -word. Example: asset:myrtle -market");
+        ImGui::SameLine();
+        if (ImGui::Button("Clear")) clear();
+        probeStudioWidget(state,"hierarchy-clear");
+        constexpr const char* kinds[]={"All types","Meshes","Boxes","Textured","Solid boxes","System"};
+        const float selectedWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+
+                                  ImGui::CalcTextSize("Selected").x;
+        ImGui::SetNextItemWidth(std::max(40.F,width-selectedWidth-gap));
+        int kind=static_cast<int>(state.sceneKind);
+        if (ImGui::Combo("##object-type",&kind,kinds,IM_ARRAYSIZE(kinds))) state.sceneKind=static_cast<SceneKind>(kind);
+        probeStudioWidget(state,"hierarchy-kind");
+        ImGui::SameLine();
+        ImGui::Checkbox("Selected",&state.selectedOnly);
+        probeStudioWidget(state,"hierarchy-selected");
+        state.hierarchyFilter.update(e.doc,e.documentGeneration,e.revision,state.search.data(),
+            state.sceneKind,state.selectedOnly?&e:nullptr);
         const auto count=state.hierarchyFilter.size(e.doc);
-        ImGui::TextDisabled("%zu / %zu objects  |  %zu selected",count,e.doc.objects.size(),e.selectionOrder().size());
+        ImGui::BeginDisabled(count==0||e.projectMapSource.has_value()||e.pendingMesh||e.wall.active);
+        if (ImGui::Button("Select hits")) (void)e.selectGeometry(state.hierarchyFilter.rows(),false,state.includeLinked);
+        probeStudioWidget(state,"hierarchy-select");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Select matching boxes and meshes in World JSON. Markers and references stay protected.");
+        ImGui::SameLine();
+        if (ImGui::Button("+ Add")) (void)e.selectGeometry(state.hierarchyFilter.rows(),true,state.includeLinked);
+        probeStudioWidget(state,"hierarchy-add");
+        ImGui::EndDisabled();
+        if (ImGui::GetContentRegionAvail().x>ImGui::GetItemRectSize().x+ImGui::CalcTextSize("None").x+gap*2+
+            ImGui::CalcTextSize("Select hits").x+ImGui::GetStyle().FramePadding.x*4) ImGui::SameLine();
+        if (ImGui::Button("None")) e.select({});
+        probeStudioWidget(state,"hierarchy-none");
+        if (!e.projectMapSource) {
+            ImGui::Checkbox("Include linked parts",&state.includeLinked);
+            probeStudioWidget(state,"hierarchy-linked");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select hits and Add also include linked models, solid cores and doorways outside the filter.");
+        }
+        ImGui::TextDisabled("%zu hits  /  %zu selected",count,e.selectionOrder().size());
         probeStudioWidget(state,"hierarchy-count");
-        ImGui::TextDisabled("Shift adds  /  Ctrl toggles");
+        if (e.selectionOrder().size()>EditorSession::outlineLimit)
+            ImGui::TextDisabled("Outlines: first %zu + active",EditorSession::outlineLimit);
+        else ImGui::TextDisabled("Shift adds  /  Ctrl toggles");
         const auto flags=ImGuiTableFlags_ScrollY|ImGuiTableFlags_Resizable|
             ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV;
         if (ImGui::BeginTable("##objects",2,flags,{0,0})) {
@@ -228,17 +279,46 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
         if (e.wall.active && e.wall.run) drawConstructionInspector(e,state);
         else if (const auto* object=e.object()) {
             ImGui::PushID(object->id.c_str());
+            const bool body=!e.projectMapSource&&group::colliderModel(e.doc,*object)!=nullptr;
+            const bool owner=!e.projectMapSource&&group::hasColliders(e.doc,*object);
+            if (!e.projectMapSource&&groupGeometry(*object)&&!body) {
+                const bool kits=browser&&browserState&&resources;
+                const float space=kits?ImGui::CalcTextSize("Save kit...").x+2*ImGui::GetStyle().FramePadding.x+
+                    ImGui::GetStyle().ItemSpacing.x:0;
+                if (ImGui::Button("Arrange / copy...",{std::max(64.F,ImGui::GetContentRegionAvail().x-space),0}))
+                    state.arrangeRequested=true;
+                probeStudioWidget(state,"arrange-open");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move, align or repeat the selection with a live preview.");
+                if (kits) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Save kit...")) browserState->kits.openRequested=true;
+                    probeStudioWidget(state,"kit-open");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save the selection for reuse in other maps.");
+                }
+                if (browser&&resources&&!group::linkedModel(e,*object)) {
+                    if (ImGui::Button("Material & LOD...",{-1,0})) state.inspectSurface=true;
+                    probeStudioWidget(state,"inspect-open");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Compare materials in World and inspect the active object's screen bounds.");
+                }
+            }
+            if (drawCollisionTools(e,state,*object,browser,resources)) {
+                ImGui::PopID();
+                ImGui::EndDisabled();
+                ImGui::End();
+                return;
+            }
             if (e.selectionOrder().size()>1) {
                 ImGui::Text("%zu selected  /  Active object",e.selectionOrder().size());
                 probeStudioWidget(state,"inspector-selection");
-                ImGui::TextWrapped("Position moves the group relative to this object. Individual transform fields affect only the active part.");
+                if (owner) ImGui::TextWrapped("Quarter turns preserve collision. Use uniform scale on tilted models.");
+                else ImGui::TextWrapped("Move or rotate the group with the gizmo. Arrange / copy places it in World. Individual rotation and scale fields affect only the active part.");
                 ImGui::Separator();
             }
             ImGui::TextWrapped("%s",object->name.c_str());
             probeStudioWidget(state,"inspector-name");
             labelValue("Persistent ID",object->id);
             probeStudioWidget(state,"inspector-id");
-            const auto parts=buildingParts(e.doc,*object);
+            const auto parts=buildingParts(e.doc,*object,e.projectLinks());
             const bool cut=parts && buildingControls(e,state,*parts);
             // Switching between a box and a mesh changes the inspector row count.
             // Rebuild its fields next frame before reading any active components.
@@ -259,7 +339,7 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
                 ImGui::SetWindowFocus("Asset Browser");
             if (state.probe) probeStudioWidget(state,"inspector-find-asset");
             ImGui::EndDisabled();
-            if (browser&&resources&&(std::holds_alternative<WorldBox>(object->data)||
+            if (!body&&browser&&resources&&(std::holds_alternative<WorldBox>(object->data)||
                 std::holds_alternative<WorldMeshInstance>(object->data))) {
                 ImGui::TextDisabled("Base color texture");
                 surfaceControls(e,*browser,*resources,state);
@@ -272,20 +352,21 @@ void inspector(EditorSession& e,StudioPanelState& state,bool enabled,const Asset
                 for (unsigned i=0;i<(mesh?9U:box?6U:3U);++i) {
                     const float committed=*EditorSession::component(*e.object(),i);
                     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.46F);
-                    if (const auto value=studioNumericField(mesh?meshLabels[i]:boxLabels[i],committed)) e.setValue(i,*value);
+                    if (const auto value=studioNumericField(mesh?meshLabels[i]:boxLabels[i],committed);
+                        value&&(i>=3||!group::protectedSelection(e))) e.setValue(i,*value);
                     if (state.probe) probeStudioWidget(state,"transform."+std::to_string(i)+"."+object->id);
                 }
                 ImGui::TextWrapped("Enter to apply. Esc to cancel.");
             }
             if (const auto* b=std::get_if<WorldBox>(&object->data)) {
-                if (ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (!body&&ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
                     bool blocking=b->blocksMovement;
                     if (ImGui::Checkbox("Blocks movement",&blocking)) e.toggleCollision();
                     if (state.probe) probeStudioWidget(state,"collision."+object->id);
                     ImGui::TextDisabled("Axis-aligned box");
                 }
             } else if (const auto* mesh=std::get_if<WorldMeshInstance>(&object->data)) {
-                if (ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (!owner&&ImGui::CollapsingHeader("Collision",ImGuiTreeNodeFlags_DefaultOpen)) {
                     const auto* record=browser?browser->find(mesh->assetId):nullptr;
                     const bool assetBlocks=record&&assets::hasWorldCollisionBox(*record);
                     const auto setting=mesh->blocksMovement;
@@ -319,6 +400,11 @@ void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,b
         ImGui::Text("World: %s%s",e.doc.id.c_str(),e.dirty?" *":"");
         ImGui::TextDisabled("%s",e.dirty?"Unsaved changes":"No unsaved changes");
         ImGui::SameLine(); ImGui::TextDisabled("| %zu objects",e.doc.objects.size());
+        if (!e.projectMapSource) {
+            if (e.doc.objects.size()>e.objectLimit())
+                ImGui::TextColored({1,0.65F,0.34F,1},"Over by %zu objects",e.doc.objects.size()-e.objectLimit());
+            else ImGui::TextDisabled("%zu free of %zu",e.room(),e.objectLimit());
+        }
         ImGui::TextWrapped("%s",pathLabel(e.source).c_str());
         ImGui::BeginDisabled(!enabled);
         if (ImGui::Button("Project Maps...")) state.maps.requested=true;
@@ -327,7 +413,11 @@ void project(EditorSession& e,const EditorKeymap& keys,StudioPanelState& state,b
         probeStudioWidget(state,"add-box");
         ImGui::SameLine();
         ImGui::BeginDisabled(!e.object());
-        if (ImGui::Button("Duplicate")) (void)executeDocumentCommand(e,A::Duplicate);
+        if (ImGui::Button("Duplicate")) {
+            if (!e.projectMapSource&&e.selectionOrder().size()>1) state.arrangeRequested=true;
+            else (void)executeDocumentCommand(e,A::Duplicate);
+        }
+        probeStudioWidget(state,"project-duplicate");
         ImGui::SameLine();
         if (ImGui::Button("Delete")) (void)executeDocumentCommand(e,A::Delete);
         ImGui::EndDisabled();
@@ -395,8 +485,12 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         menuCommand(e,keys,A::Undo,"Undo",e.cursor>0);
         menuCommand(e,keys,A::Redo,"Redo",e.cursor<e.history.size());
         ImGui::Separator();
+        if (ImGui::MenuItem("Arrange / copy selection...",nullptr,false,!e.projectMapSource&&e.object()))
+            state.arrangeRequested=true;
         menuCommand(e,keys,A::AddBox,"Add Box");
-        menuCommand(e,keys,A::Duplicate,"Duplicate",e.object()!=nullptr);
+        if (!e.projectMapSource&&e.selectionOrder().size()>1) {
+            if (ImGui::MenuItem("Duplicate group...",keys.label(A::Duplicate).c_str())) state.arrangeRequested=true;
+        } else menuCommand(e,keys,A::Duplicate,"Duplicate",e.object()!=nullptr);
         menuCommand(e,keys,A::Delete,"Delete",e.object()!=nullptr);
         ImGui::EndMenu();
     }
@@ -404,11 +498,14 @@ void drawWorldMenus(EditorSession& e,const EditorKeymap& keys,StudioPanelState& 
         auto& g=e.gizmo;
         if (ImGui::MenuItem("Select",keys.label(A::SelectTool).c_str(),g.mode==GizmoMode::Select)) (void)executeDocumentCommand(e,A::SelectTool);
         if (ImGui::MenuItem("Translate",keys.label(A::TranslateTool).c_str(),g.mode==GizmoMode::Translate)) (void)executeDocumentCommand(e,A::TranslateTool);
-        if (ImGui::MenuItem("Rotate mesh",keys.label(A::RotateTool).c_str(),g.mode==GizmoMode::Rotate)) (void)executeDocumentCommand(e,A::RotateTool);
+        const bool group=!e.projectMapSource&&e.selectionOrder().size()>1;
+        if (ImGui::MenuItem(group?"Rotate group":"Rotate mesh",keys.label(A::RotateTool).c_str(),g.mode==GizmoMode::Rotate)) (void)executeDocumentCommand(e,A::RotateTool);
         if (ImGui::MenuItem("Scale",keys.label(A::ScaleTool).c_str(),g.mode==GizmoMode::Scale)) (void)executeDocumentCommand(e,A::ScaleTool);
         ImGui::Separator();
-        if (ImGui::MenuItem("World",nullptr,!g.local,g.mode!=GizmoMode::Scale)) g.local=false;
-        if (ImGui::MenuItem("Local",nullptr,g.local,g.mode!=GizmoMode::Scale)) g.local=true;
+        const bool groupYaw=group&&g.mode==GizmoMode::Rotate;
+        if (ImGui::MenuItem("World",nullptr,!g.local||groupYaw,g.mode!=GizmoMode::Scale&&!groupYaw)) g.local=false;
+        if (ImGui::MenuItem("Local",nullptr,g.local&&!groupYaw,g.mode!=GizmoMode::Scale&&!groupYaw)) g.local=true;
+        if (groupYaw) ImGui::TextDisabled("World Y only. Groups with boxes snap to 90 degrees.");
         if (g.mode==GizmoMode::Scale) ImGui::TextDisabled("Scale uses local axes (no shear)");
         if (ImGui::BeginMenu("Translation snap")) {
             for (const float step:{0.0F,0.125F,0.25F,0.5F,1.0F}) {

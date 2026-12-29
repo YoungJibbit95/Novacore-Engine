@@ -1,4 +1,4 @@
-"""Compare both GTAO variants on projected CPU fixtures. Optionally emit Vulkan A/B overlays."""
+"""Compare GTAO control, edge contacts and depth reuse. Optionally emit isolated Vulkan overlays."""
 
 import argparse
 import hashlib
@@ -28,7 +28,11 @@ def run_cpu(args, work):
     # Reuse the existing projection, contact, jitter, corner and arc tests
     # unchanged. The unrelated material/sun fixture begins at this include.
     geometry = original[:original.index('#include "material_filter.glsl"')]
-    (work / "gtao_regression.inc").write_text(geometry + "} // namespace\n", encoding="utf-8")
+    # Interpose a paired shade() so even the original corner and slat
+    # regressions compare B and C on every receiver, before any averaging.
+    harness, cases = geometry.split('#include "gtao_kernel.inc"')
+    (work / "gtao_harness.inc").write_text(harness + "} // namespace\n", encoding="utf-8")
+    (work / "gtao_regression.inc").write_text(cases, encoding="utf-8")
     (work / "gtao_kernel.inc").write_text(kernel(SHADER), encoding="utf-8")
     flags = []
     if args.reference:
@@ -55,10 +59,14 @@ def interface(module):
 def build_variants(args, work):
     expected = {"inputs": [(0, "vec2")], "outputs": [(0, "vec4")], "textures": [(0, 0, "sampler2D")],
                 "push": [(0, "vec2"), (8, "float"), (12, "float"), (16, "float"), (20, "float")]}
-    variants = [("default", SHADER, []), ("control", SHADER, [f"-D{SWITCH}=0"]), ("edges", SHADER, [f"-D{SWITCH}=1"])]
+    variants = [("default", SHADER, []), ("control", SHADER, [f"-D{SWITCH}=0"]),
+                ("edges", SHADER, [f"-D{SWITCH}=1"]), ("reuse", SHADER, [f"-D{SWITCH}=2"])]
     if args.reference:
         variants.append(("original", args.reference, []))
+    if args.edge_reference:
+        variants.append(("original_edges", args.edge_reference, [f"-D{SWITCH}=1"]))
     binaries = {}
+    counts = {}
     for name, source, flags in variants:
         module = work / (name + ".spv")
         subprocess.run(["glslc", "-O", *flags, source, "-o", module], check=True)
@@ -69,14 +77,29 @@ def build_variants(args, work):
         assembly = subprocess.check_output(["spirv-dis", module], text=True)
         binaries[name] = module.read_bytes()
         operations = len(re.findall(r"\bOp\w+", assembly))
+        counts[name] = operations
         print(name, "sha256", hashlib.sha256(binaries[name]).hexdigest(), "static ops", operations,
               "gather sites", assembly.count("OpImageGather"), "fetch sites", assembly.count("OpImageFetch"))
     if binaries['default'] != binaries['control']:
         raise RuntimeError('Shipping GTAO default differs from the control module')
     if binaries["control"] == binaries["edges"]:
         raise RuntimeError("The A/B switch produced identical modules")
+    if binaries["reuse"] in (binaries["control"], binaries["edges"]):
+        raise RuntimeError("The C switch did not produce an independent module")
     if args.reference:
-        print("control byte-identical to reference:", binaries["original"] == binaries["control"])
+        identical = binaries["original"] == binaries["control"]
+        print("control byte-identical to reference:", identical)
+        if not identical:
+            raise RuntimeError("The shipping control module changed relative to the reference")
+    if args.edge_reference:
+        identical = binaries["original_edges"] == binaries["edges"]
+        print("edges byte-identical to reference:", identical)
+        if not identical:
+            raise RuntimeError("The B comparison module changed relative to the edge reference")
+    print(f"B -> C static ops {counts['edges']} -> {counts['reuse']} "
+          f"({counts['reuse'] / counts['edges'] - 1:+.1%}), not GPU timing")
+    if counts["reuse"] >= counts["edges"]:
+        raise RuntimeError("The reuse variant did not shrink the SPIR-V instruction count")
     for name, contents in binaries.items():
         target = args.variants_dir / name / "gtao.frag.spv"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -89,8 +112,11 @@ def main():
     parser.add_argument("--compiler", default="clang++")
     parser.add_argument("--build-dir", type=Path, help="Parent for temporary compiler files")
     parser.add_argument("--reference", type=Path, help="Also compare the unchanged gtao.frag against control")
+    parser.add_argument("--edge-reference", type=Path, help="Require unchanged B bytecode against an edge-capable shader")
     parser.add_argument("--variants-dir", type=Path, help="Emit isolated SPIR-V overlays after the CPU checks")
     args = parser.parse_args()
+    if args.edge_reference and not args.variants_dir:
+        parser.error("--edge-reference requires --variants-dir")
     with tempfile.TemporaryDirectory(dir=args.build_dir) as temporary:
         work = Path(temporary).resolve()
         run_cpu(args, work)

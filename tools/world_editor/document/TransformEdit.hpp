@@ -27,7 +27,7 @@ struct AxisDrag {
     world::WorldObject original;
     GizmoConstraint constraint;
     float mouseX{},mouseY{};
-    // Frozen once at pointer-down. Only a group translation needs these.
+    // Frozen once at pointer-down for group moves and turns.
     std::vector<ObjectDelta> group;
 };
 // Columns of the renderer's T * Ry * Rx * Rz * S orientation.

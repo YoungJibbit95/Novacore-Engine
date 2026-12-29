@@ -11,6 +11,9 @@
 #include "ui/studio/StudioPanels.hpp"
 #include "tests/ProjectMapUiContracts.hpp"
 #include "tests/StudioAssetDragContracts.hpp"
+#include "tests/StudioArrangeContracts.hpp"
+#include "tests/StudioCostFlow.hpp"
+#include "tests/StudioInspectionFlow.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorKeymap.hpp"
 #include "input/InputRouting.hpp"
@@ -80,6 +83,8 @@ bool toolbarHistoryContract() {
     EditorKeymap keys;
     render::Renderer renderer;
     CharacterPreview character(renderer);
+    AssetPreview preview(renderer);
+    bool costs=false;
     StudioPanelState panels;
     panels.probe=true;
     auto& io=ImGui::GetIO();
@@ -87,7 +92,7 @@ bool toolbarHistoryContract() {
         ImGui::NewFrame();
         panels.probes.clear();
         drawStudioHeader(editor,keys,workspace,nullptr,nullptr,panels,enabled,enabled);
-        drawStudioToolbar(editor,workspace,nullptr,character,panels,enabled,enabled);
+        drawStudioToolbar(editor,workspace,&preview,character,panels,enabled,enabled,nullptr,&costs);
         drawStudioStatus(editor,workspace,"null");
         ImGui::Render();
     };
@@ -97,8 +102,7 @@ bool toolbarHistoryContract() {
     frame(Workspace::World,true);
     const auto undo=std::ranges::find(panels.probes,"toolbar-undo",&StudioWidgetProbe::id);
     if (undo==panels.probes.end()) return false;
-    const auto target=undo->logicalRect;
-    const auto clickUndo=[&](bool enabled) {
+    const auto click=[&](Rect target,bool enabled) {
         io.AddMousePosEvent(target.x+target.w/2,target.y+target.h/2);
         frame(Workspace::World,enabled);
         io.AddMouseButtonEvent(0,true);
@@ -106,10 +110,19 @@ bool toolbarHistoryContract() {
         io.AddMouseButtonEvent(0,false);
         frame(Workspace::World,enabled);
     };
-    clickUndo(false);
+    const auto undoButton=undo->logicalRect;
+    click(undoButton,false);
     if (editor.doc.objects.size()!=count+1||!editor.dirty) return false;
-    clickUndo(true);
+    click(undoButton,true);
     if (editor.doc.objects.size()!=count||editor.dirty||editor.cursor!=0) return false;
+    panels.inspectSurface=true;
+    const auto open=std::ranges::find(panels.probes,"cost-open",&StudioWidgetProbe::id);
+    if (open==panels.probes.end()) return false;
+    const auto costButton=open->logicalRect;
+    click(costButton,false);
+    if (!panels.inspectSurface||costs) return false;
+    click(costButton,true);
+    if (panels.inspectSurface||!costs) return false;
     frame(Workspace::Character,true);
     return std::ranges::find(panels.probes,"toolbar-undo",&StudioWidgetProbe::id)==panels.probes.end();
 }
@@ -284,7 +297,13 @@ bool assetInspectorContract() {
         fs::path root;
         ~Fixture(){
             std::error_code e;
-            for (const auto* file:{"catalog.json","catalog.thumbnails","spare.glb","wide.glb","surface.png"}) fs::remove(root/file,e);
+            fs::remove(root/"configs/studio/palettes.json",e);
+            fs::remove(root/"configs/studio/kits/Benches.kit.json",e);
+            fs::remove(root/"configs/studio/kits",e);
+            fs::remove(root/"configs/studio",e);
+            fs::remove(root/"configs",e);
+            for (const auto* file:{"catalog.json","catalog.thumbnails","spare.glb","wide.glb","surface.png",
+                                   "costs.json","cost-wide.glb","cost-inspection.world.json"}) fs::remove(root/file,e);
             fs::remove(root,e);
         }
     } fixture{root};
@@ -527,6 +546,15 @@ bool assetInspectorContract() {
         std::cerr<<"Content drag changed the map on cancel or lost the single placement edit\n";
         return false;
     }
+    if (!studioArrangeContract(browser,renderer)) {
+        std::cerr<<"World group placement lost its submitted pose, collision or history\n";
+        return false;
+    }
+    writeStudioWideFixture(root/"cost-wide.glb");
+    if (!studioCostFlow(root,renderer)) {
+        std::cerr<<"World cost comparison lost its reviewed selection or collision link\n";
+        return false;
+    }
     if (!click("asset-preview") || !preview.active() || !click("asset-place") || !editor.pendingMesh ||
         preview.active() || !placed) return false;
     operation=true;
@@ -569,6 +597,10 @@ bool assetInspectorContract() {
         {"id":"oak","kind":"texture","cooked":"surface.png"}
     ]})";
     if (browser.load("catalog.json",root)) return false;
+    if (!studioInspectionFlow(browser,renderer)) {
+        std::cerr<<"World material inspection lost its submitted preview, visibility or undo selection\n";
+        return false;
+    }
     frame();frame();
     if (!click("asset.oak")) return false;
     frame();frame();
@@ -672,6 +704,40 @@ bool assetInspectorContract() {
         return failComparison("reset catalog");
     frame();frame();
     if (!click("asset-unpin") || !state.reference.id.empty()) return failComparison("unpin");
+    const auto historySize=editor.history.size();
+    if (!click("kit-tab")||!click("kit-name")) return failComparison("open kit library");
+    io.AddInputCharactersUTF8("Benches");frame();frame();
+    if (!click("kit-save")||!state.kits.error.empty()||!state.kits.saveError.empty()||
+        !resources.kit()||preview.active()||resources.kit()->objects.size()!=2||
+        !click("kit-item-Benches")) return failComparison("save kit");
+    const auto kitView=resources.kitFrame(preview,1280,800,{260,0,1020,660});
+    if (!kitView.camera3D.enabled||kitView.worldMeshes.size()!=2||!click("kit-place")||!placed||
+        editor.cursor||editor.history.size()!=historySize||editor.dirty||editor.selectionOrder()!=selection)
+        return failComparison("preview kit without editing");
+    std::filesystem::remove(root/"spare.glb");
+    if (!click("kit-place")||placed||state.kits.error.find("bench")==std::string::npos||
+        editor.cursor||editor.history.size()!=historySize||editor.dirty) return failComparison("missing kit mesh");
+    writeStudioTriangleFixture(root/"spare.glb");
+    if (!click("kit-refresh")||!resources.kit()||!state.kits.error.empty()) return failComparison("recover kit");
+    const auto paletteStep=[&](std::string_view id) {
+        if (!click(id)) return false;
+        frame();frame();
+        return true;
+    };
+    if (!paletteStep("palette-tab")||!paletteStep("palette-new")||!paletteStep("palette-name"))
+        return failComparison("open project palettes");
+    io.AddInputCharactersUTF8("Park");frame();frame();
+    if (!paletteStep("palette-save")||!paletteStep("palette-add")||!paletteStep("palette-pick-Benches")||
+        !resources.kit()||resources.kit()->objects.size()!=2||
+        !paletteStep("palette-add")||!paletteStep("palette-pick-wall")||!resources.kit()||
+        resources.kit()->objects.size()!=1) return failComparison("mixed project palette");
+    state.palettes={};
+    frame();frame();
+    if (!paletteStep("palette-tab")||!paletteStep("palette-row-Benches")||!click("palette-place")||!placed||
+        !resources.kit()||resources.kit()->objects.size()!=2||editor.dirty||editor.cursor||
+        editor.history.size()!=historySize||editor.selectionOrder()!=selection)
+        return failComparison("reopen palette without editing");
+    if (!click("kit-catalog")||resources.kit()) return failComparison("return to assets");
     {
         std::ofstream many(root/"catalog.json");
         many<<R"({"assets":[)";

@@ -72,7 +72,8 @@ def cpu(work, shaders, compiler):
     emit("direct.inc", direct + "\n#if NOVACORE_MESH_LIGHT_REUSE\n" + helper + "\n#endif\n")
     emit("scene.inc", scene)
     emit("ambient.inc", between(frag, "vec3 indirect = materialDiffuseAmbient(", "lit += indirect * ambientVisibility;"))
-    emit("hint.inc", between(frag, "float hint = roughness;", "out_color = vec4(clamp(mix(fog.rgb"))
+    # Compare surface hints before optional contact packing (check_contact_trace).
+    emit("hint.inc", between(frag, "float hint = roughness;", "#ifdef DIRECTIONAL_SHADOW_RECEIVER"))
     exe = work / "mesh_light_reuse.exe"
     subprocess.run([compiler, "-std=c++23", "-O2", "-ffp-contract=off", "-I", work, "-I", shaders,
                     ROOT / "tests/fixtures/mesh_light_reuse.cpp", "-o", exe], cwd=work, check=True)

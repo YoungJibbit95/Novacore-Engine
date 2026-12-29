@@ -13,22 +13,26 @@ class VulkanDirectionalShadowMap final {
   public:
     VulkanDirectionalShadowMap();
     ~VulkanDirectionalShadowMap();
-    bool create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots);
+    bool create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots, bool computeReceiver = false);
     void shutdown(); // caller waits for device idle
     // Called after the slot fence. Resolution changes wait for device idle before
     // replacing every slot's image/descriptor resources.
     bool prepare(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent);
     [[nodiscard]] VkDescriptorSetLayout receiverLayout() const;
-    [[nodiscard]] const detail::DirectionalShadowCamera& lightCamera() const;
+    // Cascade 0 always spans the full receiver distance. Cascade 1 refines the near field.
+    [[nodiscard]] const detail::DirectionalShadowCamera& lightCamera(std::uint32_t cascade = 0) const;
     [[nodiscard]] std::uint32_t resolution() const;
-    void begin(VkCommandBuffer command, std::uint32_t slot);
+    [[nodiscard]] std::uint32_t cascadeCount() const;
+    [[nodiscard]] std::uint64_t depthBytes() const;
+    void begin(VkCommandBuffer command, std::uint32_t slot, std::uint32_t cascade);
     void bindMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices,
                   VkBuffer indices, VkIndexType type);
     [[nodiscard]] bool supportsMeshInstances() const;
     void bindMeshInstances(VkCommandBuffer command, VkBuffer vertices, VkBuffer indices, VkIndexType type,
                            VkBuffer instances);
-    void drawBox(VkCommandBuffer command, const RenderBox3D& box);
+    void drawBox(VkCommandBuffer command, const RenderBox3D& box, const detail::Mat4& lightFromWorld);
     void end(VkCommandBuffer command);
+    void bindHistory(VkCommandBuffer command, VkPipelineLayout layout, std::uint32_t slot) const;
     void bindReceiver(VkCommandBuffer command, VkPipelineLayout layout, std::uint32_t slot, bool receives) const;
 
   private:

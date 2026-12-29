@@ -29,6 +29,16 @@ struct MaterialAnisotropyPolicy final {
         constexpr int linearMipmapLinear = 9987;
         return mipLevels > 1 && source.magFilter == linear && source.minFilter == linearMipmapLinear ? enabled : 1.F;
     }
+
+    // At 80% internal resolution a native texel spans 1.25 texels on
+    // screen. Recover three quarters of that extra mip for opaque colour
+    // only, preserving some prefiltering for subpixel movement. No bias
+    // on low AF tiers or on linear data used for specular shading.
+    [[nodiscard]] float colorMipBias(const RendererCreateInfo& info) const {
+        if (!(enabled >= 8.F) || !info.linearHdr || !std::isfinite(info.linearHdrScale)) return 0.F;
+        const float scale = std::clamp(info.linearHdrScale, 0.5F, 1.F);
+        return std::max(-0.375F, 0.75F * std::log2(scale));
+    }
 };
 
 [[nodiscard]] inline MaterialAnisotropyPolicy materialAnisotropyPolicy(bool deviceFeature, float deviceLimit,
@@ -42,8 +52,21 @@ struct MaterialAnisotropyPolicy final {
 
 [[nodiscard]] constexpr std::uint64_t materialImageLimit(std::uint64_t largestLocalHeap,
                                                          std::uint64_t requestedBytes) {
-    constexpr std::uint64_t automatic = 1024ULL * 1024 * 1024;
-    return std::min(requestedBytes == 0 ? automatic : requestedBytes, largestLocalHeap / 4);
+    constexpr std::uint64_t mib = 1024ULL * 1024;
+    constexpr std::uint64_t maximumRequest = std::uint64_t{UINT32_MAX} * mib;
+    const auto heap = largestLocalHeap;
+    // Reserve room for targets, geometry, uploads and the desktop. On
+    // small devices leave three quarters free until the fixed reserve fits.
+    // Divide before adding so even synthetic UINT64_MAX heaps are safe.
+    const auto reserve = std::max(1536 * mib, heap / 4 + heap / 8);
+    const auto maximum = std::max(heap / 4, heap - std::min(heap, reserve));
+    if (requestedBytes >= maximumRequest) return maximum;
+    if (requestedBytes) return std::min(requestedBytes, maximum);
+
+    // Auto grows continuously from 1/4 at 4 GiB to 3/8 at 8 GiB. Keep
+    // the same ratio on larger heaps. No rounding up to a nominal GPU tier.
+    const auto extra = heap > 4096 * mib ? (heap - 4096 * mib) / 4 : 0;
+    return std::min(maximum, heap / 4 + std::min(heap / 8, extra));
 }
 
 struct MaterialImageBudget final {
@@ -72,6 +95,55 @@ struct MaterialImageBudget final {
         const auto bases = limit < 1024 * mib ? 16ULL : 8ULL;
         const auto headroom = std::min(texels, 4 * mib) * 4 * bases;
         return remaining < headroom;
+    }
+
+    // On constrained streaming tiers the first uploaded base sticks for
+    // the lifetime of every referencing mesh. Waiting until the last 128
+    // MiB lets a few 2K sets crowd out entire materials on the next map.
+    // Give camera models a larger full-detail allowance. Never discard an
+    // authored level zero for a mipless sampler or halve a small atlas.
+    [[nodiscard]] constexpr bool streamLowerBaseMip(std::uint32_t width, std::uint32_t height,
+                                                   bool allow, bool viewModel) const {
+        if (preferLowerBaseMip(width, height, allow)) return true;
+        constexpr std::uint64_t mib = 1024ULL * 1024;
+        if (!allow || limit > 1024 * mib || used >= limit || width % 2 || height % 2) return false;
+        const auto texels = std::uint64_t{width} * height;
+        if (texels < mib || texels / 4 > limit - used) return false;
+        if (texels >= 4 * mib && used >= limit / (viewModel ? 4 : 8)) return true;
+        // Begin reducing 1K world maps just before half occupancy. The
+        // remaining room covers later zones and the next environment cube.
+        return !viewModel && cachedImages >= 32 && used >= limit * 7 / 16;
+    }
+
+    // At 256/512 MiB even a complete set of first lower mips can exceed
+    // the heap allowance. Start from the affordable level on first use,
+    // preserving an extra level on the camera models. Never invent a level
+    // on a mipless or odd-sized source.
+    [[nodiscard]] constexpr unsigned streamBaseMip(std::uint32_t width, std::uint32_t height,
+                                                   bool allow, bool viewModel) const {
+        constexpr std::uint64_t mib = 1024ULL * 1024;
+        if (!allow || !width || !height || used >= limit) return 0;
+        // A map transition can start with most of the allowance still in
+        // use. In the last 128 MiB budget the incoming set against free
+        // bytes. Each halving of headroom drops one world mip. This leaves
+        // room for more distinct maps as we approach the allocation limit.
+        const auto remaining = limit - used;
+        const bool pressure = limit <= 1024 * mib && remaining <= std::min(limit / 4, 128 * mib);
+        if (limit > 512 * mib && !pressure) {
+            return streamLowerBaseMip(width, height, allow, viewModel) ? 1U : 0U;
+        }
+        unsigned worldEdge = limit <= 256 * mib ? 256U : 512U;
+        if (pressure && remaining <= 64 * mib) worldEdge = remaining <= 32 * mib ? 128U : 256U;
+        const unsigned edge = worldEdge * (viewModel ? 2U : 1U);
+        const unsigned maxLevels = pressure ? 4U : 2U;
+        unsigned level = 0;
+        while (level < maxLevels && !(width % 2) && !(height % 2) &&
+               std::uint64_t{width} * height > std::uint64_t{edge} * edge) {
+            width /= 2;
+            height /= 2;
+            ++level;
+        }
+        return level;
     }
 
     bool reserve(std::uint64_t bytes) {

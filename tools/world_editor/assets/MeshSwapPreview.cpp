@@ -5,15 +5,16 @@
 
 namespace novacore::editor {
 
-bool WorldMeshResources::previewReplacement(const AssetBrowser& browser,EditorSession& editor,const std::string& id) {
-    if (trial_) return false;
+bool WorldMeshResources::previewReplacement(const AssetBrowser& browser,EditorSession& editor,const std::string& id,
+                                            std::string_view onlySource) {
+    if (trial_||texture_) return false;
     const auto* record=browser.find(id);
     if (!record || record->kind!=assets::AssetKind::Mesh || record->cookedPath.empty()) {
         editor.status="Choose a catalog mesh with a cooked file";
         return false;
     }
     MeshReplacement proposal;
-    if (!proposal.prepare(editor,id)) return false;
+    if (!proposal.prepare(editor,id,onlySource)) return false;
     refresh(browser,editor);
     // Retain every original while comparing. A failed variant must not leave
     // a partly substituted scene. Refresh prunes only the speculative entries.

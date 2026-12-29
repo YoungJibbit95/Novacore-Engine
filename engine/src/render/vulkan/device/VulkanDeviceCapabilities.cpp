@@ -33,6 +33,7 @@ template <typename Item, typename Query>
 struct QueueFamilySelection final {
     std::optional<std::uint32_t> graphics;
     std::optional<std::uint32_t> present;
+    std::optional<std::uint32_t> graphicsCompute;
 
     [[nodiscard]] bool complete() const {
         return graphics.has_value() && present.has_value();
@@ -58,6 +59,15 @@ struct QueueFamilySelection final {
     if (familyCount > families.size()) return {};
 
     QueueFamilySelection selection{};
+    // Keep the original raster choice. AS builds additionally need compute
+    // support on the queue used for graphics command buffers.
+    constexpr auto combined = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+    for (std::uint32_t index = 0; index < familyCount; ++index) {
+        if ((families[index].queueFlags & combined) == combined) {
+            selection.graphicsCompute = index;
+            break;
+        }
+    }
     for (std::uint32_t index = 0; index < familyCount; ++index) {
         if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
             selection.graphics = index;
@@ -90,6 +100,39 @@ struct QueueFamilySelection final {
     return std::ranges::any_of(extensions, [name](const auto& extension) { return name == extension.extensionName; });
 }
 
+struct RayFeatures {
+    bool acceleration;
+    bool pipeline;
+    bool address;
+    bool query;
+};
+
+[[nodiscard]] RayFeatures queryRayFeatures(
+    VkPhysicalDevice device, std::uint32_t api, const std::vector<VkExtensionProperties>& extensions) {
+    if (api < VK_API_VERSION_1_1) return {};
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{};
+    acceleration.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    VkPhysicalDeviceRayTracingPipelineFeaturesKHR pipeline{};
+    pipeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+    VkPhysicalDeviceBufferDeviceAddressFeatures address{};
+    address.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    VkPhysicalDeviceRayQueryFeaturesKHR query{};
+    query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    const auto append = [&](auto& item) {
+        item.pNext = features.pNext;
+        features.pNext = &item;
+    };
+    if (advertises(extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)) append(acceleration);
+    if (advertises(extensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME)) append(pipeline);
+    if (api >= VK_API_VERSION_1_2) append(address);
+    if (advertises(extensions, VK_KHR_RAY_QUERY_EXTENSION_NAME)) append(query);
+    if (features.pNext) vkGetPhysicalDeviceFeatures2(device, &features);
+    return {acceleration.accelerationStructure != VK_FALSE, pipeline.rayTracingPipeline != VK_FALSE,
+            address.bufferDeviceAddress != VK_FALSE, query.rayQuery != VK_FALSE};
+}
+
 } // namespace
 
 bool hasDeviceExtension(VkPhysicalDevice device, std::string_view name) {
@@ -100,21 +143,14 @@ bool hasDeviceExtension(VkPhysicalDevice device, std::string_view name) {
 std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
     const auto extensions = deviceExtensions(device);
     if (!extensions) return "Ray tracing device features: query unavailable";
-    VkPhysicalDeviceFeatures2 features{};
-    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{};
-    acceleration.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-    VkPhysicalDeviceRayTracingPipelineFeaturesKHR pipeline{};
-    pipeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-    if (advertises(*extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)) features.pNext = &acceleration;
-    if (advertises(*extensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME)) {
-        pipeline.pNext = features.pNext;
-        features.pNext = &pipeline;
-    }
-    if (features.pNext) vkGetPhysicalDeviceFeatures2(device, &features);
-    const auto status = [](VkBool32 supported) { return supported ? "supported" : "unavailable"; };
-    return std::string("KHR acceleration structure: ") + status(acceleration.accelerationStructure) +
-           "\nKHR ray tracing pipeline: " + status(pipeline.rayTracingPipeline);
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(device, &properties);
+    const auto features = queryRayFeatures(device, properties.apiVersion, *extensions);
+    const auto status = [](bool supported) { return supported ? "supported" : "unavailable"; };
+    return std::string("KHR acceleration structure: ") + status(features.acceleration) +
+           "\nKHR ray tracing pipeline: " + status(features.pipeline) +
+           "\nKHR ray query: " + status(features.query) +
+           "\nCore buffer device address: " + status(features.address);
 }
 
 [[nodiscard]] bool hasInstanceExtension(std::string_view name) {
@@ -154,7 +190,7 @@ std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
 }
 
 [[nodiscard]] std::optional<PhysicalDeviceSelection> selectPhysicalDevice(
-    VkInstance instance, VkSurfaceKHR surface) {
+    VkInstance instance, VkSurfaceKHR surface, bool requestRayQueries) {
     const auto devices = enumerateChecked<VkPhysicalDevice>("vkEnumeratePhysicalDevices",
         [instance](std::uint32_t* count, VkPhysicalDevice* items) {
             return vkEnumeratePhysicalDevices(instance, count, items);
@@ -170,17 +206,27 @@ std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
     QueueFamilySelection bestQueues{};
     std::string bestName;
     std::string bestType;
+    bool bestRayQueries = false;
 
     for (const auto candidate : *devices) {
         if (candidate == VK_NULL_HANDLE) continue;
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(candidate, &properties);
 
-        const auto queues = findQueueFamilies(candidate, surface);
-        const bool extensionsOk = hasDeviceExtension(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        auto queues = findQueueFamilies(candidate, surface);
+        const auto extensions = deviceExtensions(candidate);
+        const bool extensionsOk = extensions && advertises(*extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         const auto swapSupport = extensionsOk ? querySwapchainSupport(candidate, surface) : SwapchainSupport{};
         if (!queues.complete() || !extensionsOk || !swapSupport.usable()) {
             continue;
+        }
+
+        bool rayQueries = false;
+        if (requestRayQueries && queues.graphicsCompute && properties.apiVersion >= VK_API_VERSION_1_2 &&
+            std::ranges::all_of(rayQueryExtensions, [&](const char* name) { return advertises(*extensions, name); })) {
+            const auto features = queryRayFeatures(candidate, properties.apiVersion, *extensions);
+            rayQueries = features.address && features.acceleration && features.query;
+            if (rayQueries) queues.graphics = queues.graphicsCompute;
         }
 
         int score = 10;
@@ -190,6 +236,7 @@ std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
             score += 500;
         }
         score += static_cast<int>(properties.limits.maxImageDimension2D / 1024U);
+        if (rayQueries) score += 100;
 
         if (score > bestScore) {
             bestScore = score;
@@ -197,6 +244,7 @@ std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
             bestQueues = queues;
             bestName = properties.deviceName;
             bestType = deviceTypeName(properties.deviceType);
+            bestRayQueries = rayQueries;
         }
     }
 
@@ -207,7 +255,7 @@ std::string rayTracingFeatureSummary(VkPhysicalDevice device) {
 
     return PhysicalDeviceSelection{
         bestDevice, *bestQueues.graphics, *bestQueues.present,
-        std::move(bestName), std::move(bestType)};
+        std::move(bestName), std::move(bestType), bestRayQueries};
 }
 
 } // namespace novacore::render::detail

@@ -103,11 +103,15 @@ bool HdrResolvePass::createBinding(VkDevice device) {
     return true;
 }
 
-void HdrResolvePass::setBloom(float strength, float threshold) {
+void HdrResolvePass::prepare(VulkanDeviceContext& context, PipelineBuildTarget display, VkExtent2D extent,
+                             const RenderFrameInfo& frame, float strength, float threshold) {
     bloomFlags_ = hdrBloomFlags(strength, threshold);
+    detail_ = std::isfinite(frame.detailRecovery)
+        ? static_cast<std::uint32_t>(std::clamp(frame.detailRecovery, 0.F, 1.F) * 255.F + 0.5F) : 0U;
+    adaptive_.prepare(context, display, extent, view_, sampler_, frame, bloomFlags_);
 }
 
-void HdrResolvePass::record(VkCommandBuffer cmd, VkRenderPassBeginInfo& begin, bool inspection) const {
+void HdrResolvePass::record(VkCommandBuffer cmd, VkRenderPassBeginInfo& begin, bool inspection) {
     vkCmdEndRenderPass(cmd);
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -121,9 +125,10 @@ void HdrResolvePass::record(VkCommandBuffer cmd, VkRenderPassBeginInfo& begin, b
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 
-    vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    auto settings = hdrResolveSettings(unorm_, inspection, scaled_);
+    auto settings = hdrResolveSettings(unorm_, inspection, scaled_, detail_);
     if (!inspection) settings.flags |= bloomFlags_;
+    if (adaptive_.record(cmd, begin, settings)) return;
+    vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
     vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(settings), &settings);
@@ -132,6 +137,7 @@ void HdrResolvePass::record(VkCommandBuffer cmd, VkRenderPassBeginInfo& begin, b
 }
 
 void HdrResolvePass::destroy(VkDevice device) {
+    adaptive_.destroy(device);
     bloomFlags_ = 0;
     vkDestroyPipeline(device, pipeline_, nullptr);
     vkDestroyPipelineLayout(device, layout_, nullptr);

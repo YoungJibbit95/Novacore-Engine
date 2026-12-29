@@ -19,11 +19,10 @@ struct RibbonRanges final {
     [[nodiscard]] MeshIndexRange select(float heightPixels) const noexcept {
         // Use the blade height, not the width of the whole patch. Saturated
         // ends also allow distant neighbours to share an indirect run.
-        const unsigned level = heightPixels > 16.0F ? 0 : 1;
-        const float fraction = level == 0 ? (40.0F - heightPixels) / 24.0F : (16.0F - heightPixels) / 10.0F;
-        const auto step = std::isfinite(heightPixels) && heightPixels >= 0.0F
-            ? static_cast<unsigned>(std::clamp(fraction, 0.0F, 1.0F) * steps + 0.5F) : 0U;
-        const auto tier = std::isfinite(heightPixels) && heightPixels >= 0.0F ? level : 0U;
+        if (!(heightPixels >= 0.0F) || !std::isfinite(heightPixels)) heightPixels = 40.0F;
+        const unsigned tier = heightPixels > 16.0F ? 0 : 1;
+        const float fraction = tier == 0 ? (40.0F - heightPixels) / 24.0F : (16.0F - heightPixels) / 10.0F;
+        const auto step = static_cast<unsigned>(std::clamp(fraction, 0.0F, 1.0F) * steps + 0.5F);
         const auto first = cuts[tier][step];
         return {first, cuts[tier + 1][step] - first};
     }

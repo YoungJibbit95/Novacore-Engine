@@ -1,0 +1,59 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "ray_contact.glsl"
+
+layout(r32f, set = 0, binding = 3) uniform readonly image2D rawVisibility;
+layout(r32f, set = 0, binding = 4) uniform writeonly image2D filtered;
+
+float filterContact(ivec2 pixel, ivec2 extent, uint center, float visibility) {
+    const ivec2 offsets[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
+    // Most rays miss. Only reconstruct positions and unpack normals when
+    // at least one valid neighbour has a different visibility byte.
+    vec4 taps = vec4(-1.0);
+    bool mixed = false;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 at = pixel + offsets[i];
+        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, extent))) continue;
+        taps[i] = imageLoad(rawVisibility, at).r;
+        if (taps[i] >= 0.0 && (uint(taps[i]) >> 16u) != (center >> 16u)) mixed = true;
+    }
+    if (!mixed) return visibility;
+    vec2 texel = 1.0 / vec2(extent);
+    vec3 p = rayPosition(pixel, texel);
+    vec3 n = rayNormal(center);
+    float pitch = 2.0 * p.z * frame.projection.y * texel.y;
+    float tolerance = 0.001 + 0.3 * pitch + 2.4e-7 * p.z * p.z / frame.projection.z;
+    float sum = 4.0 * visibility;
+    float total = 4.0;
+    for (int i = 0; i < 4; ++i) {
+        if (taps[i] < 0.0) continue;
+        uint code = uint(taps[i]);
+        vec3 delta = rayPosition(pixel + offsets[i], texel) - p;
+        // A sloping surface can span several depth texels. Test the plane
+        // residual, then reject discontinuities in normal or absolute depth.
+        float weight = smoothstep(0.85, 0.97, dot(n, rayNormal(code)));
+        weight *= 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(dot(n, delta)));
+        weight *= 1.0 - smoothstep(4.0 * pitch, 8.0 * pitch, abs(delta.z));
+        sum += weight * unpackUnorm4x8(code).z;
+        total += weight;
+    }
+    return sum / total;
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 extent = imageSize(rawVisibility);
+    if (any(greaterThanEqual(pixel, extent))) return;
+    float sampleCode = imageLoad(rawVisibility, pixel).r;
+    float raw = 1.0;
+    float value = 1.0;
+    if (sampleCode >= 0.0) {
+        uint center = uint(sampleCode);
+        raw = unpackUnorm4x8(center).z;
+        value = filterContact(pixel, extent, center, raw);
+    }
+    // The upper half is in [1,2], so the R32_SFLOAT payload is finite
+    // and normal. WorldHistory can show the raw query without another image.
+    uint pair = packHalf2x16(vec2(raw, 1.0 + value));
+    imageStore(filtered, pixel, vec4(uintBitsToFloat(pair)));
+}

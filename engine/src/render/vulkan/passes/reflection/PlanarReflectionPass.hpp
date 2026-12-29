@@ -19,6 +19,7 @@ public:
 
     [[nodiscard]] auto draws() const { return draws_; }
     [[nodiscard]] auto indices() const { return indices_; }
+    [[nodiscard]] bool depthReceiver() const { return draws_ && depthReceiver_; }
     [[nodiscard]] auto bytes() const { return color_.bytes + depth_.bytes; }
 
 private:
@@ -38,6 +39,7 @@ private:
     VkPipelineLayout layout_{};
     VkPipeline pipeline_{};
     bool attempted_{};
+    bool depthReceiver_{};
     std::uint32_t draws_{}, indices_{};
 };
 
