@@ -265,7 +265,10 @@ std::string advanceCheck(PlaytestCheck& check,SDL_Process* game,EditorSession& e
     if (line!=check.receipt) return "The game loaded a different map or catalog revision. Reload and retry.";
     auto* input=SDL_GetProcessInput(game);
     constexpr std::string_view go="PLAY\n";
-    if (!input||SDL_WriteIO(input,go.data(),go.size())!=go.size()||!SDL_FlushIO(input))
+    // SDL writes directly to the child pipe. Flushing a POSIX descriptor
+    // requests fdatasync, which fails on pipes even after a complete write.
+    // Only the game's ACCEPTED reply completes the handshake.
+    if (!input||SDL_WriteIO(input,go.data(),go.size())!=go.size())
         return "The game closed before Studio could confirm the checked map.";
     check.approved=true;
     tail.erase(0,end+1);
