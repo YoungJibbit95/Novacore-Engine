@@ -16,9 +16,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windef.h>
-#include <fileapi.h>
-#include <handleapi.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+// The SDK umbrella header establishes the architecture before winnt.h.
+#include <windows.h>
 #endif
 
 namespace novacore::editor::kit {

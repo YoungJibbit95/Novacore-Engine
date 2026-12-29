@@ -104,7 +104,7 @@ jobs:
           export SDL_VIDEODRIVER=x11
           timeout 90s xvfb-run -a -s '-screen 0 1280x800x24' build/linux-clang-debug/novacore_studio_pipeline_probe 2>&1 | tee studio-pipelines.log
           grep -q 'Studio pipeline contracts passed' studio-pipelines.log
-          grep -q 'Vulkan SDR bloom pipeline created' studio-pipelines.log
+          grep -Fq 'Vulkan Bloom pipeline created' studio-pipelines.log
           if grep -Ei 'Validation Error|ERROR / SPEC|VUID-' studio-pipelines.log; then exit 1; fi
       - name: Exercise real resize and minimize/restore lifecycle
         shell: bash

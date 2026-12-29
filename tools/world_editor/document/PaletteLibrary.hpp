@@ -12,9 +12,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#ifdef _WIN32
-#include <winbase.h>
-#else
+#ifndef _WIN32
 #include <sys/stat.h>
 #endif
 
