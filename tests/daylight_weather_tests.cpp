@@ -361,4 +361,3 @@ int main() {
     air();
     std::cout << "PASS daylight and weather CPU contracts\n";
 }
-

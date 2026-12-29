@@ -15,10 +15,12 @@ void addTriangle(novacore::assets::GltfMeshData& mesh, float x) {
     primitive.normals.assign(3, {0, 0, -1});
 }
 
-// Run with the matching compute module in each isolated shader directory.
-// The argument only selects expectations. It cannot change the active shader.
-int checkHiZ(novacore::render::Renderer& renderer, bool refined) {
+// The mode selects the fixture and expectations. The caller must independently
+// select the matching module via the shader directory and NOVACORE_DENSE_CULL.
+int checkHiZ(novacore::render::Renderer& renderer, std::string_view mode) {
     using namespace mesh_hiz_fixture;
+    const bool dense = mode == "--hiz-dense";
+    const bool refined = dense || mode == "--hiz-refined";
     novacore::assets::GltfMeshData data;
     addTriangle(data, 0);
     const auto mesh = renderer.registerMeshResource("hiz-coverage", data);
@@ -34,12 +36,14 @@ int checkHiZ(novacore::render::Renderer& renderer, bool refined) {
         const auto submitted = i < sequence.size() ? sequence[i] : Scene::Empty;
         auto frame = makeFrame(submitted, mesh);
         if (batch(submitted)) {
-            // One fully hidden group, one alternating group and a partial
-            // tail. Of 131 opaque meshes, 33 lie in front of the wall.
+            // Of 131 opaque meshes, 33 lie in front of the wall. Keep the
+            // alternating control. For dense, place all 33 in workgroup two
+            // as a single run spanning the two 32-bit visibility masks.
             // The final three draws behind it must never use Hi-Z.
             const auto target = frame.worldMeshes.front();
             frame.worldMeshes.assign(131, target);
-            for (std::size_t j = 65; j < 131; j += 2) frame.worldMeshes[j].position.z = 4.F;
+            for (std::size_t j = 0; j < 33; ++j)
+                frame.worldMeshes[dense ? 64 + j : 65 + 2 * j].position.z = 4.F;
             for (const auto excluded : {actor, mask, blend}) {
                 frame.worldMeshes.push_back(target);
                 frame.worldMeshes.back().mesh = excluded;
@@ -56,17 +60,23 @@ int checkHiZ(novacore::render::Renderer& renderer, bool refined) {
         seen[completed - 1] = true;
         const auto scene = sequence[completed - 1];
         const unsigned expected = hidden(scene, refined) ? (batch(scene) ? 98U : 1U) : 0U;
+        const bool noCount = scene == Scene::LowNoCount || scene == Scene::BatchLowNoCount;
+        // The dense shader drops 98 hidden commands and joins 33 visible
+        // instances into one. Falling back to either normal module must fail.
+        const auto joined = dense && batch(scene) ? 32U : 0U;
+        const auto expectedCompacted = noCount ? 0U : expected + joined;
         std::cout << "completed=" << completed << " expected=" << expected
                   << " hidden=" << stats.completedGpuMeshOcclusionRejects
+                  << " compacted=" << stats.completedGpuMeshCompactedDraws
                   << " indices=" << stats.completedGpuMeshRejectedIndices << '\n';
         if (!stats.completedGpuMeshCalls || stats.completedGpuMeshCalls > (batch(scene) ? 134U : 1U) ||
             stats.completedGpuMeshOcclusionRejects != expected ||
             stats.completedGpuMeshRejectedDraws != expected || stats.completedGpuMeshRejectedIndices != 3 * expected ||
-            (stats.completedGpuMeshCompactedDraws && stats.completedGpuMeshCompactedDraws != expected) ||
-            ((scene == Scene::LowNoCount || scene == Scene::BatchLowNoCount) && stats.completedGpuMeshCompactedDraws))
+            ((dense || stats.completedGpuMeshCompactedDraws) && stats.completedGpuMeshCompactedDraws != expectedCompacted))
             return 23;
     }
     for (const bool retired : seen) if (!retired) return 24;
+    if (dense) std::cout << "Dense Hi-Z and instance compaction passed\n";
     return 0;
 }
 } // namespace
@@ -78,14 +88,14 @@ int main(int argc, char** argv) {
     if (argc != 2) return 1;
     const auto mode = std::string_view(argv[1]);
     const bool gpu = mode == "--gpu";
-    const bool hiZ = mode == "--hiz-control" || mode == "--hiz-refined";
+    const bool hiZ = mode == "--hiz-control" || mode == "--hiz-refined" || mode == "--hiz-dense";
     if (!gpu && mode != "--reference" && !hiZ) return 1;
     platform::Window window;
     render::Renderer renderer;
     if (!window.create({"Mesh visibility", 640, 360, true}) || window.isHeadless() ||
         !renderer.create(window, {.preferVulkan = true, .requireVulkan = true}) ||
         renderer.backendName() != "vulkan-world") return 2;
-    if (hiZ) return checkHiZ(renderer, mode == "--hiz-refined");
+    if (hiZ) return checkHiZ(renderer, mode);
 
     assets::GltfMeshData split, moving, repeated;
     addTriangle(split, 0);

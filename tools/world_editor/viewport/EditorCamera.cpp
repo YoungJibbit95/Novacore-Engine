@@ -3,8 +3,11 @@
 #include "document/TransformEdit.hpp"
 #include "ui/EditorPanels.hpp"
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <numbers>
+#include <string_view>
 
 namespace novacore::editor {
 
@@ -13,6 +16,24 @@ render::RenderCamera3D initialCamera() {
     camera.enabled=true; camera.position={8,7,-11};
     camera.yawDegrees=-36; camera.pitchDegrees=-25;
     camera.verticalFovDegrees=65; camera.farPlane=250;
+    return camera;
+}
+
+std::optional<render::RenderCamera3D> parseStudioView(std::span<const char* const> values) {
+    auto camera=initialCamera();
+    const std::array fields{&camera.position.x,&camera.position.y,&camera.position.z,
+                            &camera.yawDegrees,&camera.pitchDegrees,&camera.verticalFovDegrees};
+    if (values.size()!=fields.size()) return {};
+    for (std::size_t i=0;i<fields.size();++i) {
+        const std::string_view text=values[i];
+        const auto end=text.data()+text.size();
+        const auto parsed=std::from_chars(text.data(),end,*fields[i]);
+        if (parsed.ec!=std::errc{}||parsed.ptr!=end||!std::isfinite(*fields[i])) return {};
+        if (i<3&&std::abs(*fields[i])>world::kWorldCoordinateLimit) return {};
+    }
+    // Match fly navigation and the projection's vertical FOV limits.
+    if (std::abs(camera.pitchDegrees)>89||camera.verticalFovDegrees<1||camera.verticalFovDegrees>179) return {};
+    camera.yawDegrees=std::remainder(camera.yawDegrees,360.F);
     return camera;
 }
 

@@ -101,7 +101,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     platform::InputSystem input;
     platform::InputSnapshot editorKeys;
     EditorControls controls(bindings);
-    auto camera=initialCamera();
+    auto camera=options.initialView.value_or(initialCamera());
     auto shownCamera=camera;
     unsigned shownW=0,shownH=0;
     Rect shownViewport{};
@@ -118,7 +118,12 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         }
         return true;
     };
-    if (studio&&editor.projectMapSource) (void)frameStart("startup");
+    if (studio&&options.initialView) {
+        if (options.probe)
+            std::cout<<"NOVACORE_STUDIO_CAMERA_VIEW reason=studio-view x="<<camera.position.x
+                     <<" y="<<camera.position.y<<" z="<<camera.position.z<<" yaw="<<camera.yawDegrees
+                     <<" pitch="<<camera.pitchDegrees<<" fov="<<camera.verticalFovDegrees<<'\n'<<std::flush;
+    } else if (studio&&editor.projectMapSource) (void)frameStart("startup");
 #endif
     bool readyAnnounced=false;
     auto previous=std::chrono::steady_clock::now();

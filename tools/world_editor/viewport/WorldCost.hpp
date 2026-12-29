@@ -28,10 +28,10 @@ struct Option {
     std::uint64_t triangles{}; // per instance
     bool recommended=false;
 };
-enum class Action { None, Pick, Focus, Group, Visible, All, Preview, Before, After, Apply, Cancel };
+enum class Action { None, Pick, Inspect, Focus, Group, Visible, All, Preview, Before, After, Apply, Cancel };
 struct Command {
     Action action{};
-    std::string id; // world ID for Pick/Focus/Group, asset for Visible/All/Preview
+    std::string id; // world ID for Pick/Inspect/Focus/Group, asset for Visible/All/Preview
 };
 struct Panel {
     const View& view;
@@ -39,7 +39,7 @@ struct Panel {
     const Report* after{}; // present only for a cost replacement
     bool showingAfter{};
     bool applyReady{};
-    bool enabled{};
+    bool enabled{},canInspect{};
     std::string activeAsset; // source of selected mesh
     std::string target;
     std::size_t selected{}; // count of swaps with this source in current selection

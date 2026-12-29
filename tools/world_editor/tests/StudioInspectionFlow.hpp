@@ -61,8 +61,21 @@ inline bool studioInspectionFlow(const AssetBrowser& browser,render::Renderer& r
     if (e.dirty||!e.object()->textureAssetId.empty()||e.selectionOrder()!=selection) return false;
     view.camera.yawDegrees=180;
     draw();
-    if (widget("inspect-outside")==panels.probes.end()) return false;
+    if (widget("inspect-outside")==panels.probes.end()||
+        widget("inspect-geometry")==panels.probes.end()) return false;
     view={}; draw();
-    return widget("inspect-unknown")!=panels.probes.end()&&!costs&&e.request==FileRequest::None;
+    // The catalog fixture has one indexed triangle and no reduced streams.
+    // A missing submitted frame invalidates visibility, never the source.
+    const auto unprojected=cost::inspect(*e.object(),browser,meshes,view);
+    if (unprojected.known||unprojected.visible||unprojected.geometryLevel()||
+        unprojected.triangles!=cost::detail::Counts{1,1,1}||
+        widget("inspect-unknown")==panels.probes.end()||widget("inspect-geometry")==panels.probes.end()||
+        widget("inspect-reused-1")==panels.probes.end()||widget("inspect-reused-2")==panels.probes.end()||
+        widget("inspect-object-gpu-unavailable")==panels.probes.end())
+        return false;
+    e.doc.objects.push_back({"missing","Unknown",{0,0,4},WorldMeshInstance{"absent"}});
+    e.select("missing"); draw();
+    return widget("inspect-geometry")==panels.probes.end()&&widget("inspect-no-geometry")!=panels.probes.end()&&
+        widget("inspect-unknown")!=panels.probes.end()&&!costs&&!e.dirty&&!e.cursor&&e.request==FileRequest::None;
 }
 } // namespace novacore::editor

@@ -4,6 +4,7 @@
 #include "input/InputRouting.hpp"
 #include "viewport/EditorCamera.hpp"
 #include "ui/EditorPanels.hpp"
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -28,6 +29,26 @@ bool noEdit(const InputIntent& i) {
 }
 void release(Keys& keys,InputRouting& router,const EditorKeymap& map,InputContext c) {
     keys.clear(); (void)router.update(map,keys,c);
+}
+void studioViewContracts() {
+    std::array values{"-8.5","2","-4","-135","-6","78"};
+    const auto camera=parseStudioView(values);
+    require(camera&&camera->enabled&&camera->position.x==-8.5F&&camera->position.y==2&&
+        camera->position.z==-4&&camera->yawDegrees==-135&&camera->pitchDegrees==-6&&
+        camera->verticalFovDegrees==78,"World view position, angles and vertical FOV");
+    require(!parseStudioView(std::span(values).first(5)),"incomplete World view");
+    for (const auto* invalid:{"nan","inf","2m","1e60","-10001",""}) {
+        values[0]=invalid;
+        require(!parseStudioView(values),"invalid World coordinate");
+    }
+    values[0]="0";
+    values[4]="90";
+    require(!parseStudioView(values),"pitch outside editor navigation limits");
+    values[4]="0";
+    for (const auto* invalid:{"0","180","-45"}) {
+        values[5]=invalid;
+        require(!parseStudioView(values),"invalid vertical FOV");
+    }
 }
 void keymapContracts() {
     EditorKeymap map;
@@ -266,7 +287,7 @@ void cameraAndCommands() {
 }
 int inputTest() {
     try {
-        keymapContracts(); routingContracts(); navigationContracts(); cameraAndCommands();
+        keymapContracts(); routingContracts(); navigationContracts(); cameraAndCommands(); studioViewContracts();
         std::cout<<"World editor keymap, routing and camera: "<<checks<<" checks passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -113,6 +113,7 @@ void worldTools(EditorSession& editor,AssetPreview* preview,StudioPanelState& pa
             ImGui::BeginDisabled(!mapEditing);
             if (ImGui::Button("View costs")) {
                 *costs=true;
+                panels.inspectSurface=false;
                 if (routes) *routes=false;
                 if (links) *links=false;
                 if (assemblies) *assemblies=false;

@@ -73,6 +73,7 @@ struct StudioCostController {
         cached=!e.drag&&!e.numericRow;
         const bool ready=trial&&resources.showingReplacement()&&submitted==ticket;
         Panel state{view,before,trial?&after:nullptr,resources.showingReplacement(),ready,enabled,
+                    !e.projectMapSource,
                     active,trial?trial->target():std::string{},selected,options,notice};
         if (trial) for (const auto& item:before.items)
             if (item.asset==active&&e.selectionRank(item.id)) ++state.selectedInView;
@@ -117,6 +118,12 @@ struct StudioCostController {
         switch (command.action) {
         case Action::Pick:
             e.select(command.id);
+            break;
+        case Action::Inspect:
+            if (state.canInspect&&!resources.textureTrial()&&!active.empty()&&selected&&command.id==e.selected) {
+                close();
+                panels.inspectSurface=true;
+            }
             break;
         case Action::Focus:
             if (e.selected==command.id) panels.frameSelectionRequested=true;

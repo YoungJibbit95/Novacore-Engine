@@ -318,8 +318,7 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
                 operationClosed|=p.inspection.draw(e,p.panels,*browser,*resources,view,renderer.backendFrameStats(),frame,
                     toolbarEnabled&&!operationClosed&&!e.numericRow&&e.request==FileRequest::None,p.costs.panel.open);
             }
-        }
-        if (p.costs.panel.open&&browser&&resources&&!resources->textureTrial()) {
+        } else if (p.costs.panel.open&&browser&&resources&&!resources->textureTrial()) {
             const auto& shown=p.arrange;
             const cost::View view{shown.shownCamera,shown.shownWidth,shown.shownHeight,shown.shownRegion};
             const bool valid=view.width==native.pixelWidth&&view.height==native.pixelHeight&&

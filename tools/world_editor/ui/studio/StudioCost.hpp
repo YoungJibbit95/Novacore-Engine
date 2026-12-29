@@ -46,7 +46,9 @@ struct StudioCost {
             ImGui::TextColored(accent,"%s triangles",number(report.triangles).c_str());
             ImGui::SameLine();
             ImGui::TextDisabled("/ %zu meshes",report.items.size());
-            ImGui::TextDisabled("CPU view estimate  /  no GPU data");
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextDisabled("Conservative CPU estimate  /  no GPU data");
+            ImGui::PopTextWrapPos();
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Projected mesh bounds and estimated detail levels.\nOccluded surfaces can still contribute.");
             if (report.missing) ImGui::TextWrapped("%zu missing mesh instances in map",report.missing);
@@ -189,11 +191,21 @@ private:
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select matching instances across the map");
         ImGui::EndDisabled();
         if (p.activeAsset.empty()||!p.selected) {
-            ImGui::TextWrapped("Pick a label or a ranked object to compare catalog variants.");
+            ImGui::TextWrapped("Pick a label or ranked object to see its details and variants.");
             return;
         }
         ImGui::Separator();
-        ImGui::TextWrapped("%zu selected  /  %s",p.selected,p.activeAsset.c_str());
+        if (p.canInspect) {
+            // Keep the press on the active instance even in grouped mode.
+            ImGui::PushID(picked.c_str());
+            if (button(panels,"Inspect","cost-inspect",0)) command={Action::Inspect,picked};
+            ImGui::SetItemDefaultFocus();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open Material & LOD for %s",picked.c_str());
+            ImGui::PopID();
+            ImGui::SameLine();
+        } else ImGui::TextWrapped("Material inspection requires an editable World JSON mesh.");
+        ImGui::TextWrapped("%s  /  %s",picked.c_str(),p.activeAsset.c_str());
+        ImGui::TextDisabled("%zu selected for variant comparison",p.selected);
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##variants","Filter variants, then click to preview",variant,sizeof variant);
         probeStudioWidget(panels,"cost-variant-search");

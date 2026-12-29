@@ -100,9 +100,9 @@ struct Projection {
         y0=std::max(y0,top); y1=std::min(y1,bottom);
         if (!(x1>x0&&y1>y0)) return {};
 
-        // Follow screenLodChoice's static world thresholds on the *uncropped*
-        // transformed bound. No history, occlusion, generated ribbons or
-        // secondary passes: this estimates a camera view, not GPU work.
+        // Studio uses a conservative span of the uncropped transformed bound.
+        // Renderer projection, LOD history and occlusion can give a different
+        // result. Generated ribbons and secondary passes are not included.
         std::size_t lod=0;
         float span=0;
         if (nearest>nearDetail) {
@@ -165,7 +165,7 @@ inline Report collect(const world::WorldDocument& world,const View& view,
 // Keep selection and the ranked cost report on the same display-space
 // projection. A missing source is different from a bound outside the dock.
 struct Selection {
-    bool known=false;
+    bool known=false; // visibility only; imported counts do not depend on a view
     std::optional<detail::Projection::Hit> visible;
     detail::Counts triangles{};
 
@@ -181,19 +181,26 @@ struct Selection {
 
 [[nodiscard]] inline Selection inspect(const world::WorldObject& object,const AssetBrowser& browser,
                                        const WorldMeshResources& resources,const View& view) {
-    if (!view.width||!view.height||view.region.w<=0||view.region.h<=0) return {};
+    Selection result;
+    const auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);
+    if (mesh) {
+        const auto* data=resources.sourceMesh(browser,mesh->assetId);
+        if (!data) return {};
+        result.triangles=detail::counts(*data);
+        if (!result.triangles.front()) return {};
+    }
+    if (!view.width||!view.height) return result;
     const detail::Projection projection{view};
+    if (!(projection.right>projection.left&&projection.bottom>projection.top)) return result;
     if (const auto* box=std::get_if<world::WorldBox>(&object.data)) {
         assets::StaticMeshBounds bounds{};
         bounds.halfExtents=box->halfExtents;
         return {true,projection.visible(object,world::WorldMeshInstance{},bounds),{}};
     }
-    const auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);
     if (!mesh) return {};
-    const auto* data=resources.sourceMesh(browser,mesh->assetId);
     const auto* bounds=resources.sourceBounds(browser,mesh->assetId);
-    if (!data||!bounds) return {};
-    return {true,projection.visible(object,*mesh,*bounds),detail::counts(*data)};
+    if (!bounds) return result;
+    return {true,projection.visible(object,*mesh,*bounds),result.triangles};
 }
 
 [[nodiscard]] inline Report estimate(const world::WorldDocument& doc,const AssetBrowser& browser,

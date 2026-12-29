@@ -83,6 +83,8 @@ bool toolbarHistoryContract() {
     EditorKeymap keys;
     render::Renderer renderer;
     CharacterPreview character(renderer);
+    AssetPreview preview(renderer);
+    bool costs=false;
     StudioPanelState panels;
     panels.probe=true;
     auto& io=ImGui::GetIO();
@@ -90,7 +92,7 @@ bool toolbarHistoryContract() {
         ImGui::NewFrame();
         panels.probes.clear();
         drawStudioHeader(editor,keys,workspace,nullptr,nullptr,panels,enabled,enabled);
-        drawStudioToolbar(editor,workspace,nullptr,character,panels,enabled,enabled);
+        drawStudioToolbar(editor,workspace,&preview,character,panels,enabled,enabled,nullptr,&costs);
         drawStudioStatus(editor,workspace,"null");
         ImGui::Render();
     };
@@ -100,8 +102,7 @@ bool toolbarHistoryContract() {
     frame(Workspace::World,true);
     const auto undo=std::ranges::find(panels.probes,"toolbar-undo",&StudioWidgetProbe::id);
     if (undo==panels.probes.end()) return false;
-    const auto target=undo->logicalRect;
-    const auto clickUndo=[&](bool enabled) {
+    const auto click=[&](Rect target,bool enabled) {
         io.AddMousePosEvent(target.x+target.w/2,target.y+target.h/2);
         frame(Workspace::World,enabled);
         io.AddMouseButtonEvent(0,true);
@@ -109,10 +110,19 @@ bool toolbarHistoryContract() {
         io.AddMouseButtonEvent(0,false);
         frame(Workspace::World,enabled);
     };
-    clickUndo(false);
+    const auto undoButton=undo->logicalRect;
+    click(undoButton,false);
     if (editor.doc.objects.size()!=count+1||!editor.dirty) return false;
-    clickUndo(true);
+    click(undoButton,true);
     if (editor.doc.objects.size()!=count||editor.dirty||editor.cursor!=0) return false;
+    panels.inspectSurface=true;
+    const auto open=std::ranges::find(panels.probes,"cost-open",&StudioWidgetProbe::id);
+    if (open==panels.probes.end()) return false;
+    const auto costButton=open->logicalRect;
+    click(costButton,false);
+    if (!panels.inspectSurface||costs) return false;
+    click(costButton,true);
+    if (panels.inspectSurface||!costs) return false;
     frame(Workspace::Character,true);
     return std::ranges::find(panels.probes,"toolbar-undo",&StudioWidgetProbe::id)==panels.probes.end();
 }
@@ -292,7 +302,8 @@ bool assetInspectorContract() {
             fs::remove(root/"configs/studio/kits",e);
             fs::remove(root/"configs/studio",e);
             fs::remove(root/"configs",e);
-            for (const auto* file:{"catalog.json","catalog.thumbnails","spare.glb","wide.glb","surface.png"}) fs::remove(root/file,e);
+            for (const auto* file:{"catalog.json","catalog.thumbnails","spare.glb","wide.glb","surface.png",
+                                   "costs.json","cost-wide.glb","cost-inspection.world.json"}) fs::remove(root/file,e);
             fs::remove(root,e);
         }
     } fixture{root};

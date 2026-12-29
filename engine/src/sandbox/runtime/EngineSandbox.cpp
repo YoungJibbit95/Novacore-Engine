@@ -459,28 +459,6 @@ void appendTrajectoryPreview(
     }
 }
 
-[[nodiscard]] std::string buildSummary(const EngineSandboxRunResult& result) {
-    std::ostringstream stream;
-    stream << "NovaCore Engine Sandbox"
-           << " ticks=" << result.simulatedTicks
-           << " grounded=" << result.groundedTicks
-           << " swept=" << result.sweptTicks
-           << " wall=" << result.wallProbeTicks
-           << " colliders=" << result.physicsStats.staticColliderCount
-           << " blocking=" << result.physicsStats.blockingColliderCount
-           << " kinematic=" << result.physicsStats.kinematicColliderCount
-           << " final=(" << std::fixed << std::setprecision(2)
-           << result.finalCharacter.position.x << ", "
-           << result.finalCharacter.position.y << ", "
-           << result.finalCharacter.position.z << ")"
-           << " velocity=("
-           << result.finalCharacter.velocity.x << ", "
-           << result.finalCharacter.velocity.y << ", "
-           << result.finalCharacter.velocity.z << ")"
-           << " stable=" << (result.stable ? "yes" : "no");
-    return stream.str();
-}
-
 void appendScenario(EngineSandboxRunResult& result, EngineSandboxScenarioResult scenario) {
     if (scenario.passed) {
         ++result.passedCount;

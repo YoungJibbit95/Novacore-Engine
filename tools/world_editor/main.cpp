@@ -1,6 +1,7 @@
 #include "app/EditorApplication.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorKeymap.hpp"
+#include "viewport/EditorCamera.hpp"
 #include <filesystem>
 #include <iostream>
 #include <string_view>
@@ -30,7 +31,8 @@ int main(int argc,char** argv) {
             <<"Play Map starts --game in --project-root. Relative map, manifest and game paths use that root.\n"
             <<"--vulkan-smoke requires real Vulkan submission and exits after three rendered frames.\n"
             <<"--studio-smoke checks World meshes, Content search or an Animation rig. Relative map, manifest and game paths use --project-root.\n"
-            <<"--studio-ui opts into the built-in docked candidate (if compiled); --studio-layout explicitly saves/loads a personal .ini.\n";
+            <<"--studio-ui opts into the built-in docked candidate (if compiled); --studio-layout explicitly saves/loads a personal .ini.\n"
+            <<"--studio-view X Y Z YAW PITCH FOV sets the initial World camera in Studio. Angles in degrees, pitch -89..89, vertical FOV 1..179.\n";
         return 0;
     }
     EditorSession editor;
@@ -42,6 +44,15 @@ int main(int argc,char** argv) {
         if (arg=="--studio-ui") { studio.enabled=true; continue; }
         if (arg=="--studio-smoke") { studioSmoke=true; studio.enabled=true; continue; }
         if (arg=="--studio-probe") { studio.probe=true; continue; }
+        if (arg=="--studio-view") {
+            if (studio.initialView||argc-i<=6) {
+                std::cerr<<"Expected one --studio-view X Y Z YAW PITCH FOV\n"; return 2;
+            }
+            studio.initialView=novacore::editor::parseStudioView({argv+i+1,6});
+            if (!studio.initialView) { std::cerr<<"Invalid --studio-view values. See --help.\n"; return 2; }
+            i+=6;
+            continue;
+        }
         if ((arg=="--map" || arg=="--save-as" || arg=="--game" || arg=="--keymap" || arg=="--studio-layout" || arg=="--first-person-manifest" || arg=="--asset-manifest" || arg=="--project-root" || arg=="--workspace" || arg=="--engine-revision" || arg=="--game-revision" || arg=="--build-configuration") && i+1<argc) {
             if (arg=="--map") map=argv[++i];
             else if (arg=="--game") editor.game=argv[++i];
@@ -62,6 +73,9 @@ int main(int argc,char** argv) {
         } else { std::cerr<<"Unknown or incomplete argument: "<<arg<<'\n'; return 2; }
     }
     if ((!studio.layoutFile.empty()||studio.probe||!studio.firstPersonManifest.empty()||!studio.assetManifest.empty()||studio.workspace!=novacore::editor::Workspace::World)&&!studio.enabled) { std::cerr<<"--studio-layout/--studio-probe require --studio-ui\n"; return 2; }
+    if (studio.initialView&&(!studio.enabled||studio.workspace!=novacore::editor::Workspace::World)) {
+        std::cerr<<"--studio-view requires Studio in the World workspace\n"; return 2;
+    }
     if (!keymap.empty()) if (auto error=bindings.load(keymap)) {
         std::cerr<<*error<<'\n'; return 4;
     }

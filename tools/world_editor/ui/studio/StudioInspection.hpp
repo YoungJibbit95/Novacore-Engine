@@ -45,9 +45,29 @@ struct StudioInspection {
         draw->PopClipRect();
     }
 
-    static void visibility(const cost::Selection& selection,StudioPanelState& panels) {
+    static void visibility(const cost::Selection& selection,bool mesh,StudioPanelState& panels) {
         using Projection=cost::detail::Projection;
-        ImGui::SeparatorText("World view  /  CPU estimate");
+        const auto& n=selection.triangles;
+        ImGui::SeparatorText("Selected object");
+        if (!mesh) {
+            ImGui::TextDisabled("World box  /  no imported LOD streams");
+        } else if (!n.front()) {
+            ImGui::TextWrapped("Imported mesh geometry unavailable.");
+            probeStudioWidget(panels,"inspect-no-geometry");
+        } else {
+            ImGui::TextWrapped("Imported mesh  /  Base LOD 0   %llu tris",static_cast<unsigned long long>(n[0]));
+            probeStudioWidget(panels,"inspect-geometry");
+            std::size_t source=0;
+            for (std::size_t level=1;level<n.size();++level) {
+                if (n[level]!=n[level-1]) source=level;
+                const auto reuse=level==source?std::string{}:std::format("   (reuses LOD {})",source);
+                ImGui::TextWrapped("LOD %zu   %llu tris%s",level,static_cast<unsigned long long>(n[level]),reuse.c_str());
+                if (panels.probe&&level!=source) probeStudioWidget(panels,"inspect-reused-"+std::to_string(level));
+            }
+        }
+        ImGui::TextDisabled("Object GPU data unavailable");
+        probeStudioWidget(panels,"inspect-object-gpu-unavailable");
+        ImGui::SeparatorText("World view  /  conservative CPU estimate");
         if (!selection.known) {
             ImGui::TextDisabled("Visibility and LOD unknown. No view or bounds.");
             probeStudioWidget(panels,"inspect-unknown");
@@ -59,7 +79,6 @@ struct StudioInspection {
             ImGui::Text("Bounds in view   %.0f x %.0f px   /   front %.2f m",
                         hit.pixels.w,hit.pixels.h,hit.nearestDepth);
             probeStudioWidget(panels,"inspect-inside");
-            const auto& n=selection.triangles;
             if (const auto level=selection.geometryLevel()) {
                 ImGui::Text("Target LOD %zu   /   geometry LOD %zu   /   %llu tris",hit.lod,*level,
                             static_cast<unsigned long long>(n[*level]));
@@ -71,11 +90,8 @@ struct StudioInspection {
                     ImGui::TextDisabled("Full detail within %.0f m of the front face.",Projection::nearDetail);
                 else ImGui::TextDisabled("Full-frame span %.1f px   /   thresholds %.0f and %.0f px",
                                           hit.span,Projection::fullPixels,Projection::mediumPixels);
-                ImGui::Text("LOD 0 / 1 / 2   %llu / %llu / %llu",
-                    static_cast<unsigned long long>(n[0]),static_cast<unsigned long long>(n[1]),
-                    static_cast<unsigned long long>(n[2]));
                 ImGui::TextDisabled("Excludes history and occlusion.");
-            } else ImGui::TextDisabled("World box  /  no imported LOD streams");
+            }
         }
     }
 
@@ -128,6 +144,7 @@ struct StudioInspection {
             resources.cancelTexture();
             return false;
         }
+        costsOpen=false;
         const auto* screen=ImGui::GetMainViewport();
         ImGui::SetNextWindowSize({std::min(425.F,screen->WorkSize.x-16.F),
                                  std::min(600.F,screen->WorkSize.y-32.F)},ImGuiCond_Appearing);
@@ -140,17 +157,19 @@ struct StudioInspection {
             ImGui::PushID(object->id.c_str());
             const auto* mesh=std::get_if<world::WorldMeshInstance>(&object->data);
             ImGui::TextWrapped("%s  /  %s",object->id.c_str(),mesh?mesh->assetId.c_str():"World box");
+            if (panels.probe) probeStudioWidget(panels,"inspect-instance-"+object->id);
             if (ImGui::Button("Frame selection")) panels.frameSelectionRequested=true;
             probeStudioWidget(panels,"inspect-focus");
             ImGui::SameLine();
             ImGui::BeginDisabled(resources.textureTrial()!=nullptr);
-            if (ImGui::Button("View costs")) { costsOpen=true; panels.inspectSurface=false; }
+            if (ImGui::Button("View costs")) { costsOpen=true; panels.inspectSurface=false; consumed=true; }
+            probeStudioWidget(panels,"inspect-costs");
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (ImGui::Button("Light & view...")) panels.openRenderSettings=true;
             ImGui::TextDisabled("%s light  /  viewport only",studioLightingPresetLabel(panels.shading.lightingPreset));
             const auto selection=cost::inspect(*object,browser,resources,view);
-            visibility(selection,panels);
+            visibility(selection,mesh!=nullptr,panels);
             ImGui::Checkbox("Screen bounds",&bounds);
             probeStudioWidget(panels,"inspect-bounds");
             if (bounds) mark(selection,view);
