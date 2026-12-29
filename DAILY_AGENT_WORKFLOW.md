@@ -1,11 +1,8 @@
 # Daily Agent Workflow
 
-This workflow outlines daily responsibilities for an agent working on the NovaCore project.
+Follow [AGENTS.md](AGENTS.md) and the current owner request.
 
-1. **Morning Review:** Examine open issues, recent pull requests, and project status updates. Plan tasks for the day.
-2. **Development Block:** Implement or refine a single feature aligned with current milestones (e.g., mesh rendering, character controller). Follow the recommended workflow in AGENTS.md and the other lists: read code, make focused changes, build, run tests.
-3. **Testing & Validation:** Run smoke tests and any additional unit tests for the affected subsystem. Analyze results and fix regressions.
-4. **Documentation & Communication:** Update relevant documentation (architecture docs, status files) if changes impact design or progress. Document progress and next steps.
-5. **End-of-Day Sync:** Commit and push code with a clear message. Summarize completed work, open questions, and tasks for the next day.
-
-Adjust the schedule based on the project’s priorities and milestones.
+- **Local fix** — Check the affected code and pending edits, implement and verify the result directly. A workflow edit needs a consistency check. A code fix needs a relevant test or reproduction.
+- **Feature** — Agree on the expected outcome and shared interfaces. Develop independent parts in parallel. Include the consumer, necessary structural changes and follow-up fixes in the same assignment.
+- **Integration** — Combine compatible changes and run the applicable build and consumer checks. Confirm visual changes in the running product and measure performance claims on comparable inputs.
+- **Delivery** — The lead handles independent review, scoped PRs, CI and merges. Summarize evidence and remaining risks once at handoff. Preserve unfinished work.
