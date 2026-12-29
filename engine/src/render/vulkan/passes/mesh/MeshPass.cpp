@@ -4,15 +4,20 @@
 #include "MeshDrawMath.hpp"
 #include "MeshInstanceBatch.hpp"
 #include "MeshInstanceStream.hpp"
+#include "StaticMeshBatch.hpp"
 #include "MeshHiZ.hpp"
 #include "../environment/EnvironmentPass.hpp"
 #include "../../device/VulkanDeviceContext.hpp"
 #include "../../../lighting/MeshLighting.hpp"
+#include "../../../postprocessing/history/PoseHistory.hpp"
 #include "VulkanMeshBindings.hpp"
 #include "novacore/core/Log.hpp"
 
+#include <SDL3/SDL_stdinc.h>
+
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 
 namespace novacore::render::detail {
 namespace {
@@ -26,6 +31,30 @@ struct MeshBatchState {
     bool receivesShadow;
     bool operator==(const MeshBatchState&) const = default;
 };
+
+struct WorldDrawKey {
+    const GpuMeshAsset* asset;
+    GeometryLod tier;
+    bool receivesShadow;
+    bool operator==(const WorldDrawKey&) const = default;
+};
+
+struct MeshPlacement {
+    const RenderMesh3D* mesh;
+    const GpuMeshAsset* asset;
+    Mat4 clip;
+    std::array<float, 3> inverseScale;
+    mesh_draw::SceneLod lod;
+    bool testPrimitives;
+};
+
+bool staticBatchingEnabled() {
+    static const bool enabled = [] {
+        const auto* value = SDL_getenv("NOVACORE_STATIC_BATCH");
+        return !value || std::string_view(value) != "0";
+    }();
+    return enabled;
+}
 
 const MeshPassPipeline& meshPipeline(const MeshPassPipelines& pipelines, bool environment, bool textured, bool shadowed) {
     if (environment) return shadowed ? pipelines.environmentShadowed : pipelines.environment;
@@ -53,62 +82,40 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
     MeshInstanceBatch<MeshBatchState> pending;
     const VkDeviceSize offsets[2]{};
     const bool batchWorld = world && resources.indirect && resources.instances;
+    mesh_draw::MeshYawCache<2> headings;
+    mesh_draw::MeshYawCache<4> normalRotations;
     float lodPixelsAtOneMeter = 0.0F;
-    for (const auto& mesh : frame.worldMeshes) {
-        if (mesh.layer != layer || !mesh.mesh.isValid()) {
-            continue;
-        }
-        const auto normalTransform = mesh_draw::drawNormalTransform(mesh);
-        if (!normalTransform) {
-            if (!diagnostics.loggedInvalidTransform) {
-                core::logWarning(
-                    "render", "Mesh draw skipped: non-finite rotation or singular/non-finite instance scale");
-                diagnostics.loggedInvalidTransform = true;
-            }
-            continue;
-        }
-
-        const auto uploaded = resources.meshes.find(resourceKey(mesh.mesh));
-        if (uploaded == resources.meshes.end() || uploaded->second.state != GpuMeshState::Resident) {
-            continue;
-        }
-        const auto model = modelMatrixForMesh(mesh);
-        const auto& asset = uploaded->second;
-        // Bind and older CPU bounds cannot enclose a newly computed palette.
-        const auto relation = cull && !asset.hasGpuPose(inputs.currentFrame)
-            ? worldFrustum.classify(detail::worldCameraBounds(asset.hasGrassMotion
-                ? mesh_draw::motionBounds(asset.cameraBounds[inputs.currentFrame], normalTransform->inverseScale)
-                : asset.cameraBounds[inputs.currentFrame], model))
-            : detail::FrustumRelation::Inside;
-        if (world) {
-            ++diagnostics.visibility.residentInstances;
-            diagnostics.visibility.candidatePrimitives += asset.primitives.size();
-            if (relation == detail::FrustumRelation::Outside) {
-                ++diagnostics.visibility.culledInstances;
-                diagnostics.visibility.culledPrimitives += asset.primitives.size();
-                continue;
-            }
-        }
-        const auto clip = multiply(viewProjection, model);
-        // Resolve partial, multi-primitive assets in local space. All
-        // primitives share these planes and the MVP used by the shader.
-        const bool testPrimitives = relation == detail::FrustumRelation::Intersecting &&
-            (asset.primitives.size() > 1 || (frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges));
+    const auto emit = [&](const MeshPlacement& placement) {
+        const auto& mesh = *placement.mesh;
+        const auto& asset = *placement.asset;
+        const auto& clip = placement.clip;
+        const auto& inverseScale = placement.inverseScale;
+        const auto lod = placement.lod;
+        const auto testPrimitives = placement.testPrimitives;
+        // Admission and diagnostics precede residency as before. Only surviving
+        // placements need a quaternion, shared by every primitive in the asset.
+        const auto normalTransform = mesh_draw::drawNormalTransform(mesh, inverseScale, normalRotations);
         // The CPU path builds these planes once, on demand. Indirect draws
         // use the same local clip matrix in compute, including spatial ranges.
         detail::CameraFrustum localFrustum{};
         bool haveLocalFrustum = false;
         const auto culledBefore = diagnostics.visibility.culledPrimitives;
-        uploaded->second.lastTouchedFrame = inputs.frameSerial;
-        const auto& materials = uploaded->second.materialTextures;
+        const auto& materials = asset.materialTextures;
         const bool prepared = inputs.materialTexturesPrepared && materials;
         // World primitives share their asset's texture pipeline. The viewmodel
         // selects its presentation per material after visibility is resolved.
         const auto& worldVariant = meshPipeline(pipelines, prepared && inputs.skyEnvironmentPrepared, prepared, shadowed);
         const bool canBatchAsset = batchWorld && worldVariant.instanced;
-        const auto lod = world ? sceneLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
-                                                    inputs.extent, &clip, lodPixelsAtOneMeter, inputs.displayExtent, history)
-                               : mesh_draw::SceneLod{};
+        // Authored static placements already have camera reprojection. Actors
+        // and attached rigid props also move when the camera is stationary.
+        const bool track = resources.poses && !mesh.skyPanorama &&
+            (!world || !mesh.geometryLodFromBounds || asset.usage == MeshResourceUsage::DynamicVertices ||
+             asset.hasGpuPose(inputs.currentFrame));
+        const auto owner = track ? resources.poses->admit(mesh) : PoseOwnership::capacity;
+        // Bit 1 excludes a contact caster independently of the receiver binding.
+        // Only active HDR contacts consume it, including the runtime override.
+        const auto casterFlag = shadowed && !mesh.castsShadow ? 2U : 0U;
+        const auto irradianceFlag = world && !mesh.receivesLocalIrradiance ? 4U : 0U;
 
         for (std::size_t index = 0; index < asset.primitives.size(); ++index) {
             const auto& primitive = asset.primitives[index];
@@ -116,13 +123,16 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             const auto indices = primitive.sceneIndices(lod.tier, lod.ribbonPixels);
             const auto localBounds = [&] {
                 const auto bounds = detail::cameraBounds(primitive.bounds[inputs.currentFrame]);
-                return primitive.grassMotion ? mesh_draw::motionBounds(bounds, normalTransform->inverseScale) : bounds;
+                return primitive.grassMotion ? mesh_draw::motionBounds(bounds, inverseScale) : bounds;
             };
             if (vertexBuffer.buffer == VK_NULL_HANDLE || indices.buffer == VK_NULL_HANDLE || indices.count == 0) {
                 continue;
             }
             const bool instanceAvailable = canBatchAsset && resources.instances->hasSpace();
-            const auto dynamicInstance = world && primitive.dynamicVertices ? 1U : 0U;
+            // A GPU pose can replace an otherwise static source stream.
+            // There is no previous palette to reproject in either path.
+            const bool deforming = primitive.dynamicVertices || asset.hasGpuPrimitive(index, inputs.currentFrame);
+            const auto dynamicInstance = casterFlag | irradianceFlag | (((world && deforming) || track) ? 1U : 0U);
             const bool ranged = testPrimitives && indices.count == primitive.indexCount &&
                 frame.worldMeshRangeCulling && !primitive.spatialIndexRanges.empty() && mesh.color[3] >= 1.0F;
             const assets::GltfMaterialData* gltfMaterial = nullptr;
@@ -167,6 +177,10 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             }
 
             // Only submitted complete, opaque baseline box geometry contributes depth.
+            if (owner < PoseOwnership::capacity && !ranged && mesh.color[3] >= 1.0F &&
+                (!gltfMaterial || gltfMaterial->alphaMode == "OPAQUE")) {
+                resources.poses->append(owner, index, clip, vertexBuffer, primitive.vertexCount, indices, deforming);
+            }
             if (hiZOccluder) addMeshHiZUnitBox(*resources.hiZ, clip);
 
             const auto maps = prepared ? resources.textures.mapUsage(*materials, primitive.materialIndex)
@@ -191,7 +205,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
             const auto constants = mesh_draw::pushConstantsForMesh(
                 clip,
                 mesh,
-                *normalTransform,
+                normalTransform,
                 frame.lighting,
                 layerLighting,
                 primitiveColor,
@@ -241,7 +255,7 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
                     diagnostics.materials.textured += drawCount;
                     if (maps.anisotropic) diagnostics.materials.anisotropic += drawCount;
                     if (layer == RenderMeshLayer::ViewModel && !diagnostics.loggedTexturedViewModel) {
-                        core::logInfo("render", "Vulkan textured viewmodel draw: " + uploaded->second.assetId);
+                        core::logInfo("render", "Vulkan textured viewmodel draw: " + asset.assetId);
                         diagnostics.loggedTexturedViewModel = true;
                     }
                 }
@@ -253,7 +267,90 @@ void recordMeshLayer(VkCommandBuffer commandBuffer, const MeshPassInputs& inputs
         if (testPrimitives && diagnostics.visibility.culledPrimitives - culledBefore == asset.primitives.size()) {
             ++diagnostics.visibility.culledInstances;
         }
+    };
+
+    StaticMeshBatch<WorldDrawKey, MeshPlacement> batch;
+    const bool groupStatic = batchWorld && inputs.extent.width && inputs.extent.height &&
+        frame.worldMeshes.size() >= 64 && staticBatchingEnabled();
+    const float pixelX = groupStatic ? 2.F / static_cast<float>(inputs.extent.width) : 0.F;
+    const float pixelY = groupStatic ? 2.F / static_cast<float>(inputs.extent.height) : 0.F;
+    auto uploaded = resources.meshes.end();
+    for (const auto& mesh : frame.worldMeshes) {
+        if (mesh.layer != layer || !mesh.mesh.isValid()) {
+            continue;
+        }
+        const auto inverseScale = meshInverseScale(mesh);
+        if (!inverseScale) {
+            if (!diagnostics.loggedInvalidTransform) {
+                core::logWarning(
+                    "render", "Mesh draw skipped: non-finite rotation or singular/non-finite instance scale");
+                diagnostics.loggedInvalidTransform = true;
+            }
+            continue;
+        }
+
+        const auto key = resourceKey(mesh.mesh);
+        if (uploaded == resources.meshes.end() || uploaded->first != key) uploaded = resources.meshes.find(key);
+        if (uploaded == resources.meshes.end() || uploaded->second.state != GpuMeshState::Resident) {
+            continue;
+        }
+        const auto& asset = uploaded->second;
+        if (world) {
+            ++diagnostics.visibility.residentInstances;
+            diagnostics.visibility.candidatePrimitives += asset.primitives.size();
+            if (cull && mesh.geometryLodFromBounds && asset.usage == MeshResourceUsage::Static &&
+                !asset.hasGpuPose(inputs.currentFrame) && outsideMeshSides(worldFrustum,
+                    asset.cameraBounds[inputs.currentFrame], mesh.position, mesh.scale, asset.hasGrassMotion)) {
+                ++diagnostics.visibility.culledInstances;
+                diagnostics.visibility.culledPrimitives += asset.primitives.size();
+                continue;
+            }
+        }
+        const auto model = modelMatrixForMesh(mesh, &headings);
+        // Bind and older CPU bounds cannot enclose a newly computed palette.
+        const auto relation = cull && !asset.hasGpuPose(inputs.currentFrame)
+            ? worldFrustum.classify(detail::worldCameraBounds(asset.hasGrassMotion
+                ? mesh_draw::motionBounds(asset.cameraBounds[inputs.currentFrame], *inverseScale)
+                : asset.cameraBounds[inputs.currentFrame], model))
+            : detail::FrustumRelation::Inside;
+        if (relation == detail::FrustumRelation::Outside) {
+            ++diagnostics.visibility.culledInstances;
+            diagnostics.visibility.culledPrimitives += asset.primitives.size();
+            continue;
+        }
+        const auto clip = multiply(viewProjection, model);
+        // Resolve partial, multi-primitive assets in local space. All
+        // primitives share these planes and the MVP used by the shader.
+        const bool testPrimitives = relation == detail::FrustumRelation::Intersecting &&
+            (asset.primitives.size() > 1 || (frame.worldMeshRangeCulling && asset.hasSpatialIndexRanges));
+        const auto lod = world ? sceneLodForMesh(mesh, frame.camera3D, asset, model, inputs.currentFrame,
+                                                    inputs.extent, &clip, lodPixelsAtOneMeter, inputs.displayExtent, history)
+                               : mesh_draw::SceneLod{};
+        uploaded->second.lastTouchedFrame = inputs.frameSerial;
+        const MeshPlacement placement{&mesh, &asset, clip, *inverseScale, lod, testPrimitives};
+        // Resolve visibility, LOD history and residency in source order. Keep
+        // all occluders, ranges, pose owners and fallback boundaries in place.
+        // Each queued placement reserves exactly one candidate and one row.
+        if (groupStatic && mesh.geometryLodFromBounds && !mesh.skyPanorama && mesh.color[3] >= 1.F &&
+            asset.usage == MeshResourceUsage::Static && !asset.hasGpuPose(inputs.currentFrame) &&
+            asset.primitives.size() == 1 && !asset.primitives.front().opaqueUnitBox && !testPrimitives &&
+            meshBatchFits(resources.indirect->count(), batch.size() + 1) &&
+            meshBatchFits(resources.instances->nextIndex(), batch.size() + 1)) {
+            const bool textured = inputs.materialTexturesPrepared && asset.materialTextures;
+            const auto& variant = meshPipeline(pipelines, textured && inputs.skyEnvironmentPrepared, textured, shadowed);
+            if (variant.instanced && resources.instances->hasSpace()) {
+                const auto bounds = asset.cameraBounds[inputs.currentFrame];
+                const auto local = asset.hasGrassMotion ? mesh_draw::motionBounds(bounds, *inverseScale) : bounds;
+                batch.push({&asset, lod.tier, shadowed && mesh.receivesShadow},
+                           meshFootprint(clip, local, pixelX, pixelY), placement);
+                if (batch.size() == batch.capacity) batch.flush(emit);
+                continue;
+            }
+        }
+        batch.flush(emit);
+        emit(placement);
     }
+    batch.flush(emit);
     pending.flush(commandBuffer, resources.indirect);
     if (world) {
         diagnostics.visibility.pipelineBinds = bindings.pipelineBinds;
@@ -288,8 +385,10 @@ void recordViewModel(VulkanDeviceContext& deviceContext, VkCommandBuffer command
 
     const auto camera = detail::viewModelCamera(frame.camera3D);
     if (hasViewModel) {
-        recordMeshLayer(commandBuffer, inputs, RenderMeshLayer::ViewModel,
-            cameraViewProjection(camera, inputs.extent.width, inputs.extent.height), pipelines, resources, diagnostics);
+        auto projection = cameraViewProjection(camera, inputs.extent.width, inputs.extent.height);
+        if (resources.poses) projection = resources.poses->projection(projection);
+        recordMeshLayer(commandBuffer, inputs, RenderMeshLayer::ViewModel, projection, pipelines, resources, diagnostics);
+        if (resources.poses) resources.poses->resolve(commandBuffer, RenderMeshLayer::ViewModel);
     }
     detail::recordLightImpulses(deviceContext, commandBuffer, inputs.extent,
         lightImpulses.pipeline, lightImpulses.layout, camera, frame.lightImpulses, RenderMeshLayer::ViewModel);

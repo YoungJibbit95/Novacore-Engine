@@ -1,5 +1,6 @@
 #include "viewport/gizmos/TransformGizmo.hpp"
 #include "document/EditorSession.hpp"
+#include "document/GroupTransform.hpp"
 #include "ui/EditorPanels.hpp"
 #include "novacore/render/CameraProjection.hpp"
 #include "novacore/render/Renderer.hpp"
@@ -65,6 +66,38 @@ struct Geometry {
     unsigned count{};
     void add(const Handle& h) { if (count<handles.size()) handles[count++]=h; }
 };
+// Projected wires stay readable through the source mesh. A square on the
+// upper face selects exactly that part without moving the parent model.
+group::Colliders visibleBodies(const EditorSession& e) {
+    if (e.projectMapSource||e.pendingMesh||e.wall.active||e.selected.empty()) return {};
+    const auto* active=world::findWorldObject(e.doc,e.selected);
+    if (!active) return {};
+    const auto* parent=group::colliderModel(e.doc,*active);
+    return group::colliders(e.doc,parent?*parent:*active);
+}
+std::optional<Vec2> bodyHandle(const View& view,const WorldObject& o) {
+    return view.project(o.position+Vec3{0,std::get<world::WorldBox>(o.data).halfExtents.y,0});
+}
+void drawBodies(const EditorSession& e,const View& view,render::RenderFrameInfo& frame) {
+    for (const auto* o:visibleBodies(e)) {
+        if (!o) continue;
+        const auto half=std::get<world::WorldBox>(o->data).halfExtents;
+        const auto color=e.selected==o->id?gold:Color{.12F,.94F,.96F,1.F};
+        std::array<std::optional<Vec2>,8> corners;
+        for (unsigned i=0;i<8;++i)
+            corners[i]=view.project(o->position+Vec3{i&1?half.x:-half.x,i&2?half.y:-half.y,i&4?half.z:-half.z});
+        for (unsigned i=0;i<8;++i) for (unsigned bit:{1U,2U,4U}) {
+            if (i&bit) continue;
+            const auto& a=corners[i]; const auto& b=corners[i|bit];
+            if (a&&b) frame.debugLines.push_back({a->x,a->y,b->x,b->y,color});
+        }
+        if (auto h=bodyHandle(view,*o);h&&e.selected!=o->id) {
+            const auto r=5.F*view.layout.s;
+            frame.debugRects.push_back({h->x-r-1,h->y-r-1,2*r+2,2*r+2,{.02F,.07F,.08F,1}});
+            frame.debugRects.push_back({h->x-r,h->y-r,2*r,2*r,color});
+        }
+    }
+}
 Geometry geometry(const EditorSession& e,const View& view) {
     Geometry result;
     const auto* object=world::findWorldObject(e.doc,e.selected);
@@ -72,10 +105,11 @@ Geometry geometry(const EditorSession& e,const View& view) {
     if (!object||mode==GizmoMode::Select||e.pendingMesh||e.wall.active||!view.layout.h) return result;
     const bool mesh=std::holds_alternative<world::WorldMeshInstance>(object->data);
     const bool box=std::holds_alternative<world::WorldBox>(object->data);
-    if ((mode==GizmoMode::Rotate&&!mesh)||(mode==GizmoMode::Scale&&!mesh&&!box)) return result;
+    const bool groupYaw=mode==GizmoMode::Rotate&&e.selectionOrder().size()>1&&!e.projectMapSource;
+    if ((mode==GizmoMode::Rotate&&!mesh&&!(box&&groupYaw))||(mode==GizmoMode::Scale&&!mesh&&!box)) return result;
     // Nonuniform world-axis scaling of a rotated mesh would require shear.
     // Scale is always in actual local component axes; boxes remain axis aligned.
-    const bool local=mesh&&(e.gizmo.local||mode==GizmoMode::Scale);
+    const bool local=mesh&&!groupYaw&&(e.gizmo.local||mode==GizmoMode::Scale);
     const auto basis=gizmoBasis(*object,local);
     const auto center=view.project(object->position);
     if (!center) return result;
@@ -84,6 +118,7 @@ Geometry geometry(const EditorSession& e,const View& view) {
         view.projection.verticalRayScale*150*size/view.layout.h,0.2F,50.0F);
     std::array<std::optional<Vec2>,3> delta;
     for (unsigned i=0;i<3;++i) {
+        if (groupYaw&&i!=1) continue;
         GizmoConstraint c; c.mode=mode; c.axis=i; c.local=local; c.direction=basis[i];
         c.increment=mode==GizmoMode::Translate?e.gizmo.translationStep:mode==GizmoMode::Rotate?e.gizmo.angleStep:e.gizmo.scaleStep;
         Handle h; h.constraint=c; h.color=colors[i];
@@ -175,6 +210,7 @@ bool hitGizmo(EditorSession& e,const render::RenderCamera3D& camera,const Layout
     const View view(camera,l);
     const auto g=geometry(e,view);
     if (const auto* h=hit(g,{x,y},l.s)) {
+        if (group::protectedSelection(e)) return true;
         auto c=h->constraint;
         if (c.mode==GizmoMode::Rotate) {
             const auto* o=e.object();
@@ -184,7 +220,15 @@ bool hitGizmo(EditorSession& e,const render::RenderCamera3D& camera,const Layout
             c.radial=*radial;
         }
         e.beginGizmoDrag(c,x,y);
-        return e.drag.has_value();
+        return true; // A rejected group edit must not fall through to picking.
+    }
+    for (const auto* o:visibleBodies(e)) if (o&&e.selected!=o->id) {
+        const auto target=bodyHandle(view,*o);
+        if (target&&distance2({x,y},*target)<=64*l.s*l.s) {
+            e.select(o->id);
+            e.gizmo.mode=GizmoMode::Translate;
+            return true;
+        }
     }
     return false;
 }
@@ -202,6 +246,7 @@ void updateGizmo(EditorSession& e,const render::RenderCamera3D& camera,const Lay
 void drawGizmo(const EditorSession& e,const render::RenderCamera3D& camera,const Layout& l,
     render::RenderFrameInfo& f,float mx,float my) {
     const View view(camera,l);
+    drawBodies(e,view,f);
     const auto g=geometry(e,view);
     const auto* hovered=hit(g,{mx,my},l.s);
     for (unsigned i=0;i<g.count;++i) {

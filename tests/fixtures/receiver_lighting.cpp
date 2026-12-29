@@ -69,9 +69,9 @@ Projection mat3(Projection v) { return v; }
 struct {
     Projection light_view_projection;
     vec4 camera_position_distance{0,0,0,35}, camera_right{1,0,0,70.f/2048};
-    vec4 parameters{0,0,1.f/2048,1}, toward_sun{0,0,1,16};
+    vec4 parameters{0,0,1.f/2048,1}, toward_sun{0,0,1,16}, cascade{};
 } shadow;
-constexpr int directional_shadow = 0;
+constexpr int directional_shadow = 0, directional_shadow_near = 1;
 vec4 depths[4];
 int gathers;
 vec4 textureGather(int, vec2, int) {
@@ -130,7 +130,7 @@ void contact() {
             for (int step = 0; step <= 512; ++step) {
                 float distance = .5f*texel + .004f*step;
                 float raw = distance / (2*resolution*texel);
-                float now = active::localSkyCover(vec4(raw), f);
+                float now = active::localSkyCover(vec4(raw), f, 1.f);
                 check(now >= 0 && now <= last + 1e-6f, "non-monotone local falloff");
                 if (distance > 1.5f) check(now == 0, "remote occluder");
                 last = now;
@@ -140,10 +140,11 @@ void contact() {
     shadow.parameters.z = 1.f/2048;
     shadow.camera_right.w = 70.f/2048;
     // A clear tap and a high roof cannot create a nearby phantom contact.
-    check(active::localSkyCover(vec4(0,.1f,0,.1f), f) == 0, "phantom contact");
+    check(active::localSkyCover(vec4(0,.1f,0,.1f), f, 1.f) == 0, "phantom contact");
+    check(active::localSkyCover(vec4(0,.1f,0,.1f), f, 4.f) == 0, "phantom near contact");
     for (int i = 0; i <= 256; ++i) {
         float t = i/256.f;
-        float value = active::localSkyCover(vec4(0,gap,0,gap), vec2(t,.7f));
+        float value = active::localSkyCover(vec4(0,gap,0,gap), vec2(t,.7f), 1.f);
         check(abs(value - t*nearWeight) < 1e-6f, "subtexel continuity");
     }
     for (int i = 0; i <= 100; ++i) {

@@ -17,7 +17,7 @@ namespace novacore::render::detail {
 // Fragment constant layout shared with hdr_resolve.frag. Linear output to an
 // sRGB attachment is encoded by hardware. Debug values bypass tone mapping.
 struct HdrResolveSettings final {
-    std::uint32_t encodeSrgb;
+    std::uint32_t encodeSrgb; // bit 0 selects encoding, bits 8..15 carry the detail level.
     std::uint32_t flags;
     static constexpr std::uint32_t inspect = 1U;
     static constexpr std::uint32_t upscale = 2U;
@@ -37,8 +37,9 @@ struct HdrResolveSettings final {
     return (gain << 4U) | (thresholdFixed << 16U);
 }
 
-[[nodiscard]] constexpr HdrResolveSettings hdrResolveSettings(bool unorm, bool inspection, bool scaled) {
-    return {unorm ? 1U : 0U,
+[[nodiscard]] constexpr HdrResolveSettings hdrResolveSettings(bool unorm, bool inspection, bool scaled,
+                                                               std::uint32_t detail = 0) {
+    return {(unorm ? 1U : 0U) | (inspection ? 0U : std::min(detail, 255U) << 8U),
             (inspection ? HdrResolveSettings::inspect : 0U) |
             (scaled ? HdrResolveSettings::upscale : 0U)};
 }

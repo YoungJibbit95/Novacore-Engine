@@ -32,10 +32,25 @@ vec4 environmentReflectance(vec3 albedo, vec2 ab) {
     return min(firstBounce / (1.0 - missing * averageFresnel), vec4(1.0));
 }
 
+#ifdef NOVACORE_LOCAL_TRANSPORT
+// Lagarde specular occlusion, with perceptual roughness converted to GGX
+// alpha. Tight cavities mask smooth grazing reflections more strongly than
+// broad lobes. This only describes texture-scale occlusion, never a sun ray.
+float materialSpecularAccess(float nv, float visibility, float roughness) {
+    float power = exp2(-16.0 * roughness * roughness - 1.0);
+    float base = clamp(nv, 0.0, 1.0) + visibility;
+    return clamp(pow(base, power) + visibility - 1.0, 0.0, 1.0);
+}
+#endif
+
 // RGB is reflected light. Alpha is the fraction left for dielectric diffuse
 // scattering. The diffuse material term already contains (1 - metallic).
 vec4 materialSkyEnvironment(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 albedo,
-                            float metallic, float roughness, vec3 sun) {
+                            float metallic, float roughness, vec3 sun
+#ifdef NOVACORE_LOCAL_TRANSPORT
+                            , LocalSky localSky, bool enhanced
+#endif
+                            ) {
     float nv = clamp(dot(normal, view), 0.0, 1.0);
     // A coincident eye produces zero V; back-facing/invalid pairs have no
     // reflected contribution. Never sample a cube with a zero direction.
@@ -55,6 +70,17 @@ vec4 materialSkyEnvironment(vec3 normal, vec3 surfaceNormal, vec3 view, vec3 alb
         radiance = skyScatter(radiance, reflection, sun, solarTint(material_frame.key_radiance.rgb),
                               material_frame.solar_atmosphere, roughness);
     }
+#ifdef NOVACORE_LOCAL_TRANSPORT
+    // Test the same roughness-dependent dominant direction as the cubemap.
+    // The lower cube already contains ground color. Retain its reflected
+    // energy in blocked directions using the first bounce's luminance only.
+    // A sealed volume has neither aperture nor incident bounce.
+    if (enhanced && localIrradianceEnabled()) {
+        float access = localSkyVisibility(localSky, reflection);
+        float bounce = dot(localSky.bounce.rgb, vec3(0.2126, 0.7152, 0.0722));
+        radiance *= mix(access, 1.0, bounce);
+    }
+#endif
 #ifdef NOVACORE_WATER_LIGHTING
     radiance = planarRadiance(radiance, view, mirror, roughness);
 #endif

@@ -1,6 +1,7 @@
 #include "WorldBoxPass.hpp"
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
+#include "WorldBoxBatch.hpp"
 #include "../../../visibility/CameraCulling.hpp"
 #include "../shadows/VulkanDirectionalShadowMap.hpp"
 #include "../../materials/VulkanMaterialTextures.hpp"
@@ -28,7 +29,7 @@ std::size_t recordWorldBoxes(VkCommandBuffer command, const Mat4& viewProjection
         if (shadows) shadows->bindReceiver(command, layout, frameSlot, box.receivesShadow);
         const WorldBoxPushConstants constants{
             viewProjection.value, {box.center.x, box.center.y, box.center.z, 0.0F},
-            {bounds.extent.x, bounds.extent.y, bounds.extent.z, 0.0F}, box.color, lighting};
+            worldBoxExtent(bounds.extent, box), box.color, lighting};
         vkCmdPushConstants(command, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
             0, sizeof(constants), &constants);
         vkCmdDraw(command, 36, 1, 0, 0);

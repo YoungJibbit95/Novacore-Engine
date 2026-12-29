@@ -2,6 +2,7 @@
 #include "assets/AssetBrowser.hpp"
 #include "assets/Meadow.hpp"
 #include "document/MeshReplacement.hpp"
+#include "document/PaletteLibrary.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,29 @@ struct CatalogSample {
     std::uint64_t estimatedBytes{};
 };
 struct AssetBrowserState {
+    struct Palettes {
+        palette::Library library;
+        struct Row { std::size_t count{}; std::string error; };
+        std::vector<Row> rows;
+        std::vector<palette::Entry> choices;
+        std::array<char,129> name{},search{};
+        std::string error,choiceError;
+        enum class Edit { None, New, Rename, Add, Replace } edit{};
+        int current=0,selected=-1,pending=-1;
+        bool active=false,refresh=true,missingOnly=false;
+        const palette::Palette* list() const {
+            return std::size_t(current)<library.palettes.size()?&library.palettes[current]:nullptr;
+        }
+        const palette::Entry* entry() const {
+            return list()&&std::size_t(selected)<list()->entries.size()?&list()->entries[selected]:nullptr;
+        }
+    } palettes;
+    struct KitLibrary {
+        std::array<char,129> name{};
+        std::vector<std::string> names;
+        std::string selected,error,saveError;
+        bool active=false,openRequested=false,refresh=false;
+    } kits;
     MeadowSettings meadow;
     MeadowPalette meadowPalette;
     bool meadowSurface=true;
@@ -62,7 +86,7 @@ bool drawMeadowButton(const AssetBrowser& browser,AssetPreview& preview,WorldMes
 // Reveal a catalog record without altering the world document or history.
 bool revealStudioAsset(const AssetBrowser& browser,AssetBrowserState& state,std::string_view id);
 // Only the unobstructed native Content viewport accepts orbit and wheel.
-void navigateStudioAssetPreview(AssetPreview& preview,Rect region);
+void navigateStudioAssetPreview(AssetPreview& preview,Rect region,bool kitPreview=false);
 // True for a successful placement arm or a Content command returning to World.
 bool drawStudioAssets(const AssetBrowser& browser,AssetPreview& preview,WorldMeshResources& resources,EditorSession& editor,
                       AssetBrowserState& state,StudioPanelState& probes,bool enabled,

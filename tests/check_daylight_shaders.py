@@ -29,10 +29,20 @@ def check_layout(entry, layout):
     frames = [b for b in legacy["ubos"] if b["set"] == 1 and b["binding"] == 0]
     require(len(frames) == 1, entry.name + " missing material frame")
     frame = frames[0]
-    require(frame["block_size"] == 528, entry.name + " material size")
-    require([(f["offset"], f["type"]) for f in frame["type"][-3:]] ==
+    require(frame["block_size"] == 1024, entry.name + " material size")
+    grass = frame["type"][-5:]
+    require([(f["offset"], f["type"]) for f in grass] ==
+            [(688, "vec4"), (704, "vec4"), (720, "vec4"), (768, "vec4"), (896, "vec4")] and
+            all(f["array"] == [n] and f["array_stride"] == 16 for f, n in zip(grass[2:], (3, 8, 8))),
+            "grass frame offsets")
+    del frame["type"][-5:]
+    paths, bank, terrain = frame["type"][-3:]
+    require(paths["array"] == [8] and paths["array_stride"] == 16 and
+            [(f["offset"], f["type"]) for f in (paths, bank, terrain)] ==
+            [(528, "vec4"), (656, "vec4"), (672, "vec4")], "terrain frame offsets")
+    require([(f["offset"], f["type"]) for f in frame["type"][-6:-3]] ==
             [(480, "vec4"), (496, "vec4"), (512, "vec4")], "sky anchor offsets")
-    del frame["type"][-3:]
+    del frame["type"][-6:]
     frame["block_size"] = 480
     return legacy
 

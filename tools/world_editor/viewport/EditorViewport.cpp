@@ -5,6 +5,8 @@
 #include "novacore/editor/ProjectMapFormat.hpp"
 #endif
 #include "document/EditorSession.hpp"
+#include "document/ArrangeSelection.hpp"
+#include "document/CollisionIndex.hpp"
 #include "ui/EditorPanels.hpp"
 #include "novacore/render/CameraProjection.hpp"
 #include "novacore/render/Renderer.hpp"
@@ -50,7 +52,8 @@ bool hitAxis(EditorSession& e,const render::RenderCamera3D& c,const Layout& l,fl
 }
 
 render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCamera3D& camera, const Layout& l,
-                                 bool legacyPanels,float mouseX,float mouseY,const WorldMeshResources* meshes) {
+                                 bool legacyPanels,float mouseX,float mouseY,const WorldMeshResources* meshes,
+                                 const Arrangement* draft) {
     render::RenderFrameInfo f;
     f.clearColor=legacyPanels?Color{0.12F,0.15F,0.20F,1}:Color{0.023F,0.026F,0.036F,1};
     f.camera3D=camera;
@@ -68,9 +71,21 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
         f.worldLines.push_back({{-20,0.012F,p},{20,0.012F,p},i==0?Color{0.52F,0.24F,0.24F,1}:grid});
         f.worldLines.push_back({{p,0.012F,-20},{p,0.012F,20},i==0?Color{0.24F,0.40F,0.70F,1}:grid});
     }
+    if (draft&&draft->assembly&&draft->instance.empty()&&draft->sourceBounds.populated) {
+        const auto lift=Vec3{0,.08F,0};
+        const auto color=draft->ready()?Color{.3F,1.F,.76F,1}:Color{1,.48F,.18F,1};
+        f.worldLines.push_back({draft->start+lift,draft->end+lift,color});
+        for (const auto point:{draft->start,draft->end})
+            f.worldLines.push_back({point,point+Vec3{0,1.2F,0},color});
+    }
+    group::CollisionIndex colliders(e.doc);
     for (const auto& o:e.doc.objects) {
-        const bool selected=e.selectionRank(o.id)!=0;
+        if (draft&&draft->hides(e,o)) continue;
+        const bool selected=e.outline(o.id);
         if (const auto* b=std::get_if<WorldBox>(&o.data)) {
+            // The linked mesh supplies the visible surface. The gizmo pass
+            // draws the editable wireframe through it for the active family.
+            if (!e.projectMapSource&&colliders.contains(o)) continue;
 #ifdef NOVACORE_EDITOR_PROJECT_MAP
             if (e.projectMapSource&&isProjectCollisionProxy(o)) {
                 if (selected) drawSelectionBounds(f,o,{},b->halfExtents);
@@ -94,7 +109,7 @@ render::RenderFrameInfo frameFor(const EditorSession& e, const render::RenderCam
         // Assets remain unresolved references: never present a proxy as a loaded mesh.
     }
     // Screen-space handles use the same camera projection as world picking.
-    drawGizmo(e,camera,l,f,mouseX,mouseY);
+    if (!draft) drawGizmo(e,camera,l,f,mouseX,mouseY);
     drawWallPreview(e,f);
     if (legacyPanels) drawPanels(f,e,l);
     return f;
@@ -118,6 +133,8 @@ std::optional<WorldBoxHit> pick(const WorldDocument& doc,const render::RenderCam
         if (hit&&(!best||hit->distance<best->distance||
             (hit->distance==best->distance&&hit->objectId<best->objectId))) return hit;
     }
+    if (best) if (const auto* box=findWorldObject(doc,best->objectId))
+        if (const auto* model=group::colliderModel(doc,*box)) best->objectId=model->id;
     return best;
 }
 

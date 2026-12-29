@@ -15,7 +15,8 @@ struct StudioPanelState;
 bool drawStudioHeader(EditorSession& editor,const EditorKeymap& keys,Workspace workspace,
     const AssetBrowser* browser,AssetPreview* preview,StudioPanelState& panels,bool enabled,bool mapEditing);
 void drawStudioToolbar(EditorSession& editor,Workspace workspace,AssetPreview* preview,
-    CharacterPreview& character,StudioPanelState& panels,bool enabled,bool mapEditing);
+    CharacterPreview& character,StudioPanelState& panels,bool enabled,bool mapEditing,
+    bool* assemblies=nullptr,bool* costs=nullptr,bool* links=nullptr,bool* routes=nullptr);
 void drawStudioRenderBar(StudioPanelState& panels,const render::RenderBackendFrameStats& stats,bool enabled);
 void drawStudioStatus(const EditorSession& editor,Workspace workspace,std::string_view backend);
 }

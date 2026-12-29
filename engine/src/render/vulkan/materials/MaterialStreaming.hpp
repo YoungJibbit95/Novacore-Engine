@@ -22,11 +22,15 @@ struct MaterialStreamBudget final {
         deferred = false;
     }
 
+    void defer() noexcept {
+        if (!deferred) ++deferrals;
+        deferred = true;
+    }
+
     [[nodiscard]] bool startImage() {
         if (!limit) return true;
-        if (used == limit) {
-            if (!deferred) ++deferrals;
-            deferred = true;
+        if (deferred || used == limit) {
+            defer();
             return false;
         }
         ++used;

@@ -163,7 +163,7 @@ bool EditorSession::applyMeadow(const MeadowPlan& plan,math::Vec3 origin,float y
             }
         }
     }
-    if (doc.objects.size()-indices.size()+plan.parts.size()>std::min(plan.limit,world::kWorldObjectLimit)) {
+    if (doc.objects.size()-indices.size()+plan.parts.size()>std::min(plan.limit,objectLimit())) {
         status="Meadow exceeds map budget"; return false;
     }
     const auto saved=nextId;

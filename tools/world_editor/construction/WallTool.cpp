@@ -35,7 +35,7 @@ bool wallClick(EditorSession& e,Vec3 point) {
     if (w.run) return addRunPoint(e,point);
     if (!w.active||!finite(point)||point.y!=0||std::abs(point.x)>world::kWorldCoordinateLimit||
         std::abs(point.z)>world::kWorldCoordinateLimit) return false;
-    if (e.doc.objects.size()>=world::kWorldObjectLimit) { e.status="OBJECT LIMIT"; return false; }
+    if (!e.room()) { e.status="OBJECT LIMIT"; return false; }
     if (!w.start) { w.start=point; e.status=w.room?"ROOM CORNER SET / CLICK OPPOSITE CORNER":"WALL START SET / CLICK END / ESC CANCEL"; return true; }
     if (w.room) {
         const auto geometry=roomGeometry(*w.start,point,w.height,w.thickness,w.roomOptions);
@@ -72,7 +72,7 @@ void drawWallPreview(const EditorSession& e,render::RenderFrameInfo& f) {
     };
     if (w.start) cross(*w.start,anchor);
     if (!w.hover) return;
-    if (e.doc.objects.size()>=world::kWorldObjectLimit) { cross(*w.hover,bad); return; }
+    if (!e.room()) { cross(*w.hover,bad); return; }
     if (!w.start) { cross(*w.hover,good); return; }
     auto wire=[&](Vec3 c,Vec3 h) {
         std::array<Vec3,8> corners;
@@ -84,7 +84,7 @@ void drawWallPreview(const EditorSession& e,render::RenderFrameInfo& f) {
     };
     if (w.room) {
         const auto geometry=roomGeometry(*w.start,*w.hover,w.height,w.thickness,w.roomOptions);
-        if (!geometry||geometry->count>world::kWorldObjectLimit-e.doc.objects.size()) { cross(*w.hover,bad); return; }
+        if (!geometry||geometry->count>e.room()) { cross(*w.hover,bad); return; }
         cross(*w.hover,good);
         for (std::size_t i=0;i<geometry->count;++i) wire(geometry->parts[i].center,geometry->parts[i].halfExtents);
         return;

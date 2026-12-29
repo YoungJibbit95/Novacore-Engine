@@ -21,7 +21,7 @@ constexpr VkDeviceSize candidateOffset = sizeof(MeshCullHeader) + sizeof(MeshRun
 constexpr VkDeviceSize candidateBytes = candidateOffset + kMeshCommandCapacity * sizeof(MeshCullCandidate);
 constexpr VkDeviceSize countOffset = kMeshCommandCapacity * sizeof(VkDrawIndexedIndirectCommand);
 constexpr VkDeviceSize commandBytes = countOffset + kMeshCommandCapacity * sizeof(std::uint32_t);
-struct MeshRejection { std::uint32_t indices, occluded; };
+struct MeshRejection { std::uint32_t indices, flags; }; // bit 0 occluded, bit 1 joined to prior instance
 constexpr VkDeviceSize diagnosticBytes = kMeshCommandCapacity * sizeof(MeshRejection);
 static_assert(sizeof(MeshRejection) == 8);
 static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20 && sizeof(VkDispatchIndirectCommand) == 12);
@@ -117,7 +117,11 @@ bool GpuMeshDraws::create(VulkanDeviceContext& context) {
     if (!bufferOperationOk(context, createDeviceObject(device, layout, layout_, vkCreatePipelineLayout),
                            "vkCreatePipelineLayout(mesh culling)")) return false;
 
-    const auto path = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR) / "mesh_cull.comp.spv";
+    const auto dir = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
+    std::error_code ec;
+    denseActive_ = denseRequested_ && context.drawIndexedIndirectCount() &&
+        std::filesystem::is_regular_file(dir / "mesh_cull_dense.comp.spv", ec);
+    const auto path = dir / (denseActive_ ? "mesh_cull_dense.comp.spv" : "mesh_cull.comp.spv");
     const auto shader = createShaderModule(device, readBinaryFile(path));
     if (!shader) return false;
     VkComputePipelineCreateInfo pipeline{};
@@ -162,6 +166,7 @@ bool GpuMeshDraws::begin(VulkanDeviceContext& context, VkCommandBuffer command, 
     drawCount_ = compact ? context.drawIndexedIndirectCount() : nullptr;
     active_->compact = compactionActive();
     active_->submittedCalls = 0;
+    active_->worldStart = active_->worldEnd = 0;
     if (active_->compact) runStarts_.fill(0);
     // hizInfo.x == 0 disables occlusion for this slot until a fresh packet arrives.
     std::memset(active_->hiZ.persistentMapping, 0, sizeof(std::uint32_t));
@@ -263,9 +268,17 @@ void GpuMeshDraws::retire(std::uint32_t slot) {
             std::memcpy(&rejected, counts + sizeof(rejected) * i, sizeof(rejected));
             latest_.rejectedDraws += rejected.indices != 0;
             latest_.rejectedIndices += rejected.indices;
-            latest_.occlusionRejectedDraws += rejected.occluded;
+            const auto joined = (rejected.flags >> 1U) & 1U;
+            latest_.occlusionRejectedDraws += rejected.flags & 1U;
+            latest_.compactedDraws += joined;
+            if (i >= frame.worldStart && i < frame.worldEnd) {
+                latest_.worldRejectedIndices += rejected.indices;
+                latest_.worldRejected += rejected.indices != 0;
+                latest_.worldOccluded += rejected.flags & 1U;
+                latest_.worldJoined += joined;
+            }
         }
-        if (frame.compact) latest_.compactedDraws = latest_.rejectedDraws;
+        if (frame.compact) latest_.compactedDraws += latest_.rejectedDraws;
     }
     frame.profiledCount = 0;
     frame.submittedFrame = 0;
@@ -289,6 +302,7 @@ void GpuMeshDraws::destroy(VulkanDeviceContext& context) {
     pool_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
     attempted_ = false;
+    denseActive_ = false;
     active_ = nullptr;
     drawCount_ = nullptr;
     latest_ = {};

@@ -19,13 +19,70 @@
 
 namespace novacore::render::detail {
 
+namespace {
+
+// Keep the original features, extensions and optional present timing chain
+// untouched for a raster retry. No device children exist during negotiation.
+[[nodiscard]] VkResult tryCreateRayQueryDevice(
+    VkPhysicalDevice physical, const VkDeviceCreateInfo& base, VkDevice& device) {
+    std::vector<const char*> extensions(base.ppEnabledExtensionNames,
+                                         base.ppEnabledExtensionNames + base.enabledExtensionCount);
+    extensions.insert(extensions.end(), rayQueryExtensions.begin(), rayQueryExtensions.end());
+    VkPhysicalDeviceBufferDeviceAddressFeatures address{};
+    address.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    address.bufferDeviceAddress = VK_TRUE;
+    address.pNext = const_cast<void*>(base.pNext); // Vulkan uses mutable feature structs for both input and output.
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{};
+    acceleration.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    acceleration.accelerationStructure = VK_TRUE;
+    acceleration.pNext = &address;
+    VkPhysicalDeviceRayQueryFeaturesKHR query{};
+    query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    query.rayQuery = VK_TRUE;
+    query.pNext = &acceleration;
+
+    auto info = base;
+    info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+    info.ppEnabledExtensionNames = extensions.data();
+    info.pNext = &query;
+    VkDevice candidate = VK_NULL_HANDLE;
+    const auto result = vkCreateDevice(physical, &info, nullptr, &candidate);
+    if (result != VK_SUCCESS) return result;
+    if (candidate == VK_NULL_HANDLE) return VK_ERROR_INITIALIZATION_FAILED;
+    for (const char* command : {"vkGetBufferDeviceAddress", "vkCreateAccelerationStructureKHR",
+                                "vkDestroyAccelerationStructureKHR", "vkGetAccelerationStructureBuildSizesKHR",
+                                "vkCmdBuildAccelerationStructuresKHR", "vkGetAccelerationStructureDeviceAddressKHR"}) {
+        if (!vkGetDeviceProcAddr(candidate, command)) {
+            vkDestroyDevice(candidate, nullptr);
+            core::logWarning("render", std::string("Missing ray query command: ") + command);
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+    }
+    device = candidate;
+    return VK_SUCCESS;
+}
+
+} // namespace
+
 VulkanDeviceContext::~VulkanDeviceContext() {
     shutdown();
 }
 
-bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTiming* presentTiming) {
-    return createInstance(presentTiming) && createSurface(window) && selectPhysicalDevice() &&
-        createLogicalDevice(presentTiming);
+bool VulkanDeviceContext::initialize(
+    platform::Window& window, VulkanPresentTiming* presentTiming, bool requestRayQueries) {
+    if (!createInstance(presentTiming) || !createSurface(window)) return false;
+    const auto selection = detail::selectPhysicalDevice(instance_, surface_, requestRayQueries);
+    if (!selection) return false;
+    physicalDevice_ = selection->device;
+    graphicsFamily_ = selection->graphicsFamily;
+    presentFamily_ = selection->presentFamily;
+    selectedDeviceName_ = selection->name;
+    core::logInfo("render", "Vulkan physical device selected: " + selection->name + " (" + selection->type + ")");
+    if (requestRayQueries && !selection->rayQueries) {
+        core::logInfo("render", "Vulkan ray queries unavailable (requires Vulkan 1.2, graphics+compute, BDA, AS, "
+                                "deferred host operations and ray query). Using raster.");
+    }
+    return createLogicalDevice(presentTiming, selection->rayQueries);
 }
 
 [[nodiscard]] bool VulkanDeviceContext::createInstance(VulkanPresentTiming* presentTiming) {
@@ -78,21 +135,7 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
     return true;
 }
 
-[[nodiscard]] bool VulkanDeviceContext::selectPhysicalDevice() {
-    const auto selection = detail::selectPhysicalDevice(instance_, surface_);
-    if (!selection) {
-        return false;
-    }
-
-    physicalDevice_ = selection->device;
-    graphicsFamily_ = selection->graphicsFamily;
-    presentFamily_ = selection->presentFamily;
-    selectedDeviceName_ = selection->name;
-    core::logInfo("render", "Vulkan physical device selected: " + selection->name + " (" + selection->type + ")");
-    return true;
-}
-
-[[nodiscard]] bool VulkanDeviceContext::createLogicalDevice(VulkanPresentTiming* presentTiming) {
+[[nodiscard]] bool VulkanDeviceContext::createLogicalDevice(VulkanPresentTiming* presentTiming, bool tryRayQueries) {
 #if !defined(NOVACORE_VULKAN_HAS_PRESENT_TIMING)
     (void)presentTiming;
 #endif
@@ -144,8 +187,28 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
         withTiming = &timingInfo;
     }
 #endif
+    bool enabledRayQueries = false;
+    const auto create = [&](VkPhysicalDevice physical, const VkDeviceCreateInfo* info,
+                            const VkAllocationCallbacks* allocator, VkDevice* output) {
+        if (tryRayQueries) {
+            const auto result = tryCreateRayQueryDevice(physical, *info, *output);
+            if (result == VK_SUCCESS) {
+                enabledRayQueries = true;
+                return result;
+            }
+            // Preserve the single shared loss retry and its delay. Other errors
+            // may come from present timing, so let its existing fallback run.
+            if (result == VK_ERROR_DEVICE_LOST) {
+                tryRayQueries = false;
+                return result;
+            }
+            core::logWarning("render", "Vulkan ray query initialization returned " + vkResultName(result) +
+                                        ". Retrying without ray queries.");
+        }
+        return vkCreateDevice(physical, info, allocator, output);
+    };
     const auto creation = createStartupDevice(
-        physicalDevice_, createInfo, withTiming, vkCreateDevice, [this](VkResult reason) {
+        physicalDevice_, createInfo, withTiming, create, [this](VkResult reason) {
             const auto context = "vkCreateDevice on " + selectedDeviceName_ + " returned " + vkResultName(reason);
             if (reason == VK_ERROR_DEVICE_LOST) {
                 constexpr auto delay = std::chrono::milliseconds{250};
@@ -169,6 +232,8 @@ bool VulkanDeviceContext::initialize(platform::Window& window, VulkanPresentTimi
         return false;
     }
     device_ = creation.device;
+    rayQueriesEnabled_ = enabledRayQueries;
+    if (rayQueriesEnabled_) core::logInfo("render", "Vulkan ray queries enabled (BDA + AS + KHR ray query)");
     if (drawCountSupported) {
         drawIndexedIndirectCount_ = reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCountKHR>(
             vkGetDeviceProcAddr(device_, "vkCmdDrawIndexedIndirectCountKHR"));
@@ -265,6 +330,7 @@ void VulkanDeviceContext::shutdown() {
     physicalDevice_ = VK_NULL_HANDLE;
     materialSamplerAnisotropyEnabled_ = false;
     materialBlockCompressionEnabled_ = false;
+    rayQueriesEnabled_ = false;
     drawIndexedIndirectCount_ = nullptr;
     deviceLost_ = false;
     graphicsQueue_ = VK_NULL_HANDLE;

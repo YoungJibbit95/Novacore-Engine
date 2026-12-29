@@ -23,6 +23,8 @@ struct WorldSurfaceLayers final {
 struct WorldSurfaceMaterial final {
     GltfImageData baseColor;
     std::optional<WorldSurfaceLayers> layers;
+    // Sampled while validating the base texture, before its decoded copy is released.
+    math::Vec3 diffuseReflectance{0.3F, 0.3F, 0.3F};
 
     [[nodiscard]] std::size_t encodedSize() const;
 };

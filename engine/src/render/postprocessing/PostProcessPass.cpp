@@ -41,12 +41,16 @@ void PostProcessPass::prepare(VulkanDeviceContext& context, PipelineBuildTarget 
         filter.attempted = true;
     };
     if (plan.fxaa || plan.backdropBlur > 0) ensure.template operator()<FullscreenPass::Fxaa>(fxaa_);
-    if (targets.linearHdr()) targets.setHdrBloom(plan.bloom, plan.threshold);
+    if (targets.linearHdr()) targets.prepareHdr(context, build, frame, plan.bloom, plan.threshold);
     else if (plan.bloom > 0) ensure.template operator()<FullscreenPass::Bloom>(bloom_);
 }
 
 void PostProcessPass::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage scene, VkRenderPass hudPass,
-    VkRenderPassBeginInfo& begin, const RenderFrameInfo& frame) {
+    VkRenderPassBeginInfo& begin, const RenderFrameInfo& frame, bool nativeResolved, bool rawVisibility) {
+    if (rawVisibility) {
+        lastFxaa_ = lastBlur_ = false;
+        return;
+    }
     const auto plan = postProcessPlan(frame);
     // Blur and FXAA share the same native-sized scene capture and fullscreen draw.
     const bool nativeFilter = (plan.fxaa || plan.backdropBlur > 0) && fxaa_.pipeline;
@@ -66,7 +70,12 @@ void PostProcessPass::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage sc
     begin.clearValueCount = 0;
     begin.pClearValues = nullptr;
     vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    if (nativeFilter) fxaa_.source.composite(cmd, slot, fxaa_.pipeline, fxaa_.layout, plan.backdropBlur, 0);
+    if (nativeFilter) {
+        // Positive values are menu blur, zero is standalone FXAA. Reuse
+        // the idle blur parameter for residual edges after native TAA.
+        const float mode = lastFxaa_ && nativeResolved ? -1.F : plan.backdropBlur;
+        fxaa_.source.composite(cmd, slot, fxaa_.pipeline, fxaa_.layout, mode, 0);
+    }
     if (bloom) bloom_.source.composite(cmd, slot, bloom_.pipeline, bloom_.layout, plan.bloom, plan.threshold);
 }
 

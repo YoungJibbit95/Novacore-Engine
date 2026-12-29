@@ -39,8 +39,19 @@ float fogShaftVisibility(vec3 direction, float start, float lengthInFog, float d
     for (int i = 0; i < fogShadowSamples; ++i) {
         float t = (float(i) + offset) / float(fogShadowSamples);
         vec3 p = first + t * delta;
-        vec4 depths = textureGather(directional_shadow, p.xy * 0.5 + 0.5, 0);
-        vec4 visibility = step(vec4(p.z - shadow.parameters.x), depths);
+        float split = shadow.cascade.w;
+        float blend = split > 0.0 ? 1.0 - smoothstep(0.8 * split, split, start + t * covered) : 0.0;
+        vec4 visibility = vec4(0.0);
+        if (blend < 1.0) {
+            vec4 depths = textureGather(directional_shadow, p.xy * 0.5 + 0.5, 0);
+            visibility = step(vec4(p.z - shadow.parameters.x), depths);
+        }
+        if (blend > 0.0) {
+            vec2 uv = (p.xy * shadow.cascade.x + shadow.cascade.yz) * 0.5 + 0.5;
+            vec4 depths = textureGather(directional_shadow_near, uv, 0);
+            vec4 detail = step(vec4(p.z - shadow.parameters.x / shadow.cascade.x), depths);
+            visibility = mix(visibility, detail, blend);
+        }
         float occlusion = 1.0 - dot(visibility, vec4(0.25));
         float edge = 1.0 - smoothstep(0.8, 1.0, (start + t * covered) / radius);
         blocked += weight * edge * occlusion;

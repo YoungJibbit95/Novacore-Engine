@@ -2,6 +2,7 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
+#include "../resources/CreateDeviceObject.hpp"
 #include "novacore/core/Log.hpp"
 
 #include <algorithm>
@@ -37,24 +38,12 @@ TextureImage::~TextureImage() {
 }
 
 void MaterialImageUploader::initialize(VkPhysicalDevice physicalDevice, VkDevice logicalDevice,
-                                      std::uint64_t budgetLimit) {
+                                      std::uint64_t budgetLimit, bool pipelined) {
+    uploads.initialize(logicalDevice, pipelined);
     physical = physicalDevice;
     device = logicalDevice;
     budget = std::make_shared<MaterialImageBudget>();
     budget->limit = budgetLimit;
-}
-
-bool MaterialImageUploader::retirePendingUpload() {
-    if (!pendingUpload) {
-        return true;
-    }
-    const auto completion = vkQueueWaitIdle(pendingUpload->queue);
-    if (completion != VK_SUCCESS && completion != VK_ERROR_DEVICE_LOST) {
-        return false;
-    }
-    vkFreeCommandBuffers(device, pendingUpload->pool, 1, &pendingUpload->command);
-    pendingUpload.reset();
-    return true;
 }
 
 std::optional<std::uint32_t> MaterialImageUploader::memoryType(std::uint32_t mask, VkMemoryPropertyFlags flags) const {
@@ -77,7 +66,7 @@ bool MaterialImageUploader::allocate(const VkMemoryRequirements& requirements, V
     info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     info.allocationSize = requirements.size;
     info.memoryTypeIndex = *type;
-    return vkAllocateMemory(device, &info, nullptr, &result) == VK_SUCCESS;
+    return createDeviceObject(device, info, result, vkAllocateMemory) == VK_SUCCESS;
 }
 std::unique_ptr<TextureBuffer> MaterialImageUploader::buffer(VkDeviceSize size, VkBufferUsageFlags usage) {
     auto result = std::make_unique<TextureBuffer>();
@@ -87,17 +76,21 @@ std::unique_ptr<TextureBuffer> MaterialImageUploader::buffer(VkDeviceSize size, 
     info.size = size;
     info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(device, &info, nullptr, &result->buffer) != VK_SUCCESS) {
+    if (createDeviceObject(device, info, result->buffer, vkCreateBuffer) != VK_SUCCESS) {
         return {};
     }
     VkMemoryRequirements requirements{};
     vkGetBufferMemoryRequirements(device, result->buffer, &requirements);
+    result->allocationBytes = requirements.size;
+    if ((usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) && !uploads.makeRoom(requirements.size)) return {};
+    void* mapping = nullptr;
     if (!allocate(requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                   result->memory) ||
         vkBindBufferMemory(device, result->buffer, result->memory, 0) != VK_SUCCESS ||
-        vkMapMemory(device, result->memory, 0, VK_WHOLE_SIZE, 0, &result->mapped) != VK_SUCCESS) {
+        vkMapMemory(device, result->memory, 0, VK_WHOLE_SIZE, 0, &mapping) != VK_SUCCESS) {
         return {};
     }
+    result->mapped = mapping;
     return result;
 }
 
@@ -113,9 +106,9 @@ bool MaterialImageUploader::supportsFilteredTexture(VkFormat format, bool genera
 
 std::shared_ptr<TextureImage> MaterialImageUploader::uploadPixels(
     std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, VkFormat format,
-    bool generateMips, VkCommandPool pool, VkQueue queue, VkComponentMapping components,
+    bool generateMips, VkCommandPool pool, VkQueue queue, UploadScope scope, VkComponentMapping components,
     std::uint32_t layers, std::uint32_t suppliedMipLevels, std::span<const VkBufferImageCopy> suppliedCopies) {
-    if (pendingUpload || !supportsFilteredTexture(format, generateMips)) {
+    if (uploads.blocked() || !supportsFilteredTexture(format, generateMips)) {
         return {};
     }
     auto result = std::make_shared<TextureImage>();
@@ -139,7 +132,7 @@ std::shared_ptr<TextureImage> MaterialImageUploader::uploadPixels(
     image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                   (generateMips ? VkImageUsageFlags{VK_IMAGE_USAGE_TRANSFER_SRC_BIT} : VkImageUsageFlags{0});
     image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateImage(device, &image, nullptr, &result->image) != VK_SUCCESS) {
+    if (createDeviceObject(device, image, result->image, vkCreateImage) != VK_SUCCESS) {
         return {};
     }
     VkMemoryRequirements requirements{};
@@ -222,28 +215,13 @@ std::shared_ptr<TextureImage> MaterialImageUploader::uploadPixels(
                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
         success = vkEndCommandBuffer(command) == VK_SUCCESS;
-        if (success) {
-            VkSubmitInfo submit{};
-            submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-            submit.commandBufferCount = 1;
-            submit.pCommandBuffers = &command;
-            success = vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-            if (success) {
-                const auto completion = vkQueueWaitIdle(queue);
-                success = completion == VK_SUCCESS;
-                if (!success && completion != VK_ERROR_DEVICE_LOST) {
-                    pendingUpload.emplace(PendingTextureUpload{pool, queue, command, std::move(staging), result});
-                    core::logWarning("render", "Material upload completion unconfirmed; retaining "
-                                               "command/staging/image until queue completion");
-                    return {};
-                }
-            }
-        }
     }
-    vkFreeCommandBuffers(device, pool, 1, &command);
     if (!success) {
+        vkFreeCommandBuffers(device, pool, 1, &command);
         return {};
     }
+    // Finalize host resources before submission. A failed view creation
+    // cannot leave an invisible in-flight image consuming the stream budget.
     VkImageViewCreateInfo view{};
     view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     view.image = result->image;
@@ -251,9 +229,13 @@ std::shared_ptr<TextureImage> MaterialImageUploader::uploadPixels(
     view.format = format;
     view.components = components;
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, result->mipLevels, 0, layers};
-    if (vkCreateImageView(device, &view, nullptr, &result->view) != VK_SUCCESS) {
+    if (createDeviceObject(device, view, result->view, vkCreateImageView) != VK_SUCCESS) {
+        vkFreeCommandBuffers(device, pool, 1, &command);
         return {};
     }
+    const auto bytes = staging->allocationBytes;
+    MaterialUploadTicket ticket{pool, queue, command, {}, std::move(staging), result};
+    if (!uploads.submit(std::move(ticket), bytes, scope)) return {};
     return result;
 }
 

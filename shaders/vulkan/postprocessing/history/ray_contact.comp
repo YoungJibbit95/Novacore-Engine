@@ -1,0 +1,82 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+#include "ray_contact.glsl"
+#include "../../lighting/contact_solar.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D hdrScene;
+layout(set = 0, binding = 2) uniform accelerationStructureEXT casters;
+layout(r32f, set = 0, binding = 3) uniform writeonly image2D rawVisibility;
+
+vec3 worldDirection(vec3 v) {
+    return frame.right.xyz * v.x + frame.down.xyz * v.y + frame.forward.xyz * v.z;
+}
+
+// Prefer a neighbour on our own layer. At the viewport boundary use the
+// inward difference so an off-screen caster can still shadow the last pixel.
+vec3 tangentAt(ivec2 pixel, ivec2 stepPx, ivec2 extent, vec2 texel, vec3 center, float pitch) {
+    if (any(lessThan(pixel - stepPx, ivec2(0))))
+        return rayPosition(pixel + stepPx, texel) - center;
+    vec3 a = center - rayPosition(pixel - stepPx, texel);
+    if (any(greaterThanEqual(pixel + stepPx, extent))) return a;
+    vec3 b = rayPosition(pixel + stepPx, texel) - center;
+    vec3 nearest = abs(a.z) < abs(b.z) ? a : b;
+    // At a shallow viewing angle even a flat road spans many pixel widths
+    // in Z. Accept large slopes only when both sides support the same plane.
+    if (abs(nearest.z) > 8.0 * pitch && abs(a.z - b.z) > 0.25 * abs(nearest.z))
+        return vec3(0.0);
+    return nearest;
+}
+
+float traceContact(ivec2 pixel, ivec2 extent) {
+    float share = contactDecode(texelFetch(hdrScene, pixel, 0).a).y;
+    float travel = min(frame.sampling.z, 1.4);
+    if (!(share > 0.0 && frame.sun.y > 0.02 && frame.sampling.w >= 1.0 && travel > 0.01))
+        return -1.0;
+    vec2 texel = 1.0 / vec2(extent);
+    vec3 p = rayPosition(pixel, texel);
+    float distanceToEye = length(p);
+    float nearLimit = frame.projection.z + 0.28;
+    if (!(p.z > nearLimit && p.z < frame.projection.w && distanceToEye < 32.0))
+        return -1.0;
+    if (any(lessThan(extent, ivec2(2)))) return -1.0;
+    float pitch = 2.0 * p.z * frame.projection.y * texel.y;
+    vec3 dx = tangentAt(pixel, ivec2(1, 0), extent, texel, p, pitch);
+    vec3 dy = tangentAt(pixel, ivec2(0, 1), extent, texel, p, pitch);
+    vec3 area = cross(dy, dx);
+    if (!(dot(area, area) > 1e-24) || max(abs(dx.z), abs(dy.z)) > 32.0 * pitch) return -1.0;
+    vec3 n = normalize(area);
+    vec3 worldNormal = worldDirection(n);
+    float incidence = dot(worldNormal, frame.sun.xyz);
+    if (!(incidence > 0.025)) return -1.0;
+
+    // Cover depth quantisation and world-space float roundoff. Avoid
+    // detaching the shadow when a very short near plane makes Z unreliable.
+    float depthError = 2.4e-7 * p.z * p.z * (1.0 / frame.projection.z - 1.0 / frame.projection.w);
+    vec3 world = frame.eye.xyz + worldDirection(p);
+    float offset = 0.0015 + depthError + 4.0e-7 * max(abs(world.x), max(abs(world.y), abs(world.z)));
+    if (offset > 0.025) return -1.0;
+    vec3 origin = world + worldNormal * offset;
+    // Mask 1 contains opaque triangles only, including double-sided geometry.
+    // Find the closest hit for a traversal-order-independent distance fade.
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, casters, gl_RayFlagsOpaqueEXT, 0x01u,
+                          origin, 0.001, frame.sun.xyz, travel);
+    while (rayQueryProceedEXT(query)) {}
+    float blocked = 0.0;
+    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        float hit = rayQueryGetIntersectionTEXT(query, true);
+        blocked = 1.0 - smoothstep(0.6 * travel, travel, hit);
+        blocked *= smoothstep(0.025, 0.10, incidence);
+        blocked *= smoothstep(nearLimit, nearLimit + 0.2, p.z);
+        blocked *= 1.0 - smoothstep(24.0, 32.0, distanceToEye);
+    }
+    return packRaySample(n, 1.0 - blocked);
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 extent = textureSize(worldDepth, 0);
+    if (any(greaterThanEqual(pixel, extent))) return;
+    imageStore(rawVisibility, pixel, vec4(traceContact(pixel, extent)));
+}

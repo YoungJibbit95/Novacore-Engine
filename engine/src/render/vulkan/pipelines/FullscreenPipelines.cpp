@@ -23,9 +23,14 @@ namespace novacore::render::detail {
     const bool forBloom = pass == FullscreenPass::Bloom;
     const bool sky = pass == FullscreenPass::Sky;
     const bool hdrResolve = pass == FullscreenPass::HdrResolve;
-    const char* shaderName = hdrResolve ? "hdr_resolve.frag.spv" : ao ? "gtao.frag.spv" : sky ? "sky.frag.spv" :
+    const bool reduce = pass == FullscreenPass::HdrReduce;
+    const bool meter = pass == FullscreenPass::HdrExposure;
+    const bool composite = pass == FullscreenPass::HdrComposite;
+    const char* shaderName = reduce ? "hdr_reduce.frag.spv" : meter ? "hdr_exposure.frag.spv" :
+        composite ? "hdr_composite.frag.spv" : hdrResolve ? "hdr_resolve.frag.spv" : ao ? "gtao.frag.spv" : sky ? "sky.frag.spv" :
         forBloom ? "bloom.frag.spv" : "fxaa.frag.spv";
-    const std::string label = hdrResolve ? "HDR resolve" : ao ? "GTAO" : sky ? "Sky" : forBloom ? "Bloom" : "FXAA";
+    const std::string label = reduce ? "HDR reduce" : meter ? "HDR exposure" : composite ? "HDR composite" :
+        hdrResolve ? "HDR resolve" : ao ? "GTAO" : sky ? "Sky" : forBloom ? "Bloom" : "FXAA";
     build.beginPipelineCreate();
     const auto shaderDirectory = std::filesystem::path(NOVACORE_SHADER_BINARY_DIR);
     const auto vertexShaderBytes = readBinaryFile(shaderDirectory / "sky.vert.spv");
@@ -170,6 +175,12 @@ namespace novacore::render::detail {
     pipelineInfo.pVertexInputState = &vertexInput;
     pipelineInfo.pInputAssemblyState = &inputAssembly;
     pipelineInfo.pViewportState = &viewportState;
+    const VkDynamicState dimensions[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = dimensions;
+    if (reduce) pipelineInfo.pDynamicState = &dynamic;
     pipelineInfo.pRasterizationState = &rasterizer;
     pipelineInfo.pMultisampleState = &multisampling;
     pipelineInfo.pDepthStencilState = &depthStencil;
@@ -190,8 +201,7 @@ namespace novacore::render::detail {
         pipeline = candidate;
         build.setObjectName(vulkanObjectHandle(pipeline), VK_OBJECT_TYPE_PIPELINE,
             "NovaCore " + label + " Pipeline");
-        core::logInfo("render", hdrResolve ? "Vulkan HDR resolve pipeline created" : ao ? "Vulkan GTAO pipeline created" : sky ? "Vulkan sky graphics pipeline created" :
-            forBloom ? "Vulkan SDR bloom pipeline created" : "Vulkan FXAA pipeline created");
+        core::logInfo("render", "Vulkan " + label + " pipeline created");
     }
     build.finishPipelineCreate(success);
     return success;

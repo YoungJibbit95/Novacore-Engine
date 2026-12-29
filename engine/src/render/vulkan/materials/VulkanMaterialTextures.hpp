@@ -30,15 +30,20 @@ class VulkanMaterialTextures final {
                  VkCommandPool pool, VkQueue queue, bool skyAvailable);
     void updateFrame(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent, VkFormat outputFormat,
                      bool skyAvailable, std::array<float, 2> worldJitter, std::uint32_t outputHeight,
-                     std::optional<float> reflectionHeight);
+                     std::optional<float> reflectionHeight, bool depthReceiver, bool contacts = false,
+                     bool poseProjection = false);
     // Attach once before first capture, detach after completion on resize.
     void setReflectionView(VkImageView view);
     // Keep progress with the mesh until all descriptors are ready. Retry only
     // on deferral. No partially populated set is ever returned to a draw.
     [[nodiscard]] std::shared_ptr<Asset> upload(const assets::GltfMeshData& mesh, std::shared_ptr<Stream>& progress,
-                                               VkCommandPool pool, VkQueue queue);
+                                               VkCommandPool pool, VkQueue queue, bool viewModel);
     [[nodiscard]] bool streamDeferred() const;
     [[nodiscard]] std::uint64_t streamDeferralCount() const;
+    [[nodiscard]] MaterialUploadStats uploadStats() const;
+    [[nodiscard]] bool localIrradianceActive() const;
+    [[nodiscard]] std::uint64_t localIrradianceBytes() const;
+    [[nodiscard]] std::uint64_t localIrradianceUploadBytes() const;
     [[nodiscard]] std::size_t residentBlockCompressedImageCount() const;
     [[nodiscard]] VkDescriptorSetLayout layout() const;
     [[nodiscard]] VkDescriptorSetLayout emptyLayout() const;

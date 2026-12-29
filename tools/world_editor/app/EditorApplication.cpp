@@ -5,11 +5,16 @@
 #include "viewport/EditorCamera.hpp"
 #include "ui/InputHints.hpp"
 #if NOVACORE_EDITOR_IMGUI
+#include "document/ArrangeSelection.hpp"
+#include "document/ProjectBodyLinks.hpp"
 #include "ui/studio/StudioUi.hpp"
 #include "ui/studio/StudioAssetBrowserDrag.hpp"
 #include "assets/AssetPreview.hpp"
 #include "workspaces/character/CharacterPreview.hpp"
 #include "assets/WorldMeshResources.hpp"
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+#include NOVACORE_EDITOR_PLAYTEST_PROFILE
+#endif
 #include "viewport/MeshPlacement.hpp"
 #include <sstream>
 #include <iomanip>
@@ -62,6 +67,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
     WorldMeshResources mapMeshes(renderer);
     StudioAssetDrag meshDrag;
     std::size_t reportedInstances=0;
+    std::weak_ptr<const Arrangement> reportedGroup;
     std::string lastPlacementReport;
     std::string reportedAsset;
     std::string uiError,lastProbeReport,lastWorkspaceReport,lastCharacterReport,lastRenderReport;
@@ -69,6 +75,8 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         if (!options.assetManifest.empty()) if (auto error=assetBrowser.load(options.assetManifest,options.projectRoot)) {
             std::cerr<<"Asset catalog: "<<*error<<'\n'; return 7;
         }
+        services.bindPlaytestCatalog(options.assetManifest,assetBrowser.manifestBytes());
+        editor.bodyLinks=loadBodyLinks(options.projectRoot);
         // Native Studio shortcuts can use the project-prepared secondary catalog.
         // Never replace the map's catalog or the current body take with it.
         auto fp=options.firstPersonManifest;
@@ -174,6 +182,18 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
             controls.setHelpVisible(studioFrame.help);
             ui={false,studioFrame.pointerBlocked,studioFrame.keyboardBlocked,studioFrame.keyboardNavigation};
             const auto v=l.viewport();
+            if (studioFrame.frameRoute&&studioFrame.frameRoute->frame(camera,n.pixelWidth,n.pixelHeight,
+                                                                     studioFrame.routeRegion,true)) shownW=shownH=0;
+            if (studioFrame.arrangement&&(studioFrame.frameArrangement||studioFrame.arrangementOverview)) {
+                ViewExtent bounds;
+                if (studioFrame.arrangementOverview) {
+                    for (const auto& o:editor.doc.objects) bounds.include(o,mapMeshes.localBounds(o));
+                } else {
+                    const auto& plan=*studioFrame.arrangement;
+                    bounds=plan.previewBounds.populated?plan.previewBounds:plan.sourceBounds;
+                }
+                if (bounds.frame(camera,n.pixelWidth,n.pixelHeight,v,true)) shownW=shownH=0;
+            }
             if (studioFrame.frameSelectionRequested && v.w>0 && v.h>0) {
                 if (const auto* object=editor.object()) {
                     focusCamera(camera,*object,n.pixelWidth,n.pixelHeight,mapMeshes.localBounds(*object),&v);
@@ -198,7 +218,7 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
 #endif
         bool mapInput=matchingRegion&&worldWorkspace;
 #if NOVACORE_EDITOR_IMGUI
-        if (studio&&studioFrame.workspaceChanged) mapInput=false;
+        if (studio&&(studioFrame.workspaceChanged||studioFrame.arrangement)) mapInput=false;
 #endif
         const WorldMeshResources* pickMeshes=nullptr;
 #if NOVACORE_EDITOR_IMGUI
@@ -220,23 +240,42 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
 #endif
         controls.update(window,editor,camera,shownCamera,n,editorKeys,l,
                         mapInput,shownW,shownH,dt,ui,pickMeshes);
+#if NOVACORE_EDITOR_IMGUI
+        if (studio&&controls.groupCopyRequested()) studio->requestGroupCopy();
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+        if (studio&&editor.request==FileRequest::Play&&editor.playtest.retry&&assetBrowser.loaded()) {
+            editor.playtest.retry=false;
+            if (auto error=assetBrowser.load(project_playtest::catalog,options.projectRoot)) {
+                editor.request=FileRequest::None;
+                editor.status="PLAY MAP BLOCKED / Cannot reload the project catalog";
+                editor.playtest.error=std::string(project_playtest::catalog)+"\n"+*error;
+            } else {
+                services.bindPlaytestCatalog(project_playtest::catalog,assetBrowser.manifestBytes());
+                assetPreview.close();
+                mapMeshes.refresh(assetBrowser,editor);
+            }
+        }
+#endif
+#endif
         services.dispatch(editor);
         const auto before=renderer.backendFrameStats().submittedFrames;
         const bool hoverGizmo=mapInput&&!ui.pointerBlocked&&!ui.keyboardBlocked&&!controls.navigating()&&n.focused&&!n.relative;
         const float hoverX=hoverGizmo&&n.width?n.mouseX*static_cast<float>(n.pixelWidth)/n.width:-1;
         const float hoverY=hoverGizmo&&n.height?n.mouseY*static_cast<float>(n.pixelHeight)/n.height:-1;
         render::RenderFrameInfo frame;
+        const Arrangement* draft=nullptr;
 #if NOVACORE_EDITOR_IMGUI
         if (studio&&worldWorkspace) mapMeshes.refresh(assetBrowser,editor);
+        draft=studioFrame.arrangement.get();
 #endif
-        if (worldWorkspace) frame=frameFor(editor,camera,l,!options.enabled,hoverX,hoverY,pickMeshes);
+        if (worldWorkspace) frame=frameFor(editor,camera,l,!options.enabled,hoverX,hoverY,pickMeshes,draft);
         else {
             frame.clearColor={0.10F,0.11F,0.14F,1};
             frame.cpuTimingEnabled=true;
             frame.gpuTimingEnabled=true;
         }
 #if NOVACORE_EDITOR_IMGUI
-        bool placementPreviewDrawn=false;
+        bool placementPreviewDrawn=false,arrangementDrawn=false;
         if (studio&&worldWorkspace) {
             // Click-to-Place uses the same target and transform as drag.
             const bool clickPreview=!dragFrame&&editor.pendingMesh&&!controls.navigating()&&
@@ -246,7 +285,9 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 dragPoint=meshPlacementPosition(editor,&mapMeshes,shownCamera,shownW,shownH,mx,my);
             if (assetPreview.active()) frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
             else {
-                mapMeshes.append(editor,frame);
+                mapMeshes.append(editor,frame,false,draft);
+                if (studioFrame.arrangement)
+                    arrangementDrawn=mapMeshes.appendArrangement(editor,*studioFrame.arrangement,frame);
                 placementPreviewDrawn=dragPoint&&mapMeshes.appendPlacementPreview(editor,*dragPoint,frame);
                 if ((clickPreview||meshDrag.previewAllowed())&&!studioFrame.workspaceChanged&&matchingRegion&&
                     l.viewport().contains(mx,my)&&!studioFrame.dropBlocked) {
@@ -260,7 +301,9 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
                 }
             }
         }
-        if (studio&&studioFrame.workspace==Workspace::Content&&assetPreview.active())
+        if (studio&&studioFrame.kitPreview)
+            frame=mapMeshes.kitFrame(assetPreview,n.pixelWidth,n.pixelHeight,l.viewport());
+        else if (studio&&studioFrame.workspace==Workspace::Content&&assetPreview.active())
             frame=assetPreview.frame(n.pixelWidth,n.pixelHeight,l.viewport());
         if (studio&&(studioFrame.workspace==Workspace::Character||studioFrame.workspace==Workspace::Animation)) {
             auto& character=studioFrame.firstPerson?hands:body;
@@ -276,6 +319,28 @@ int run(EditorSession& editor,const EditorKeymap& bindings,bool vulkanSmoke,cons
         if (stats.submittedFrames>before) {
 #if NOVACORE_EDITOR_IMGUI
             meshDrag.submitted(placementPreviewDrawn);
+            if (studio&&worldWorkspace) {
+                bool previewReady=false;
+                if ((arrangementDrawn||studioFrame.costPreview||studioFrame.surfacePreview)&&
+                    stats.swapchainReady&&!stats.pipelineCreateFailureCount&&
+                    stats.lastWorldMeshCount==frame.worldMeshes.size()&&stats.lastWorldBoxCount==frame.worldBoxes.size()) {
+                    const auto resources=renderer.meshResourceStats();
+                    previewReady=resources.failedResources==0&&resources.pendingUploadResources==0;
+                }
+                studio->submittedWorld(studioFrame,camera,stats.swapchainWidth,stats.swapchainHeight,previewReady);
+                if (options.probe&&arrangementDrawn&&previewReady&&reportedGroup.lock()!=studioFrame.arrangement) {
+                    reportedGroup=studioFrame.arrangement;
+                    const auto& active=draft->objects.back();
+                    const auto* mesh=std::get_if<WorldMeshInstance>(&active.data);
+                    std::ostringstream report;
+                    report.imbue(std::locale::classic());
+                    report<<std::setprecision(9)<<"NOVACORE_STUDIO_GROUP_PREVIEW count="<<draft->objects.size()
+                          <<" drawn="<<draft->objects.size()
+                          <<" active="<<active.id<<" x="<<active.position.x<<" y="<<active.position.y
+                          <<" z="<<active.position.z<<" yaw="<<(mesh?mesh->rotationDegrees.y:0.F);
+                    std::cout<<report.str()<<'\n'<<std::flush;
+                }
+            }
 #endif
             shownCamera=camera; shownW=stats.swapchainWidth; shownH=stats.swapchainHeight;
             shownViewport=l.viewport();

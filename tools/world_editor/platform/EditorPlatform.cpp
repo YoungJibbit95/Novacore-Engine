@@ -1,7 +1,7 @@
 #include "platform/EditorPlatform.hpp"
 #include "document/EditorSession.hpp"
 #include "input/EditorKeymap.hpp"
-#include "project/PlaytestLaunch.hpp"
+#include "project/PlaytestCheck.hpp"
 #include "novacore/platform/Window.hpp"
 #if NOVACORE_HAS_SDL3
 #include <SDL3/SDL.h>
@@ -174,11 +174,22 @@ bool pumpDialog(EditorSession& editor,SDL_Window* window) {
     } catch(const std::filesystem::filesystem_error& e) { editor.status=e.what(); }
     return true;
 }
-std::string utf8Path(const std::filesystem::path& p) {
-    const auto value=p.u8string();
-    return {value.begin(),value.end()};
+void playtestFailed(EditorSession& editor,const std::filesystem::path& manifest,std::string error) {
+    editor.playtest.checking=false;
+    editor.status="PLAY MAP BLOCKED / "+error;
+    auto& detail=editor.playtest.error;
+    detail=std::move(error)+"\n\nMap: "+playtestPath(editor.source)+"\nGame: "+playtestPath(editor.game);
+    if (!manifest.empty()) detail+="\nStudio catalog: "+playtestPath(manifest);
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+    std::error_code ec;
+    const auto catalog=std::filesystem::absolute(project_playtest::catalog,ec);
+    detail+="\nGame catalog: "+playtestPath(ec?std::filesystem::path(project_playtest::catalog):catalog);
+#endif
+    std::cerr<<editor.status<<'\n'<<detail<<'\n';
 }
-void processRequest(EditorSession& editor,SDL_Window* window,SDL_Process*& game) {
+void processRequest(EditorSession& editor,SDL_Window* window,SDL_Process*& game,
+                    std::unique_ptr<PlaytestCheck>& check,const std::filesystem::path& manifest,
+                    [[maybe_unused]] std::string_view manifestBytes) {
     const auto request=std::exchange(editor.request,FileRequest::None);
     if (request==FileRequest::None) return;
     if (request==FileRequest::Open || request==FileRequest::SaveAs) {
@@ -188,17 +199,33 @@ void processRequest(EditorSession& editor,SDL_Window* window,SDL_Process*& game)
         }
         startDialog(request,window,editor.projectMapSource.has_value()); return;
     }
-    if (game) { editor.status="PLAYTEST ALREADY RUNNING"; return; }
+    if (game) { editor.status=check?"CHECKING PLAY MAP":"PLAYTEST ALREADY RUNNING"; return; }
+    editor.playtest={};
     std::string error;
     const auto launch=preparePlaytest(editor.game,editor.source,editor.dirty,error);
-    if (!launch) { editor.status=std::move(error); return; }
-    const auto exe=utf8Path(launch->executable), filename=utf8Path(launch->map);
-    const char* args[]={exe.c_str(),"--map",filename.c_str(),nullptr};
+    if (!launch) { playtestFailed(editor,manifest,std::move(error)); return; }
+    const auto exe=playtestPath(launch->executable),filename=playtestPath(launch->map);
+    const char* args[]={exe.c_str(),"--map",filename.c_str(),nullptr,nullptr};
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+    auto candidate=std::make_unique<PlaytestCheck>();
+    if (auto failure=candidate->prepare(*launch,editor,manifest,manifestBytes);!failure.empty()) {
+        playtestFailed(editor,manifest,std::move(failure)); return;
+    }
+    args[3]=project_playtest::option;
+    check=std::move(candidate);
+#endif
     const auto properties=SDL_CreateProperties();
     if (properties&&SDL_SetPointerProperty(properties,SDL_PROP_PROCESS_CREATE_ARGS_POINTER,args)&&
+        (!check||SDL_SetNumberProperty(properties,SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,SDL_PROCESS_STDIO_APP))&&
         SDL_SetNumberProperty(properties,SDL_PROP_PROCESS_CREATE_STDERR_NUMBER,SDL_PROCESS_STDIO_APP))
         game=SDL_CreateProcessWithProperties(properties);
-    editor.status=game?"PLAYTEST STARTED":std::string("PLAYTEST LAUNCH FAILED: ")+SDL_GetError();
+    if (!game) {
+        check.reset();
+        playtestFailed(editor,manifest,std::string("Could not launch the game: ")+SDL_GetError());
+    } else {
+        editor.playtest.checking=bool(check);
+        editor.status=check?"CHECKING PLAY MAP / Loading saved world and catalog...":"PLAYTEST STARTED";
+    }
     SDL_DestroyProperties(properties);
 }
 void readPlaytestError(SDL_Process* game,std::string& tail) {
@@ -211,9 +238,40 @@ void readPlaytestError(SDL_Process* game,std::string& tail) {
         if (!count) break;
         std::cerr.write(bytes,static_cast<std::streamsize>(count));
         tail.append(bytes,count);
-        if (tail.size()>2048) tail.erase(0,tail.size()-2048);
+        if (tail.size()>8192) tail.erase(0,tail.size()-8192);
     }
 }
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+bool gameAccepted(const PlaytestCheck& check,std::string_view tail) {
+    return check.approved&&(tail.find("NOVACORE_PLAY_MAP_ACCEPTED_1\n")!=std::string_view::npos||
+        tail.find("NOVACORE_PLAY_MAP_ACCEPTED_1\r\n")!=std::string_view::npos);
+}
+std::string advanceCheck(PlaytestCheck& check,SDL_Process* game,EditorSession& editor,std::string& tail) {
+    if (std::chrono::steady_clock::now()-check.started>std::chrono::seconds(120))
+        return "Game did not complete Play Map validation within 120 seconds.";
+    if (check.approved) {
+        if (gameAccepted(check,tail)) {
+            editor.playtest.checking=false;
+            editor.status="PLAYTEST STARTED";
+        }
+        return {};
+    }
+    const auto start=tail.find(PlaytestCheck::marker());
+    if (start==std::string::npos) return {};
+    const auto end=tail.find('\n',start);
+    if (end==std::string::npos) return {};
+    const auto line=tail.substr(start,end-start-(tail[end-1]=='\r'?1:0));
+    if (auto error=check.verify(editor);!error.empty()) return error;
+    if (line!=check.receipt) return "The game loaded a different map or catalog revision. Reload and retry.";
+    auto* input=SDL_GetProcessInput(game);
+    constexpr std::string_view go="PLAY\n";
+    if (!input||SDL_WriteIO(input,go.data(),go.size())!=go.size()||!SDL_FlushIO(input))
+        return "The game closed before Studio could confirm the checked map.";
+    check.approved=true;
+    tail.erase(0,end+1);
+    return {};
+}
+#endif
 #endif
 } // namespace
 
@@ -224,6 +282,7 @@ NativeServices::NativeServices(platform::Window& window):window_(window) {
 }
 NativeServices::~NativeServices() {
 #if NOVACORE_HAS_SDL3
+    if (game_&&check_) SDL_KillProcess(game_,true);
     if (game_) SDL_DestroyProcess(game_);
 #endif
 }
@@ -249,18 +308,39 @@ bool NativeServices::poll(EditorSession& editor) {
     const bool blocked=pumpDialog(editor,static_cast<SDL_Window*>(window_.nativeHandle()));
     if (game_) {
         readPlaytestError(game_,gameError_);
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+        if (check_) {
+            const auto failure=advanceCheck(*check_,game_,editor,gameError_);
+            if (!failure.empty()) {
+                SDL_KillProcess(game_,true);
+                SDL_DestroyProcess(game_);
+                game_=nullptr;
+                check_.reset();
+                gameError_.clear();
+                playtestFailed(editor,manifest_,failure);
+                return blocked;
+            }
+            if (!editor.playtest.checking) check_.reset();
+        }
+#endif
         int exitCode=0;
         if (SDL_WaitProcess(game_,false,&exitCode)) {
             readPlaytestError(game_,gameError_);
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+            // A fast exit can close the pipe between the first read and wait.
+            if (check_&&gameAccepted(*check_,gameError_)) check_.reset();
+#endif
             SDL_DestroyProcess(game_); game_=nullptr;
+            editor.playtest.checking=false;
             editor.status="PLAYTEST EXIT CODE "+std::to_string(exitCode);
-            if (exitCode!=0) {
+            if (exitCode!=0||check_) {
                 const auto end=gameError_.find_last_not_of("\r\n");
-                if (end!=std::string::npos) {
-                    gameError_.resize(end+1);
-                    editor.status+=" | "+gameError_.substr(gameError_.find_last_of("\r\n")+1);
-                }
+                if (end!=std::string::npos) gameError_.resize(end+1);
+                const auto message=end==std::string::npos?(check_?"Game exited without confirming the saved map.":editor.status):
+                    gameError_.substr(gameError_.find_last_of("\r\n")+1);
+                playtestFailed(editor,manifest_,message);
             }
+            check_.reset();
             gameError_.clear();
             std::cout<<"NOVACORE_PLAYTEST_EXIT code="<<exitCode<<'\n'<<std::flush;
         }
@@ -274,10 +354,15 @@ bool NativeServices::poll(EditorSession& editor) {
 void NativeServices::dispatch(EditorSession& editor) {
 #if NOVACORE_HAS_SDL3
     if (editor.request!=FileRequest::None)
-        processRequest(editor,static_cast<SDL_Window*>(window_.nativeHandle()),game_);
+        processRequest(editor,static_cast<SDL_Window*>(window_.nativeHandle()),game_,check_,manifest_,manifestBytes_);
 #else
     (void)editor;
 #endif
+}
+
+void NativeServices::bindPlaytestCatalog(std::filesystem::path path,std::string bytes) {
+    manifest_=std::move(path);
+    manifestBytes_=std::move(bytes);
 }
 
 } // namespace novacore::editor

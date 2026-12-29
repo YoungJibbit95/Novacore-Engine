@@ -23,15 +23,31 @@ struct MaterialFrameUniforms final {
     std::array<float,4> fogColorDensity{};
     std::array<float,4> fogHeightStartPhase{};
     std::array<float,4> panorama{};
-    std::array<std::uint32_t,4> inspection{}; // x: RenderDebugView, y: solar scattering, z: daylight, w: current planar capture.
+    std::array<std::uint32_t,4> inspection{}; // w: planar, mesh depth, capture depth, contacts, irradiance, enhanced lighting.
     std::array<float,4> solarAtmosphere{-1, 0, 0, 0};
     std::array<float,4> hemisphereSlope{};
     // Linear radiance coefficients of the dynamic, prefiltered sky.
     std::array<float,4> skyZenith{}; // w is the box ambient intensity
     std::array<float,4> skyHorizon{};
     std::array<float,4> skyGround{}; // w is the cloud layer reference height
+    std::array<std::array<float, 4>, 8> terrainPaths{};
+    std::array<float,4> terrainBank{};
+    std::array<float,4> terrainInfo{}; // path count, meadow height, meadow present, enabled
+    std::array<float,4> grassWind{}; // slope XZ, phase, contact count
+    std::array<float,4> grassBounds{}; // union of contact rectangles, min XZ / max XZ
+    std::array<std::array<float,4>,3> grassClip{}; // jittered VP columns for world vectors
+    std::array<std::array<float,4>,8> grassFeet{};
+    std::array<std::array<float,4>,8> grassTrail{};
 };
-static_assert(sizeof(MaterialFrameUniforms) == 528);
+static_assert(sizeof(MaterialFrameUniforms) == 1024);
+static_assert(offsetof(MaterialFrameUniforms, grassWind) == 688);
+static_assert(offsetof(MaterialFrameUniforms, grassBounds) == 704);
+static_assert(offsetof(MaterialFrameUniforms, grassClip) == 720);
+static_assert(offsetof(MaterialFrameUniforms, grassFeet) == 768);
+static_assert(offsetof(MaterialFrameUniforms, grassTrail) == 896);
+static_assert(offsetof(MaterialFrameUniforms, terrainPaths) == 528);
+static_assert(offsetof(MaterialFrameUniforms, terrainBank) == 656);
+static_assert(offsetof(MaterialFrameUniforms, terrainInfo) == 672);
 static_assert(offsetof(MaterialFrameUniforms, skyZenith) == 480);
 static_assert(offsetof(MaterialFrameUniforms, skyHorizon) == 496);
 static_assert(offsetof(MaterialFrameUniforms, skyGround) == 512);
@@ -67,6 +83,7 @@ void setMaterialFrameLights(MaterialFrameUniforms& frame, const RenderWorldLight
 void writeMaterialFrame(std::byte* destination, std::uint32_t stride, const RenderFrameInfo& frame,
                         std::uint32_t width, std::uint32_t height, bool encode, bool environmentPrepared,
                         bool skyAvailable, std::array<float, 2> worldJitter = {}, std::uint32_t outputHeight = 0,
-                        std::optional<float> reflectionHeight = {});
+                        std::optional<float> reflectionHeight = {}, bool depthReceiver = false, bool contacts = false,
+                        bool poseProjection = false, bool localIrradianceActive = false);
 
 } // namespace novacore::render::detail

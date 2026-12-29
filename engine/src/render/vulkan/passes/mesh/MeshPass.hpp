@@ -9,6 +9,7 @@ namespace novacore::render::detail {
 class VulkanDeviceContext;
 class GpuMeshDraws;
 class MeshInstanceStream;
+class PoseHistory;
 struct MeshHiZPacket;
 
 struct MeshPassPipeline {
@@ -37,6 +38,7 @@ struct MeshPassResources {
     MeshInstanceStream* instances{};
     MeshHiZPacket* hiZ{};
     MeshLodHistory* lodHistory{};
+    PoseHistory* poses{};
 };
 struct MaterialDrawCounts {
     std::size_t textured = 0;

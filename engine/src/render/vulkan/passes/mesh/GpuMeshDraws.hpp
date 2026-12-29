@@ -37,6 +37,12 @@ public:
     std::uint32_t draw(VkCommandBuffer command, MeshIndirectSpan span);
     [[nodiscard]] bool compactionActive() const { return drawCount_ != nullptr; }
     [[nodiscard]] std::uint32_t count() const { return count_; }
+    void enableDense(bool enabled) { denseRequested_ = enabled; }
+    [[nodiscard]] bool denseActive() const { return denseActive_; }
+    void markWorld(std::uint32_t first) {
+        active_->worldStart = first;
+        active_->worldEnd = count_;
+    }
     void finish();
     void submitted(std::uint32_t slot, std::uint64_t submittedFrame);
     void retire(std::uint32_t slot); // after the matching fence
@@ -49,6 +55,8 @@ public:
         std::size_t submittedCalls{};
         std::size_t compactedDraws{};
         std::size_t occlusionRejectedDraws{};
+        std::uint64_t worldRejectedIndices{};
+        std::uint32_t worldRejected{}, worldOccluded{}, worldJoined{};
     };
     [[nodiscard]] Results latest() const { return latest_; }
 
@@ -59,6 +67,7 @@ private:
         std::uint32_t profiledCount{};
         std::uint64_t submittedFrame{};
         std::uint32_t submittedCalls{};
+        std::uint32_t worldStart{}, worldEnd{};
         bool compact{};
     };
     [[nodiscard]] bool create(VulkanDeviceContext& context);
@@ -71,6 +80,7 @@ private:
     std::array<Frame, kDynamicMeshFrameCount> frames_{};
     Frame* active_{};
     bool attempted_{};
+    bool denseRequested_{}, denseActive_{};
     bool profile_{};
     PFN_vkCmdDrawIndexedIndirectCountKHR drawCount_{};
     MeshRunStarts runStarts_{};

@@ -2,10 +2,20 @@
 // same functions to cover the bounds and neutral-input behavior.
 // The two extra weather bands are separated by unused UNORM16 codes.
 // Round away sub-code interpolation noise so dry materials stay exactly dry.
-bool materialTerrain(float response) { return response > 0.28125F && response < 0.390625F; }
+bool materialTerrain(float response) { return response > 0.30F && response < 0.390625F; }
 bool materialThinFoliage(float response) { return response >= 0.390625F && response < 0.5F; }
 
+// Layer 0 is the conventional material. Round the packed UNORM before
+// splitting dampness and substrate so a dry boundary stays dry.
+int terrainLayer(float response) {
+    if (response <= 0.25390625F || response >= 0.296875F) return 0;
+    int code = int(round(response * 65535.0F)) - 16896;
+    return code >= 0 && code < 2560 && (code & 511) <= 255 ? 1 + code / 512 : 0;
+}
+
 float materialProfileWetness(float response) {
+    int layer = terrainLayer(response);
+    if (layer > 0) return float(int(round(response * 65535.0F)) & 255) / 255.0F;
     if (response <= 0.28125F) return clamp(response * 4.0F, 0.0F, 1.0F);
     if (response >= 0.5F) return 0.0F;
     float base = materialTerrain(response) ? 20480.0F : 26624.0F;

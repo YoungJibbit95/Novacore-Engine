@@ -1,4 +1,6 @@
 #include "../engine/src/render/postprocessing/history/WorldHistory.hpp"
+#include "../engine/src/render/postprocessing/history/PoseHistory.hpp"
+#include "../engine/src/render/vulkan/diagnostics/HistoryProfile.hpp"
 
 #include <array>
 #include <cmath>
@@ -133,6 +135,281 @@ void testMovingCamera() {
     }
 }
 
+void testTemporalDiagnostics() {
+    using namespace novacore::render;
+    using namespace novacore::render::detail;
+    expect(historyOptions("motion", nullptr, nullptr).view == RenderHistoryView::Motion, "camera raster motion view");
+    expect(historyOptions("rejection", "0", "stable").view == RenderHistoryView::Rejection, "confidence view");
+    expect(historyOptions("disocclusion", nullptr, "legacy").view == RenderHistoryView::Disocclusion, "depth view");
+    const auto flags = historyOptions("reactive", "1", "stable");
+    expect(flags.view == RenderHistoryView::Reactive && flags.mist && flags.filter, "material mask and local light");
+    for (auto invalid : {historyOptions("reactive ", "1", nullptr), historyOptions("motion", "01", nullptr),
+                         historyOptions(nullptr, "1", "none")}) {
+        expect(!invalid.valid && !invalid.mist && invalid.view == RenderHistoryView::Off, "fail closed on malformed options");
+    }
+    const auto defaults = historyOptions(nullptr, nullptr, nullptr);
+    expect(defaults.filter && !defaults.mist && defaults.view == RenderHistoryView::Off, "normal rendering by default");
+    expect(!defaults.contactOverride && !contactQuality(nullptr) && contactQuality("off") == 0 &&
+           contactQuality("0") == 0 && !contactQuality("3") &&
+           contactQuality("low") == 1 && contactQuality("1") == 1 &&
+           contactQuality("high") == 2 && contactQuality("2") == 2, "contact comparison switches");
+    {
+        RenderFrameInfo sample{};
+        sample.camera3D.enabled = true;
+        sample.lighting.sunDirection.y = .3F;
+        auto on = defaults;
+        on.contactOverride = 2;
+        expect(requestedContacts(sample, on, true) == 2 && !requestedContacts(sample, on, false) &&
+               !requestedContacts(sample, defaults, true), "only use contacts with a matching shadow map");
+        auto off = defaults;
+        off.contactOverride = contactQuality("0");
+        for (auto quality : {1U, 2U, 1U, 0U, 2U, 0U}) {
+            sample.sunContactQuality = quality;
+            expect(requestedContacts(sample, defaults, true) == quality && !requestedContacts(sample, off, true),
+                   "menu quality switch and forced control");
+        }
+        sample.sunContactQuality = 3;
+        expect(!requestedContacts(sample, defaults, true), "unknown tier disabled");
+        expect(contactProgram(1, false) == 0 && contactProgram(1, true) == 1 &&
+               contactProgram(2, false) == 2 && contactProgram(2, true) == 3, "unique contact pipelines");
+        sample.lighting.sunDirection.y = -.1F;
+        expect(!requestedContacts(sample, on, true), "sun below horizon");
+        sample.lighting.sunDirection.y = .3F;
+        on.view = RenderHistoryView::Motion;
+        expect(!requestedContacts(sample, on, true), "motion diagnostic remains uncontaminated");
+        on.view = RenderHistoryView::Off;
+        on.filter = false;
+        expect(!requestedContacts(sample, on, true), "legacy shadow receiver cannot bind compute descriptors");
+    }
+    RenderFrameInfo frame{};
+    frame.temporalResolve = frame.camera3D.enabled = frame.directionalShadows.enabled = true;
+    frame.lighting.heightFog.density = 0.02F;
+    frame.lighting.heightFog.solarScattering = true;
+    expect(localMistDensity(frame, flags, true) == .004F, "bounded extinction");
+    expect(!localMistDensity(frame, defaults, true) && !localMistDensity(frame, flags, false), "opt-in and shadow required");
+    frame.temporalResolve = false;
+    expect(!localMistDensity(frame, flags, true), "no mist without temporal resolve");
+    frame.temporalResolve = true;
+    frame.lighting.keyRadiance.x = std::numeric_limits<float>::quiet_NaN();
+    expect(!localMistDensity(frame, flags, true), "invalid solar input");
+    MistBudget budget;
+    RenderGpuTimings timings{};
+    timings.submittedFrame = 1;
+    timings.worldMs = 6.1;
+    for (int i = 0; i < 7; ++i) budget.observe(timings);
+    expect(!budget.blocked, "isolated GPU spikes do not disable local scattering");
+    timings.worldMs = 6.0;
+    timings.historyMs = 1.0; // Part of worldMs, not an additional interval.
+    budget.observe(timings);
+    expect(!budget.consecutive, "a good frame clears pressure");
+    for (int i = 0; i < 8; ++i) budget.observe({});
+    budget.observe(timings);
+    expect(budget.blocked, "missing GPU evidence latches off");
+    budget = {};
+    timings.uiMs = 0.1;
+    for (int i = 0; i < 8; ++i) budget.observe(timings);
+    expect(budget.blocked, "whole GPU interval counts");
+
+    WorldHistoryCamera previous{frame.camera3D, {}, true};
+    previous.camera.rollDegrees = 90;
+    expect(historyParams(frame, previous, width, height, 1).sampling[2] == 0, "roll cut invalidates previous image");
+    previous.camera = frame.camera3D;
+    previous.camera.farPlane *= 2;
+    expect(historyParams(frame, previous, width, height, 1).sampling[2] == 0, "depth range reset");
+    frame.camera3D.position = {2,3,7};
+    frame.camera3D.yawDegrees = 39;
+    frame.camera3D.pitchDegrees = -16;
+    previous.camera = frame.camera3D;
+    previous.camera.position.x += .0625F;
+    const auto a = historyParams(frame, previous, width, height, 1);
+    const Vec3 origin{400000.F, -600000.F, 325000.F};
+    previous.camera.position = previous.camera.position + origin;
+    frame.camera3D.position = frame.camera3D.position + origin;
+    const auto b = historyParams(frame, previous, width, height, 1);
+    expect(a.previousClipFromView.value == b.previousClipFromView.value, "world origin cannot shift motion vectors");
+}
+
+void testLiveMist() {
+    using namespace novacore::render;
+    using namespace novacore::render::detail;
+    RenderFrameInfo frame{};
+    auto options = historyOptions(nullptr, nullptr, nullptr);
+    auto& fog = frame.lighting.heightFog;
+    fog.density = .00115F;
+    expect(!options.wantsMist(frame), "height fog is the default");
+    fog.localMist = true;
+    expect(options.wantsMist(frame) && !wantsWorldHistory(frame), "opt-in alone cannot start a dispatch");
+    expect(!historyOptions(nullptr, "0", nullptr).wantsMist(frame), "forced control disables local scattering");
+    expect(!historyOptions(nullptr, nullptr, "legacy").wantsMist(frame), "legacy capture remains a control");
+    expect(!historyOptions(nullptr, "?", nullptr).wantsMist(frame), "invalid QA flags fail closed");
+    frame.camera3D.enabled = frame.directionalShadows.enabled = frame.temporalResolve = true;
+    options.mist = options.wantsMist(frame);
+    expect(near(localMistDensity(frame, options, true), .0023F), "live world fog drives local density");
+    frame.directionalShadows.distance = 2;
+    expect(!localMistDensity(frame, options, true), "empty receiver interval");
+    frame.directionalShadows.distance = 35;
+    frame.lighting.sunDirection.y = -1;
+    expect(!localMistDensity(frame, options, true), "sun below horizon");
+    frame.lighting.sunDirection.y = 1;
+    fog.density = 0;
+    expect(!localMistDensity(frame, options, true), "disabled scene fog");
+    fog.localMist = false;
+    expect(!options.wantsMist(frame), "live off ignores the last frame's resolved flag");
+    expect(historyOptions(nullptr, "1", nullptr).wantsMist(frame), "forced QA mist");
+
+    MistBudget budget;
+    budget.request(true, 21);
+    RenderGpuTimings cost{};
+    cost.worldMs = 6.07;
+    for (unsigned id = 21; id < 29; ++id) {
+        cost.submittedFrame = id;
+        expect(budget.retire(id, cost) == (id == 28), "disable once on eighth expensive mist submission");
+    }
+    budget.request(true, 30);
+    expect(budget.blocked, "stays on height fog during sustained load");
+    budget.request(false, 31);
+    budget.request(true, 32);
+    expect(!budget.retire(30, cost) && !budget.consecutive && !budget.blocked,
+           "late sample from before a toggle cannot disable the next attempt");
+    expect(!budget.retire(0, {}) && !budget.consecutive, "height-only slot is not a missing mist sample");
+
+    for (unsigned id = 32; id < 122; ++id) {
+        cost.submittedFrame = id;
+        cost.worldMs = id < 67 ? 18. : 4.5;
+        expect(!budget.retire(id, cost, id < 54), "streaming and cold draws settle before gameplay");
+    }
+    expect(!budget.consecutive, "steady play after upload preserves the mist choice");
+    for (unsigned id = 122; id < 130; ++id) {
+        cost.submittedFrame = id;
+        cost.worldMs = 7.;
+        expect(budget.retire(id, cost, true) == (id == 129), "late uploads cannot exempt gameplay");
+    }
+    for (int missing = 0; missing < 3; ++missing) {
+        budget = {};
+        budget.request(true, 1);
+        for (unsigned i = 0; i < 500; ++i) budget.retire(0, {});
+        const unsigned end = (missing ? 0 : MistBudget::startupLimit) + MistBudget::pressureWindow;
+        for (unsigned id = 1; id <= end; ++id) {
+            cost.submittedFrame = 500 + id + (missing == 1);
+            cost.worldMs = missing == 2 ? 0. : 20.;
+            expect(budget.retire(500 + id, cost, true) == (id == end), "bounded loading and missing timestamp guard");
+        }
+    }
+
+    HistoryProfile capture;
+    using Mode = HistoryProfile::Mode;
+    capture.start(true);
+    fog.density = .00115F;
+    auto time = HistoryProfile::Clock::time_point{} + std::chrono::seconds(1);
+    capture.prepare(frame, false, false, false);
+    capture.presented(41, width, height, true, time);
+    capture.prepare(frame, true, true, false, true);
+    capture.capturePose({200, 4096, 7864320, 4});
+    capture.captureContact(2, 32100000);
+    capture.presented(42, width, height, true, time + std::chrono::milliseconds(6));
+    capture.prepare(frame, true, false, true);
+    capture.capturePose({});
+    capture.captureContact(0, 32100000);
+    capture.presented(43, width, height, true, time + std::chrono::milliseconds(13));
+    cost.submittedFrame = 42;
+    cost.worldMs = 6.07;
+    cost.historyMs = .41;
+    capture.retire(cost);
+    cost.submittedFrame = 41;
+    cost.historyMs = .11;
+    capture.retire(cost);
+    const auto rows = capture.samples();
+    expect(rows.size() == 3 && !rows[0].contacts && rows[1].contacts == 2 &&
+           rows[1].pose.indices == 200 && rows[1].pose.copiedBytes == 4096 &&
+           rows[1].pose.residentBytes == 7864320 && rows[1].pose.draws == 4 &&
+           !rows[2].pose.draws && !rows[2].contacts && rows[1].historyBytes == rows[2].historyBytes,
+           "contact and pose telemetry follows submission, constant allocation in control");
+    expect(rows.size() == 3 && !rows[0].uploadBacklog && rows[1].uploadBacklog && !rows[2].uploadBacklog,
+           "upload backlog follows the submitted frame, independent of delayed timestamps");
+    expect(rows.size() == 3 && rows[0].mode == Mode::Height && rows[0].historyMs == .11 &&
+           rows[1].mode == Mode::Mist && rows[1].historyMs == .41 && rows[1].gpuMs == 6.07 &&
+           rows[1].presentIntervalMs == 6.0 && rows[2].mode == Mode::Budget && rows[2].gpuMs == 0,
+           "profiling joins late GPU results to the correct mode without double counting");
+    capture.start(false, true);
+    frame.meshWaterDepthEnabled = true;
+    capture.prepare(frame, false, false, false);
+    capture.capture(true, 12, 456);
+    capture.presented(51, width, height, true, time);
+    frame.meshWaterDepthEnabled = false;
+    capture.prepare(frame, false, false, false);
+    capture.capture(false, 10, 123);
+    capture.presented(52, width, height, true, time + std::chrono::milliseconds(6));
+    cost.submittedFrame = 51;
+    cost.opaqueMs = 2.4;
+    cost.reflectionMs = .23;
+    capture.retire(cost);
+    const auto water = capture.samples();
+    expect(water.size() == 2 && water[0].depthRequested && water[0].depthCaptured &&
+           water[0].indices == 456 && water[0].draws == 12 && water[0].reflectionMs == .23 &&
+           water[0].opaqueMs == 2.4 && water[0].gpuMs == 6.07 &&
+           !water[1].depthRequested && !water[1].depthCaptured && water[1].gpuMs == 0,
+           "captured water and opaque subintervals stay on the original submission");
+    capture.start(false, false, true);
+    frame.terrain.enabled = true;
+    frame.terrain.pathCount = 7;
+    capture.prepare(frame, false, false, false);
+    capture.presented(51, width, height, true, time);
+    frame.terrain = {};
+    capture.prepare(frame, false, false, false);
+    capture.presented(52, width, height, true, time + std::chrono::milliseconds(6));
+    capture.retire(cost);
+    const auto park = capture.samples();
+    expect(park.size() == 2 && park[0].terrainLayers && park[0].paths == 7 &&
+           park[0].opaqueMs == 2.4 && park[0].gpuMs == 6.07 && !park[1].terrainLayers &&
+           !park[1].paths && park[1].gpuMs == 0, "terrain profile follows the measured submission");
+    capture.start(false, false, false, false, false, true);
+    WorldMeshVisibilityStats stats{};
+    stats.submittedIndices = 600;
+    stats.lodReducedIndices = 60;
+    capture.geometry(frame.camera3D, stats, 8, true, true);
+    capture.presented(80, width, height, true, time);
+    stats.submittedIndices = 900;
+    capture.geometry(frame.camera3D, stats, 0, false, false);
+    capture.presented(81, width, height, true, time + std::chrono::milliseconds(6));
+    capture.retireGeometry(79, 300, 3, 1, 0);
+    capture.retireGeometry(80, 999, 3, 1, 0);
+    expect(!capture.geometryRows()[0].ready && capture.geometryRows()[1].ready, "missing or stale cull evidence");
+    capture.retireGeometry(80, 90, 2, 1, 3);
+    const auto geo = capture.geometryRows();
+    expect(geo[0].ready && geo[0].indices - geo[0].rejectedIndices == 510 && geo[0].joined == 3 &&
+           geo[0].occluded == 1 && geo[1].indices == 900 && !geo[1].rejectedIndices,
+           "only rejections reduce GPU geometry, joining instances preserves their work");
+    capture.start(false, false, false, true);
+    capture.hdr(true, 12, 5670000, 1920, 1080);
+    capture.presented(51, 1536, 864, true, time);
+    capture.hdr(false, 0, 0, 1920, 1080);
+    capture.presented(52, width, height, true, time + std::chrono::milliseconds(6));
+    cost.hdrResolveMs = .32;
+    capture.retire(cost);
+    cost.submittedFrame = 52;
+    capture.retire(cost);
+    const auto hdr = capture.samples();
+    expect(hdr.size() == 2 && hdr[0].hdr.flags == 12 && hdr[0].hdr.bytes == 5670000 &&
+           hdr[0].hdr.displayWidth == 1920 && hdr[0].width == 1536 &&
+           hdr[0].hdr.resolveMs == .32 && hdr[0].gpuMs == 6.07 &&
+           !hdr[1].hdr.linear && !hdr[1].hdr.resolveMs, "HDR query stays with its frame, SDR has no resolve");
+    capture.start(false, false, false, false, true);
+    frame.lighting.duskBlend = .95F;
+    frame.lighting.pointLightCount = 1;
+    frame.lighting.pointLights[0] = {{0,2,0}, 6, {1,1,1}, 10, true, .18F};
+    capture.prepare(frame, false, false, false);
+    capture.presented(51, width, height, true, time);
+    frame.lighting = {};
+    capture.prepare(frame, false, false, false);
+    capture.presented(52, width, height, true, time + std::chrono::milliseconds(6));
+    cost.submittedFrame = 51;
+    capture.retire(cost);
+    const auto light = capture.samples();
+    expect(light.size() == 2 && light[0].lighting.dusk == .95F && light[0].lighting.downlights == 1 &&
+           light[0].opaqueMs == 2.4 && !light[1].lighting.downlights && !light[1].lighting.dusk,
+           "camera, light selection and late timings share the same submission");
+}
+
 void testFlagsAndHistoryRejection() {
     RenderFrameInfo frame;
     expect(!wantsWorldHistory(frame), "default render frame needs no world history pass");
@@ -186,8 +463,99 @@ void testFlagsAndHistoryRejection() {
 }
 } // namespace
 
+void testPoseIdentity() {
+    using namespace novacore::render;
+    using detail::PoseOwnership;
+    RenderMesh3D rifle, body;
+    rifle.mesh = {91,4};
+    body.mesh = {92,4};
+    PoseOwnership last{}, next{};
+    const auto slot = last.admit(rifle);
+    last.admit(body);
+    next.admit(body);
+    const auto now = next.admit(rifle);
+    expect(next.admit(rifle) == now && last.match(next.slots[now]) == slot, "order-dependent pose key");
+    auto other = rifle;
+    other.layer = RenderMeshLayer::ViewModel;
+    const auto firstPerson = next.admit(other);
+    expect(last.match(next.slots[firstPerson]) == PoseOwnership::capacity, "mixed weapon and world history");
+    auto replacement = rifle;
+    ++replacement.mesh.generation;
+    const auto reloaded = next.admit(replacement);
+    expect(last.match(next.slots[reloaded]) == PoseOwnership::capacity, "reused a retired resource");
+    auto duplicate = rifle;
+    next.admit(duplicate);
+    expect(last.match(next.slots[now]) == PoseOwnership::capacity &&
+           next.match(last.slots[slot]) == PoseOwnership::capacity, "ambiguous placements must fail closed");
+    PoseOwnership full;
+    std::array<RenderMesh3D, PoseOwnership::capacity + 1> crowd{};
+    for (unsigned i = 0; i < crowd.size(); ++i) {
+        crowd[i].mesh = {i,1};
+        const auto key = PoseOwnership::tag(full.admit(crowd[i]));
+        expect(i == PoseOwnership::capacity ? key == 0 : key > 0 && key != 15 && key < 31,
+               "invalid or sky-reserved exponent");
+    }
+}
+
+void testCascadeProfile() {
+    using namespace novacore::render;
+    using detail::HistoryProfile;
+    HistoryProfile capture;
+    capture.start(false, false, false, false, false, false, true);
+    expect(capture.enabled() && capture.shadowsEnabled(), "independent shadow timing capture");
+    RenderFrameInfo frame;
+    frame.directionalShadows.enabled = true;
+    frame.directionalShadows.distance = 60;
+    frame.camera3D.enabled = true;
+    auto t = HistoryProfile::Clock::time_point{} + std::chrono::seconds(1);
+    for (unsigned i = 0; i < 3; ++i) {
+        frame.directionalShadows.cascades = i == 0 ? 1 : 2;
+        const unsigned actual = i == 1 ? 2 : 1;
+        frame.camera3D.position.x = static_cast<float>(i);
+        capture.prepare(frame, false, false, false, i == 2);
+        capture.captureShadows(frame, actual, 4194304ULL * actual, 12+i, 2, 3300+i);
+        capture.presented(51+i, 1920, 1080, true, t + std::chrono::milliseconds(6*i));
+    }
+    RenderGpuTimings cost{};
+    cost.submittedFrame = 52;
+    cost.shadowMs = .87;
+    cost.worldMs = 3.8;
+    capture.retire(cost);
+    cost.submittedFrame = 51;
+    cost.shadowMs = .57;
+    capture.retire(cost);
+    auto rows = capture.shadowRows();
+    expect(rows.size() == 3 && rows[0].requested == 1 && rows[0].depthMs == .57 &&
+           rows[1].active == 2 && rows[1].depthMs == .87 && rows[1].worldMs == 3.8 &&
+           rows[1].camera.position.x == 1 && rows[1].depthBytes == 8388608 &&
+           rows[1].dynamicDraws == 2 && rows[1].indices == 3301 &&
+           rows[2].requested == 2 && rows[2].active == 1 && rows[2].depthMs == 0,
+           "distinguish completed comparisons from fallback and unmatched timings");
+    capture.start(true);
+    expect(!capture.shadowsEnabled() && capture.shadowRows().empty(), "normal trace has no cascade allocation");
+    capture.start(false, false, false, false, false, false, false, true);
+    expect(capture.irradianceEnabled() && capture.shadowsEnabled(), "irradiance trace includes camera and sun");
+    for (unsigned i = 0; i < 3; ++i) {
+        capture.prepare(frame, false, false, false, false);
+        capture.captureShadows(frame, 2, 0, 0, 0, 0);
+        capture.captureIrradiance(true, i != 0, 6291968, i == 1 ? 3024048 : 0, i == 1 ? 25.0 : 1.0);
+        capture.presented(80+i, 1920, 1080, true, t + std::chrono::milliseconds(6*i));
+    }
+    cost.submittedFrame = 81;
+    capture.retire(cost);
+    auto probes = capture.shadowRows();
+    expect(probes.size() == 3 && probes[0].irradianceRequested && !probes[0].irradianceActive &&
+           probes[1].irradianceBytes == 6291968 && probes[1].irradianceUpload == 3024048 &&
+           probes[1].materialCpuUs == 25.0 && probes[1].worldMs == 3.8 && probes[2].irradianceActive &&
+           !probes[2].irradianceUpload, "distinguish pending bake, slot upload and steady frames");
+}
+
 int main() {
+    testCascadeProfile();
+    testPoseIdentity();
     testJitter();
+    testTemporalDiagnostics();
+    testLiveMist();
     testMovingCamera();
     testFlagsAndHistoryRejection();
     if (failures != 0) return EXIT_FAILURE;

@@ -43,17 +43,26 @@ math::Vec3 boxEntryNormal(const world::WorldObject& object,math::Vec3 origin,mat
     return {n[0],n[1],n[2]};
 }
 }
-std::optional<math::Vec3> meshPlacementOnGrid(
+std::optional<math::Vec3> placementOnPlane(
     const render::RenderCamera3D& camera,unsigned width,unsigned height,
-    float x,float y,float originHeight,float gridStep) {
-    if (!validInput(width,height,x,y,originHeight)||!std::isfinite(gridStep)||
-        gridStep<0.01F||gridStep>10.0F) return {};
+    float x,float y,float planeHeight) {
+    if (!validInput(width,height,x,y,planeHeight)) return {};
     const auto ray=framebufferRay(camera,width,height,x,y);
     if (std::abs(ray.y)<0.00001F) return {};
-    const float t=-camera.position.y/ray.y;
+    const float t=(planeHeight-camera.position.y)/ray.y;
     const auto projection=render::cameraProjection(camera,width,height);
     if (!std::isfinite(t)||t<projection.nearPlane||t>projection.farPlane) return {};
     auto point=camera.position+ray*t;
+    point.y=planeHeight;
+    return checked(point);
+}
+std::optional<math::Vec3> meshPlacementOnGrid(
+    const render::RenderCamera3D& camera,unsigned width,unsigned height,
+    float x,float y,float originHeight,float gridStep) {
+    if (!std::isfinite(gridStep)||gridStep<0.01F||gridStep>10.0F) return {};
+    const auto hit=placementOnPlane(camera,width,height,x,y,0);
+    if (!hit) return {};
+    auto point=*hit;
     point.x=std::round(point.x/gridStep)*gridStep;
     point.z=std::round(point.z/gridStep)*gridStep;
     point.y=originHeight;
@@ -62,10 +71,15 @@ std::optional<math::Vec3> meshPlacementOnGrid(
 std::optional<math::Vec3> meshPlacementPosition(
     const EditorSession& e,const WorldMeshResources* meshes,const render::RenderCamera3D& camera,
     unsigned width,unsigned height,float x,float y) {
-    if (!e.pendingMesh||e.doc.objects.size()>=world::kWorldObjectLimit) return {};
+    if (!e.pendingMesh||!e.room()) return {};
     const float offset=e.pendingMesh->originHeight;
     if (!e.placement.surface) return meshPlacementOnGrid(camera,width,height,x,y,offset,e.placement.gridStep);
-    if (!validInput(width,height,x,y,offset)) return {};
+    return placementOnSupport(e,meshes,camera,width,height,x,y,offset);
+}
+std::optional<math::Vec3> placementOnSupport(
+    const EditorSession& e,const WorldMeshResources* meshes,const render::RenderCamera3D& camera,
+    unsigned width,unsigned height,float x,float y,float offset,float minimumUp) {
+    if (!validInput(width,height,x,y,offset)||!(minimumUp>0&&minimumUp<=1)) return {};
     const auto ray=framebufferRay(camera,width,height,x,y);
     const double length=std::hypot(static_cast<double>(ray.x),static_cast<double>(ray.y),static_cast<double>(ray.z));
     if (!std::isfinite(length)||length==0) return {};
@@ -85,9 +99,7 @@ std::optional<math::Vec3> meshPlacementPosition(
         if (!object) return {};
         distance=box->distance; normal=boxEntryNormal(*object,origin,direction);
     } else return {};
-    // This slice deliberately rejects walls and sloped triangles rather
-    // than fitting an upright mesh to unsupported contact geometry.
-    if (distance<=0||normal.y<0.99999F||direction.y>=0) return {};
+    if (distance<=0||normal.y<minimumUp||direction.y>=0) return {};
     auto point=origin+direction*static_cast<float>(distance);
     point.y+=offset;
     return checked(point);

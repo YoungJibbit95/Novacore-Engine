@@ -170,6 +170,7 @@ std::optional<float> PlanarReflectionPass::record(VulkanDeviceContext& context, 
     GpuMeshResourceMap& meshes, VulkanMaterialTextures& textures, std::uint32_t slot, std::uint64_t serial,
     bool environmentReady) {
     draws_ = indices_ = 0;
+    depthReceiver_ = false;
     if (!environmentReady || !frame.planarReflectionsEnabled || !frame.camera3D.enabled ||
         frame.debugView != RenderDebugView::Lit || !extent.width || !extent.height ||
         (attempted_ && !pipeline_)) return std::nullopt;
@@ -180,7 +181,18 @@ std::optional<float> PlanarReflectionPass::record(VulkanDeviceContext& context, 
     ReflectionBounds bounds{meshes, slot};
     for (const auto& mesh : frame.worldMeshes) {
         if (!planar::receiver(mesh) || (receiver.lake && !planar::water(mesh))) continue;
+        const auto previous = receiver;
         receiver.consider(mesh, bounds.get(mesh, true), view, eye);
+        if (receiver.score != previous.score || receiver.lake != previous.lake) {
+            // Only the winning plane can supply the capture's depth. A rain
+            // patch may be active when the lake is culled or still uploading.
+            depthReceiver_ = frame.meshWaterDepthEnabled && receiver.lake &&
+                std::ranges::any_of(bounds.asset->primitives, [](const auto& primitive) {
+                    const auto& uv = primitive.texcoords1;
+                    return !uv.empty() && uv.size() == primitive.vertexCount &&
+                        uv.front().y == RenderFrameInfo::waterDepthTag;
+                });
+        }
     }
     if (!receiver.score) return std::nullopt;
     const auto reflection = planar::reflectView(clip, receiver.height);
@@ -190,7 +202,9 @@ std::optional<float> PlanarReflectionPass::record(VulkanDeviceContext& context, 
     for (const auto& mesh : frame.worldMeshes) {
         if (planar::water(mesh)) continue;
         const auto box = bounds.get(mesh, false);
-        if (box.valid) candidates.consider(mesh, box, frustum, eye, receiver, bounds.asset->indexCount);
+        if (!box.valid) continue;
+        const auto capture = planar::grassCaptureBounds(box, eye, bounds.asset->hasGrassMotion, frame.grassMotion);
+        candidates.consider(mesh, capture, frustum, eye, receiver, bounds.asset->indexCount, &frame.lighting);
     }
     if (!candidates.count) return std::nullopt;
     candidates.prioritize();

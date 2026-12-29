@@ -9,6 +9,7 @@
 #include "novacore/render/CameraProjection.hpp"
 #include "novacore/render/RenderSettings.hpp"
 #include "novacore/render/AtmosphericEffects.hpp"
+#include "novacore/render/LocalIrradiance.hpp"
 
 #include <array>
 #include <cstdint>
@@ -104,6 +105,21 @@ struct RenderGpuTimings final {
     double postMs = 0.0;
     double uiMs = 0.0;
     double skinningMs = 0.0;
+    // Subintervals of worldMs. Do not add these to total frame time.
+    double reflectionMs = 0.0;
+    double occlusionMs = 0.0;
+    double historyMs = 0.0;
+    // Same completed submission as historyMs, even across a live option change.
+    bool localMistActive = false;
+    double opaqueMs = 0.0; // After planar capture through world geometry and sky, before GTAO.
+    double hdrResolveMs = 0.0; // Subinterval of postMs, including metering and bloom when active.
+    // Subintervals of historyMs on this submission. rayTimingValid distinguishes
+    // unavailable device timestamps from an empty or cached build.
+    bool rayTimingValid = false;
+    double rayBlasMs = 0;
+    double rayTlasMs = 0;
+    double rayTraceMs = 0;
+    double rayFilterMs = 0;
 };
 
 // CPU wall time for the most recent opt-in Vulkan frame attempt. Driver calls
@@ -123,6 +139,22 @@ struct RenderCpuTimings final {
     double swapchainRecreateMs = 0.0;
     double backendMs = 0.0; // Time in beginFrame and endFrame, excluding the gap between calls.
 };
+
+// Upload counters are per device. Staging memory is temporary host-visible
+// storage and is independent of the resident image budget.
+struct MaterialUploadStats final {
+    bool enabled = false;
+    std::size_t pending = 0;
+    std::size_t peakPending = 0;
+    std::uint64_t stagingBytes = 0;
+    std::uint64_t peakStagingBytes = 0;
+    std::uint64_t submissions = 0;
+    std::uint64_t pressureWaits = 0;
+    std::uint64_t recoveryWaits = 0;
+    std::uint64_t drainWaits = 0;
+};
+
+enum class RenderHistoryView : std::uint8_t { Off, Motion, Disocclusion, Rejection, Reactive };
 
 struct RenderBackendFrameStats final {
     RenderGpuTimings gpuTimings{};
@@ -193,6 +225,15 @@ struct RenderBackendFrameStats final {
     std::uint32_t worldRenderHeight = 0;
     bool temporalResolveActive = false;
     bool temporalHistoryValid = false;
+    RenderHistoryView historyView = RenderHistoryView::Off;
+    bool localMistActive = false;
+    bool localMistBudgetBlocked = false;
+    std::uint64_t historyDeviceBytes = 0; // Actual allocations, including the optional diagnostic image.
+    std::uint32_t historyDispatchGroups = 0;
+    std::uint32_t historyResetCount = 0; // Since creation of this world target.
+    std::uint64_t adaptiveHdrDeviceBytes = 0; // Actual additional VkDeviceMemory allocations.
+    bool adaptiveExposureActive = false;
+    bool multiscaleBloomActive = false;
     bool screenReflectionsActive = false;
     bool indirectLightingActive = false;
     std::size_t residentBlockCompressedImageCount = 0;
@@ -210,10 +251,18 @@ struct RenderBackendFrameStats final {
     std::size_t completedGpuMeshCompactedDraws = 0;
     std::size_t completedGpuMeshOcclusionRejects = 0;
     bool menuBackdropBlurActive = false;
+    MaterialUploadStats materialUploads{};
     // Recorded work and current target allocation for the single mirrored view.
     std::uint32_t planarReflectionDraws = 0;
     std::uint32_t planarReflectionIndices = 0;
     std::uint64_t planarReflectionBytes = 0;
+    bool nativeReconstructionActive = false; // Native temporal history reused on the submitted frame.
+    bool rayQueriesRequested = false;
+    bool rayQueriesEnabled = false;
+    std::uint32_t rayContactMode = 0; // Actually submitted. 0 also covers every raster fallback.
+    std::uint32_t rayContactInstances = 0;
+    std::uint64_t raySceneBytes = 0;
+    std::uint64_t rayContactImageBytes = 0;
 };
 
 struct MeshResourceView final {
@@ -254,6 +303,7 @@ struct DebugText final {
     std::string text;
 };
 
+#define NOVACORE_RENDER_HAS_PIPELINED_MATERIAL_UPLOADS 1
 #define NOVACORE_RENDER_HAS_MATERIAL_IMAGE_BUDGET 1
 #define NOVACORE_RENDER_HAS_MATERIAL_MIP_REDUCTION 1
 #define NOVACORE_RENDER_HAS_MATERIAL_ANISOTROPY 1
@@ -273,16 +323,25 @@ struct RendererCreateInfo final {
     float linearHdrScale = 1.0F;
     bool materialBlockCompression = false;
     std::uint32_t materialStreamImagesPerFrame = 0; // 0 keeps eager loading.
+    // Opt in with a nonzero streaming quota. CPU staging for accepted
+    // transfers can overlap rendering on the same Vulkan graphics queue.
+    bool pipelinedMaterialUploads = false;
+    bool requestRayQueries = false; // Optional device features, selected only at startup.
 };
 
 // Public material-frame support for coloured illumination and bounded local emitters.
 #define NOVACORE_RENDER_HAS_LOCAL_LIGHTS 1
 
+#define NOVACORE_RENDER_HAS_DOWNLIGHTS 1
+#define NOVACORE_RENDER_HAS_DIRECTED_LANTERNS 1
 struct RenderPointLight final {
     math::Vec3 position{};
     float radius = 0;
     math::Vec3 color{1,1,1};
     float intensity = 0; // Linear radiant intensity, with metre-space inverse-square falloff.
+    bool downlight = false;
+    float emitterHalfHeight = 0; // Positive for an exposed lantern, in metres.
+    math::Vec3 emitterUp{0,1,0}; // Axis from socket to cap in world space.
 };
 
 struct RenderHeightFog final {
@@ -296,6 +355,10 @@ struct RenderHeightFog final {
     // Opt in to drifting mist and up to six shadow gathers per fogged world
     // fragment. Also requires a solar sky and nonzero height fog density.
     bool solarScattering = false;
+#define NOVACORE_RENDER_HAS_LOCAL_MIST 1
+    // Optional near-field scattering in the HDR temporal resolve. Falls back
+    // to the scene fog when shadows, GPU timing or frame budget are unavailable.
+    bool localMist = false;
 };
 
 struct RenderWorldLighting final {
@@ -318,6 +381,7 @@ struct RenderWorldLighting final {
     std::array<RenderPointLight, 8> pointLights{};
     std::uint32_t pointLightCount = 0;
     RenderHeightFog heightFog{};
+    float duskBlend = 0; // Powers visible luminaire glass independently of the local light cap.
 };
 
 struct RenderMaterialFallback final {
@@ -405,6 +469,7 @@ struct RenderBox3D final {
     std::array<float, 4> color{0.72F, 0.82F, 0.86F, 1.0F};
     bool castsShadow = true;
     bool receivesShadow = true;
+    bool receivesLocalIrradiance = true;
 };
 
 struct RenderLine3D final {
@@ -416,7 +481,22 @@ struct RenderLine3D final {
 #define NOVACORE_RENDER_HAS_SURFACE_PROFILE 1
 // Optional response for opaque world materials. Select only on draws whose
 // primitives share a substrate. Water, panoramas and camera models ignore it.
-enum class RenderSurfaceProfile : std::uint8_t { Standard, Terrain, ThinFoliage };
+#define NOVACORE_RENDER_HAS_TERRAIN_LAYERS 1
+enum class RenderSurfaceProfile : std::uint8_t {
+    Standard, Terrain, ThinFoliage,
+    Meadow, GravelPath, ForestFloor, Shingle, WeatheredStone
+};
+
+// Boundaries common to all the ground draws in one world. Axis-aligned
+// paths form a union, so crossing paths have no internal seam. Units in m.
+struct RenderTerrainContacts final {
+    std::array<std::array<float, 4>, 8> paths{}; // centre XZ, half width/depth
+    std::array<float, 4> bank{}; // centre XZ, lake radii, zero when absent
+    std::uint32_t pathCount{};
+    float meadowHeight{};
+    bool hasMeadow{};
+    bool enabled{};
+};
 
 struct RenderMesh3D final {
     MeshResourceHandle mesh{};
@@ -453,6 +533,9 @@ struct RenderMesh3D final {
     // Optical depth to the diffuse bed represented by this opaque water
     // material. Zero disables focusing. Ignored unless ripples are enabled.
     float waterDepthMeters = 0.0F;
+    // Independent of projection and shadowing. Camera attachments can use
+    // world depth while retaining the same ambient response as the viewmodel.
+    bool receivesLocalIrradiance = true;
 };
 
 struct RenderContactShadow3D final {
@@ -471,6 +554,9 @@ struct RenderLightImpulse3D final {
     RenderMeshLayer layer = RenderMeshLayer::World;
 };
 
+#define NOVACORE_RENDER_HAS_SHADOW_CASCADES 1
+#define NOVACORE_RENDER_HAS_NATIVE_RECONSTRUCTION 1
+#define NOVACORE_RENDER_HAS_RAY_CONTACTS 1
 struct RenderDirectionalShadows final {
     // Opt in only after the consuming scene's GPU/visual validation.
     bool enabled = false;
@@ -478,6 +564,9 @@ struct RenderDirectionalShadows final {
     float distance = 35.0F; // Camera-centred receiver sphere, 1..150 metres.
     float depthBias = 0.0007F; // Normalized light depth, 0..0.05.
     float normalBias = 0.002F; // Additional slope-dependent depth bias, 0..0.05.
+    // 1 retains the original full-distance map. 2 adds a stabilized near map.
+    std::uint32_t cascades = 1;
+    bool stableFiltering = false;
 };
 
 #define NOVACORE_RENDER_HAS_DEBUG_VIEW 1
@@ -491,6 +580,24 @@ enum class RenderDebugView : std::uint8_t {
     Occlusion = 5  // Ambient visibility after occlusion strength, white means unoccluded.
 };
 
+#define NOVACORE_RENDER_HAS_GRASS_MOTION 1
+// The optional second UV pair carries (grassHeightTag, root-to-tip weight)
+// for grass with a ground-level origin. Unmarked meshes remain rigid.
+struct RenderGrassMotion final {
+    static constexpr float grassHeightTag = -8192.F;
+    struct Contact {
+        math::Vec3 feet{};
+        math::Vec3 trail{}; // lagged foot point, never extrapolated
+        float radius = 0;
+        float pressure = 0;
+    };
+    math::Vec2 wind{}; // horizontal tip offset per metre of blade height
+    float seconds = 0;
+    std::uint32_t count = 0;
+    std::array<Contact, 8> contacts{};
+};
+
+#define NOVACORE_RENDER_HAS_LOCAL_IRRADIANCE 1
 struct RenderFrameInfo final {
     std::array<float, 4> clearColor{0.03F, 0.04F, 0.06F, 1.0F};
     RenderSky sky{};
@@ -530,6 +637,12 @@ struct RenderFrameInfo final {
     bool gpuDrivenWorldBoxes = false;
     // Screen-space lighting and accumulation operate on opaque linear HDR only.
     bool temporalResolve = false;
+#define NOVACORE_RENDER_HAS_DETAIL_RECOVERY 1
+    // Scene-only detail after temporal accumulation, before filmic output.
+    float detailRecovery = 0.0F;
+#define NOVACORE_RENDER_HAS_SUN_CONTACTS 1
+    // Opaque HDR sun contacts. 0 off, 1 low, 2 high. Independent of overlay quads.
+    std::uint32_t sunContactQuality = 0;
     bool resetTemporalHistory = false;
     float screenReflectionStrength = 0.0F;
     float indirectLightingStrength = 0.0F;
@@ -546,7 +659,34 @@ struct RenderFrameInfo final {
     // Share one horizontal reflected view between visible water and nearby
     // coplanar pools. Requires the textured environment lighting path.
     bool planarReflectionsEnabled = false;
+#define NOVACORE_RENDER_HAS_MESH_WATER_DEPTH 1
+    // A rippled world mesh may reserve an otherwise unused TEXCOORD_1
+    // for (vertical water column in metres, waterDepthTag) at every vertex.
+    // Untagged surfaces retain their constant waterDepthMeters.
+    static constexpr float waterDepthTag = -4096.F;
+    bool meshWaterDepthEnabled = false;
+    RenderTerrainContacts terrain{};
+#define NOVACORE_RENDER_HAS_ADAPTIVE_HDR 1
+    // HDR world only. With both off the original resolve remains unchanged.
+    bool adaptiveExposure = false;
+    bool multiscaleBloom = false;
+    bool resetExposure = false;
+    std::uint64_t exposureScene = 0;
+    bool localIrradianceEnabled = false;
+    std::shared_ptr<const LocalIrradianceField> localIrradiance;
+    RenderGrassMotion grassMotion{};
+    // Explicit, per-world selections. Preserve previous rendering for other consumers.
+    bool nativeReconstruction = false;
+    bool enhancedMaterialLighting = false;
+    // Requires an HDR world and active sun contacts. 1 uses inline queries,
+    // 2 shows the raw visibility mask. Default and unsupported paths stay raster.
+    std::uint32_t rayContactMode = 0;
 };
+
+[[nodiscard]] inline bool localIrradianceRequested(const RenderFrameInfo& frame) noexcept {
+    return frame.localIrradianceEnabled && localIrradianceAllowed() && frame.localIrradiance &&
+           validLocalIrradiance(*frame.localIrradiance);
+}
 
 class Renderer final {
 public:

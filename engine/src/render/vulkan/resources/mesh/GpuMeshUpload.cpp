@@ -33,7 +33,7 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
 [[nodiscard]] bool GpuMeshStore::initializeDynamicVertexBuffer(
     std::span<const VulkanMeshVertex> vertices, GpuBuffer& buffer) {
     const auto packed = std::as_bytes(vertices);
-    if (!detail::createGpuBuffer(deviceContext, packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+    if (!detail::createGpuBuffer(deviceContext, packed.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) {
         return false;
     }
@@ -122,27 +122,32 @@ bool GpuMeshStore::uploadMeshIndices(std::span<const std::uint32_t> source, GpuB
         outPrimitive.ribbonLods = std::move(ribbons.ranges);
     }
     outPrimitive.grassMotion = outPrimitive.ribbonLods || (usage == MeshResourceUsage::Static &&
-        std::ranges::any_of(source.texcoords1, [](auto uv) { return uv.x == -8192.0F; }));
+        std::ranges::any_of(source.texcoords1, [](auto uv) {
+            return uv.x == ribbon::heightTag && uv.y >= 0 && uv.y <= 1;
+        }));
     outPrimitive.bounds.fill(bounds);
     const VkDeviceSize vertexBytes = sizeof(VulkanMeshVertex) * vertices.size();
 
     outPrimitive.dynamicVertices = usage == MeshResourceUsage::DynamicVertices;
-    if (!outPrimitive.dynamicVertices && !outPrimitive.grassMotion && (!material || material->alphaMode == "OPAQUE") && source.skinIndex < 0) {
+    if (!outPrimitive.dynamicVertices && !outPrimitive.grassMotion && source.skinIndex < 0 &&
+        (!material || material->alphaMode == "OPAQUE")) {
         outPrimitive.opaqueUnitBox = isSolidUnitBox(source.positions, source.indices);
         outPrimitive.spatialIndexRanges = detail::buildSpatialIndexRanges(source.positions, source.indices, bounds);
     }
     outPrimitive.materialIndex = source.materialIndex;
-    outPrimitive.texcoords = source.texcoords;
+    // Static UV0 is already in the vertex buffer. Only CPU pose updates
+    // need a second copy, while planar depth also consults static UV1.
     outPrimitive.texcoords1 = source.texcoords1;
-    if (outPrimitive.texcoords.size() != source.positions.size()) {
-        outPrimitive.texcoords.clear();
-        outPrimitive.texcoords.reserve(source.positions.size());
-        for (const auto& position : source.positions) {
-            outPrimitive.texcoords.push_back(math::Vec2{position.x, position.z});
-        }
-    }
     outPrimitive.vertexCount = vertices.size();
     if (outPrimitive.dynamicVertices) {
+        if (source.texcoords.size() == source.positions.size()) {
+            outPrimitive.texcoords = source.texcoords;
+        } else {
+            outPrimitive.texcoords.reserve(source.positions.size());
+            for (const auto& position : source.positions) {
+                outPrimitive.texcoords.push_back(math::Vec2{position.x, position.z});
+            }
+        }
         for (auto& buffer : outPrimitive.vertexBuffers) {
             if (!initializeDynamicVertexBuffer(vertices, buffer)) {
                 for (auto& created : outPrimitive.vertexBuffers) {

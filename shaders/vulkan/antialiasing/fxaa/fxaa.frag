@@ -52,13 +52,27 @@ void main() {
     float se = luma(d);
     float low = min(mid, min(min(nw, ne), min(sw, se)));
     float high = max(mid, max(max(nw, ne), max(sw, se)));
-    if (high - low < max(0.03125, high * 0.125)) {
+    float edgeThreshold = max(0.03125, high * 0.125);
+    // Native temporal coverage has already integrated subpixel edges.
+    // Suppress a second detail boost and only blend coherent residual edges.
+    bool residual = settings.backdropBlur < 0.0;
+    if (high - low < edgeThreshold) {
+        if (residual) {
+            outColor = center;
+            return;
+        }
         // Restore low-contrast texture detail within the existing footprint.
         // Bound each channel by actual samples to prevent bright/dark ringing.
         vec3 lo = min(min(a, b), min(c, d));
         vec3 hi = max(max(a, b), max(c, d));
         vec3 detail = center.rgb - 0.25 * (a + b + c + d);
-        vec3 sharpened = center.rgb + 0.42 * detail;
+        // Avoid amplifying quantization noise after temporal resolve.
+        // Fade out near the edge decision so a one-code brightness
+        // change cannot switch between full sharpening and smoothing.
+        float contrast = (high - low) / edgeThreshold;
+        float gain = 0.42 * smoothstep(0.16, 0.48, contrast) *
+            (1.0 - smoothstep(0.70, 1.0, contrast));
+        vec3 sharpened = center.rgb + gain * detail;
         outColor = vec4(clamp(sharpened, min(center.rgb, lo), max(center.rgb, hi)), center.a);
         return;
     }
@@ -73,7 +87,8 @@ void main() {
         vec3 sides = 0.25 * (sampleAt(vec2(texel.x, 0)) + sampleAt(vec2(-texel.x, 0))
             + sampleAt(vec2(0, texel.y)) + sampleAt(vec2(0, -texel.y)));
         float isolation = abs(luma(sides) - mid) / (high - low);
-        outColor = vec4(mix(center.rgb, sides, 0.48 * smoothstep(0.52, 0.96, isolation)), center.a);
+        float impulse = residual ? 0.24 * smoothstep(1.0, 2.0, (high - low) / edgeThreshold) : 0.48;
+        outColor = vec4(mix(center.rgb, sides, impulse * smoothstep(0.52, 0.96, isolation)), center.a);
         return;
     }
     float noiseFloor = max((nw + ne + sw + se) * 0.03125, 1.0 / 128.0);
@@ -82,5 +97,12 @@ void main() {
     vec3 inner = 0.5 * (sampleAt(-span / 6.0) + sampleAt(span / 6.0));
     vec3 wide = inner * 0.5 + 0.25 * (sampleAt(-span * 0.5) + sampleAt(span * 0.5));
     float result = luma(wide);
-    outColor = vec4(result < low || result > high ? inner : wide, center.a);
+    vec3 filtered = result < low || result > high ? inner : wide;
+    if (residual) {
+        float coherence = max(abs(tangent.x), abs(tangent.y)) / (2.0 * (high - low));
+        float blend = smoothstep(1.0, 2.0, (high - low) / edgeThreshold)
+                    * (0.25 + 0.50 * smoothstep(0.25, 0.85, coherence));
+        filtered = mix(center.rgb, filtered, blend);
+    }
+    outColor = vec4(filtered, center.a);
 }

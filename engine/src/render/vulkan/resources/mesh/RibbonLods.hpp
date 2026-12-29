@@ -20,6 +20,8 @@ struct RibbonLods final {
 
 namespace ribbon {
 
+inline constexpr float heightTag = -8192.0F;
+
 // Folded blades have three vertices per cross section and a tip fan.
 // Flat blades have two and must also have compatible authored index tiers.
 // Keep arbitrary authored geometry, cutouts, skinning and secondary UVs intact.
@@ -30,7 +32,7 @@ namespace ribbon {
     if (!(ground > 0 && span.y > 0 && span.y < ground * 0.5F)) return 0;
     const bool flat = bool(source.indexLods);
     unsigned stride = flat ? 7 : 10;
-    if (!flat && points.size() / stride * 30 != source.indices.size()) stride = 13;
+    if (!flat && (points.size() % stride || points.size() / stride * 30 != source.indices.size())) stride = 13;
     const auto count = points.size() / stride;
     const unsigned perBlade = flat ? 15 : (stride == 10 ? 30 : 42);
     // Up to four proxy sides, one centre and one extra tip per blade.
@@ -97,9 +99,9 @@ namespace ribbon {
 }
 
 inline void mark(VulkanMeshVertex& vertex, float t) {
-    // Shared with the material and shadow vertex stages. No TEXCOORD_1
+    // Shared with the world material vertex stage. No TEXCOORD_1
     // stream is present on accepted primitives.
-    vertex.texcoord1[0] = -8192.0F;
+    vertex.texcoord1[0] = heightTag;
     vertex.texcoord1[1] = t;
 }
 
@@ -115,6 +117,8 @@ inline float area2(math::Vec3 a, math::Vec3 b, math::Vec3 c) {
     if (!material || !material->doubleSided || material->alphaMode != "OPAQUE" ||
         !(material->baseColorFactor[3] >= 1.0F) || source.skinIndex >= 0 ||
         !source.joints.empty() || !source.weights.empty() || !source.texcoords1.empty() ||
+        material->baseColorTexCoord || material->metallicRoughnessTexCoord || material->occlusionTexCoord ||
+        material->normalTexCoord || material->emissiveTexCoord ||
         !bounds.valid || points.size() != vertices.size() || points.size() > 54000) return {};
     const auto stride = ribbon::bladeStride(source, bounds);
     if (!stride) return {};
@@ -150,8 +154,9 @@ inline float area2(math::Vec3 a, math::Vec3 b, math::Vec3 c) {
         cuts[0][group] = static_cast<unsigned>(output.size());
         cuts[1][group] = static_cast<unsigned>(middle.size());
         cuts[2][group] = static_cast<unsigned>(far.size());
+        if (group == RibbonRanges::steps) break;
         const auto end = count * (group + 1) / RibbonRanges::steps;
-        for (; blade < std::min(end, count); ++blade) {
+        for (; blade < end; ++blade) {
             const auto id = (blade * hop) % count;
             const auto start = id * stride;
             const auto right = start + step - 1;
@@ -160,7 +165,7 @@ inline float area2(math::Vec3 a, math::Vec3 b, math::Vec3 c) {
             const auto center = (points[start] + points[right]) * 0.5F;
             const auto axis = points[tip] - center;
             const auto side = (points[right] - points[start]) * 0.5F;
-            const auto rootV = source.texcoords.size() != points.size() ? 0.0F : source.texcoords[start].y;
+            const auto rootV = source.texcoords.size() == points.size() ? source.texcoords[start].y : 0.0F;
             const auto spanV = source.texcoords.size() == points.size() ? source.texcoords[tip].y - rootV : 0.0F;
             for (auto v = start; v < tip; v += step) {
                 const float u = spanV != 0 ? (source.texcoords[v].y - rootV) / spanV : -1;
@@ -168,8 +173,8 @@ inline float area2(math::Vec3 a, math::Vec3 b, math::Vec3 c) {
                 for (auto j = v; j < v + step; ++j) ribbon::mark(vertices[j], t);
             }
             ribbon::mark(vertices[tip], 1);
-            // Near: keep the outline and normals. Flat blades retain their
-            // widest section, folded blades keep both upper sections.
+            // Preserve both upper sections on folded blades. Flat blades
+            // keep their upper bend and reuse a widened base on single shoots.
             if (!flat) output.insert(output.end(), {start, right, shoulder, right, shoulder+2, shoulder,
                 shoulder, shoulder+2, tip-3, shoulder+2, tip-1, tip-3, tip-3, tip-1, tip});
 
@@ -179,11 +184,16 @@ inline float area2(math::Vec3 a, math::Vec3 b, math::Vec3 c) {
             // At distance restore surface area lost to the narrow crown and
             // the extra shoots. Clamp all generated positions to source bounds.
             const auto baseArea = ribbon::area2(points[start], points[right], points[tip]);
-            const float width = baseArea > 0 ? std::clamp(1.04F * area / baseArea, 1.0F, 4.0F) : 1.0F;
+            const float width = baseArea > 0 ? std::clamp(1.10F * area / baseArea, 1.0F, 4.0F) : 1.0F;
             const auto a = append(start, center - side * width);
             const auto b = append(right, center + side * width);
             far.insert(far.end(), {a,b,tip});
-            if (flat) output.insert(output.end(), {a,b,tip-2, b,tip-1,tip-2, tip-2,tip-1,tip});
+            const bool extraShoot = id % 2 == 0;
+            if (flat) {
+                const auto l = extraShoot ? start : a;
+                const auto r = extraShoot ? right : b;
+                output.insert(output.end(), {l,r,tip-2, r,tip-1,tip-2, tip-2,tip-1,tip});
+            }
 
             const auto outer = shoulder + step - 1;
             const auto mid = (points[shoulder] + points[outer]) * 0.5F;
@@ -204,7 +214,7 @@ inline float area2(math::Vec3 a, math::Vec3 b, math::Vec3 c) {
 
             // A shorter, divergent shoot shares the planted edge. Alternate
             // handedness so a regular bed does not lean in one direction.
-            if (id % 2 == 0) {
+            if (extraShoot) {
                 const float turn = id % 4 ? -1.0F : 1.0F;
                 const float reach = axis.y * (0.18F + 0.02F * float(id % 7)) / math::length(side);
                 const auto newTip = append(tip, center + axis * 0.81F + math::Vec3{side.z,0,-side.x} * (turn * reach));

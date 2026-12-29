@@ -50,6 +50,12 @@ namespace novacore::render::detail {
     vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
     vertexStage.module = vertexShader;
     vertexStage.pName = "main";
+    // The planar pipeline reuses the world vertex shader with a mirrored
+    // view matrix. Keep the vegetation field in its original world space.
+    constexpr VkBool32 mirroredGrass = VK_TRUE;
+    constexpr VkSpecializationMapEntry grassEntry{1, 0, sizeof(mirroredGrass)};
+    const VkSpecializationInfo grassView{1, &grassEntry, sizeof(mirroredGrass), &mirroredGrass};
+    if (reflection) vertexStage.pSpecializationInfo = &grassView;
 
     VkPipelineShaderStageCreateInfo fragmentStage{};
     fragmentStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -71,7 +77,8 @@ namespace novacore::render::detail {
         {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VulkanMeshVertex, texcoord)},
         {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VulkanMeshVertex, texcoord1)},
     }};
-    std::uint32_t count = textured ? 4U : 3U;
+    // The second UV lane also carries grass weights when textures are off.
+    std::uint32_t count = 4;
     if (instanced) {
         for (std::uint32_t i = 0; i < 4; ++i)
             attributes[count++] = {4 + i, 1, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};

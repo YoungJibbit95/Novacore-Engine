@@ -2,7 +2,8 @@
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
 
-#include "../../materials/MaterialTextureMath.hpp"
+#include "MaterialTextureResources.hpp"
+#include "streaming/MaterialUploadQueue.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -14,35 +15,18 @@
 
 namespace novacore::render::detail {
 
-struct TextureBuffer final {
-    VkDevice device{};
-    VkBuffer buffer{};
-    VkDeviceMemory memory{};
-    void* mapped = nullptr;
-    ~TextureBuffer();
-};
-
-struct TextureImage final {
-    VkDevice device{};
-    VkImage image{};
-    VkDeviceMemory memory{};
-    VkImageView view{};
-    // Cache by channel contract, not the physical format of a compact backing image.
-    VkFormat sourceFormat{};
-    std::uint32_t mipLevels = 1;
-    bool completeMipChain = false;
-    MaterialImageAllocation allocation;
-    std::shared_ptr<const std::vector<std::uint8_t>> source;
-    ~TextureImage();
-};
-
 // Device and queue handles are borrowed. The caller must retire submitted
 // uploads before destroying the command pool or device.
 class MaterialImageUploader final {
 public:
-    void initialize(VkPhysicalDevice physical, VkDevice device, std::uint64_t budgetLimit);
-    bool retirePendingUpload();
-    [[nodiscard]] bool hasPendingUpload() const { return pendingUpload.has_value(); }
+    void initialize(VkPhysicalDevice physical, VkDevice device, std::uint64_t budgetLimit, bool pipelined);
+    [[nodiscard]] bool finishUploads() noexcept { return uploads.retire(true); }
+    [[nodiscard]] bool beginFrame() noexcept { return uploads.retire(false) && !uploads.blocked(); }
+    [[nodiscard]] bool canDecode() noexcept { return uploads.canDecode(); }
+    [[nodiscard]] bool budgetReady() noexcept { return uploads.budgetReady(); }
+    [[nodiscard]] bool uploadBlocked() const noexcept { return uploads.blocked(); }
+    [[nodiscard]] MaterialUploadStats uploadStats() const noexcept { return uploads.stats(); }
+    void reportUploads() const noexcept { uploads.report(); }
     [[nodiscard]] const MaterialImageBudget* imageBudget() const { return budget.get(); }
 
     [[nodiscard]] std::unique_ptr<TextureBuffer> buffer(VkDeviceSize size, VkBufferUsageFlags usage);
@@ -50,19 +34,12 @@ public:
     [[nodiscard]] bool supportsSampledImage(VkFormat format, std::uint32_t size, std::uint32_t levels, bool cube) const;
     [[nodiscard]] std::shared_ptr<TextureImage> uploadPixels(
         std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, VkFormat format,
-        bool generateMips, VkCommandPool pool, VkQueue queue, VkComponentMapping components = {},
+        bool generateMips, VkCommandPool pool, VkQueue queue, UploadScope scope = UploadScope::Shared,
+        VkComponentMapping components = {},
         std::uint32_t layers = 1, std::uint32_t suppliedMipLevels = 0,
         std::span<const VkBufferImageCopy> suppliedCopies = {});
 
 private:
-    struct PendingTextureUpload final {
-        VkCommandPool pool{};
-        VkQueue queue{};
-        VkCommandBuffer command{};
-        std::unique_ptr<TextureBuffer> staging;
-        std::shared_ptr<TextureImage> image;
-    };
-
     [[nodiscard]] std::optional<std::uint32_t> memoryType(std::uint32_t mask, VkMemoryPropertyFlags flags) const;
     [[nodiscard]] bool allocate(const VkMemoryRequirements& requirements, VkMemoryPropertyFlags flags,
                                 VkDeviceMemory& result);
@@ -70,8 +47,7 @@ private:
     VkPhysicalDevice physical{};
     VkDevice device{};
     std::shared_ptr<MaterialImageBudget> budget;
-    // A failed wait retains submitted objects without allocating host storage.
-    std::optional<PendingTextureUpload> pendingUpload;
+    MaterialUploadQueue uploads;
 };
 
 } // namespace novacore::render::detail

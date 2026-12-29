@@ -38,6 +38,7 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
     const platform::InputSnapshot& keys,const Layout& layout,
     bool available,unsigned shownWidth,unsigned shownHeight,float dt,EditorUiCapture ui,
     const WorldMeshResources* meshes) {
+    groupCopyRequested_=false;
     views_.sync(e.documentGeneration);
     if (captured_&&!n.relative) { routing_.stop(); release(window,camera); }
     const bool valid=available&&!ui.keyboardBlocked&&n.focused&&n.width&&n.height&&n.pixelWidth&&n.pixelHeight&&
@@ -155,6 +156,9 @@ void EditorControls::update(platform::Window& window,EditorSession& e,render::Re
         }
         views_.previous=before;
         e.status=all?"MAP OVERVIEW":"FOCUSED SELECTION";
+    } else if (intent.action==EditorAction::Duplicate&&!ui.legacyPanels&&!e.projectMapSource&&
+               e.selectionOrder().size()>1) {
+        groupCopyRequested_=true;
     } else if (intent.action) {
         (void)executeDocumentCommand(e,*intent.action);
     }

@@ -27,7 +27,8 @@ public:
     VulkanDeviceContext(const VulkanDeviceContext&) = delete;
     VulkanDeviceContext& operator=(const VulkanDeviceContext&) = delete;
 
-    [[nodiscard]] bool initialize(platform::Window& window, VulkanPresentTiming* presentTiming = nullptr);
+    [[nodiscard]] bool initialize(platform::Window& window, VulkanPresentTiming* presentTiming = nullptr,
+                                  bool requestRayQueries = false);
     void shutdown();
 
     [[nodiscard]] VkInstance instance() const { return instance_; }
@@ -38,6 +39,8 @@ public:
     void markDeviceLost() noexcept { deviceLost_ = true; }
     [[nodiscard]] bool materialSamplerAnisotropyEnabled() const { return materialSamplerAnisotropyEnabled_; }
     [[nodiscard]] bool materialBlockCompressionEnabled() const { return materialBlockCompressionEnabled_; }
+    // True only when the logical device enabled all features and exposes the AS build commands.
+    [[nodiscard]] bool rayQueriesEnabled() const noexcept { return rayQueriesEnabled_; }
     [[nodiscard]] PFN_vkCmdDrawIndexedIndirectCountKHR drawIndexedIndirectCount() const { return drawIndexedIndirectCount_; }
     [[nodiscard]] VkQueue graphicsQueue() const { return graphicsQueue_; }
     [[nodiscard]] VkQueue presentQueue() const { return presentQueue_; }
@@ -55,8 +58,7 @@ public:
 private:
     [[nodiscard]] bool createInstance(VulkanPresentTiming* presentTiming);
     [[nodiscard]] bool createSurface(platform::Window& window);
-    [[nodiscard]] bool selectPhysicalDevice();
-    [[nodiscard]] bool createLogicalDevice(VulkanPresentTiming* presentTiming);
+    [[nodiscard]] bool createLogicalDevice(VulkanPresentTiming* presentTiming, bool tryRayQueries);
     void loadDebugUtils();
 
     VkInstance instance_ = VK_NULL_HANDLE;
@@ -64,6 +66,7 @@ private:
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     bool materialSamplerAnisotropyEnabled_ = false;
     bool materialBlockCompressionEnabled_ = false;
+    bool rayQueriesEnabled_ = false;
     PFN_vkCmdDrawIndexedIndirectCountKHR drawIndexedIndirectCount_ = nullptr;
     VkDevice device_ = VK_NULL_HANDLE;
     bool deviceLost_ = false;

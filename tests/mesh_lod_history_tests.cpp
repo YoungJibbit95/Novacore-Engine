@@ -298,11 +298,27 @@ void testMeshDispatch() {
     };
     check(scene(&clip).firstIndex == 588 && scene(nullptr).firstIndex == 588 &&
           primitive.drawIndices(Far).count == 300 && history.matches == 0, "world/shadow offset or planar fallback");
+    frame.camera3D.position.z = 82;
+    const auto transition = scene(&clip);
+    auto jitter = clip;
+    jitter.at(0, 3) += .003F;
+    frame.camera3D.yawDegrees = 30;
+    float nativeFocal = 0;
+    const auto native = mesh_draw::sceneLodForMesh(mesh, frame.camera3D, asset, model, 0,
+        {1000,1000}, &jitter, nativeFocal, {1000,1000}, &history);
+    check(transition.firstIndex > 300 && transition.firstIndex < 588 &&
+          transition.firstIndex == primitive.sceneIndices(native.tier, native.ribbonPixels).firstIndex &&
+          focal * 2 == nativeFocal && history.matches == 0,
+          "ribbon changed with camera rotation, projection jitter or internal resolution");
+    frame.camera3D.yawDegrees = 0;
     frame.camera3D.position.z = 100;
     check(scene(&clip).firstIndex == 300 && scene(nullptr).firstIndex == 588, "shadow texel density ignored");
     mesh.color[3] = 0.5F;
     check(scene(&clip).firstIndex == 0 && scene(nullptr).firstIndex == 0, "translucent ribbon");
     mesh.color[3] = 1;
+    mesh.geometryLodHeightMeters = 1;
+    check(scene(&clip).firstIndex == 0 && scene(nullptr).firstIndex == 0, "actor inherited ribbon tiers");
+    mesh.geometryLodHeightMeters = 0;
     frame.camera3D.position.z = 0;
     const auto padded = mesh_draw::motionBounds(sign, {-2.F,40.F,.5F});
     check(padded.extent.x >= 1.46F && padded.extent.y >= 9.5F && padded.extent.z >= .115F,

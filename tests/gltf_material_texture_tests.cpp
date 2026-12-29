@@ -109,6 +109,20 @@ void testMaterialUniformsAndBudget(const std::vector<std::uint8_t>& png) {
     }
     const auto unavailable = detail::materialAnisotropyPolicy(false, 16.F, 16);
     const auto high = detail::materialAnisotropyPolicy(true, 7.5F, 16);
+    auto scaled = novacore::render::RendererCreateInfo{};
+    const auto sharp = detail::materialAnisotropyPolicy(true, 16.F, 8);
+    scaled.linearHdrScale = .8F;
+    expect(sharp.colorMipBias(scaled) == 0.F, "SDR uses native texture footprints");
+    scaled.linearHdr = true;
+    expect(std::abs(sharp.colorMipBias(scaled) + .241446F) < .00001F &&
+           unavailable.colorMipBias(scaled) == 0.F && high.colorMipBias(scaled) == 0.F,
+           "subnative colour mip compensation requires actual 8x hardware filtering");
+    scaled.linearHdrScale = .5F;
+    expect(sharp.colorMipBias(scaled) == -.375F, "mip bias is bounded at the minimum render scale");
+    for (float scale : {1.F, 2.F, std::numeric_limits<float>::quiet_NaN()}) {
+        scaled.linearHdrScale = scale;
+        expect(sharp.colorMipBias(scaled) == 0.F, "native and malformed scales leave material sampling unchanged");
+    }
     expect(unavailable.supported == 1.F && unavailable.enabled == 1.F && high.enabled == 7.5F &&
                high.forSampler(sampler, 8) == 7.5F && high.forSampler(sampler, 1) == 1.F,
            "feature negotiation, fractional device limits and single-level images constrain filtering");
@@ -421,11 +435,27 @@ void testOcclusionTexturePlanning() {
 void testMaterialAllocationLifetime() {
     using novacore::render::detail::materialImageLimit;
     constexpr std::uint64_t mib = 1024ULL * 1024;
-    static_assert(materialImageLimit(8192 * mib, 0) == 1024 * mib);
+    constexpr auto maximumRequest = std::uint64_t{UINT32_MAX} * mib;
+    static_assert(materialImageLimit(1024 * mib, 0) == 256 * mib);
     static_assert(materialImageLimit(2048 * mib, 0) == 512 * mib);
+    static_assert(materialImageLimit(4096 * mib, 0) == 1024 * mib);
+    static_assert(materialImageLimit(6144 * mib, 0) == 2048 * mib);
+    static_assert(materialImageLimit(8192 * mib, 0) == 3072 * mib);
+    static_assert(materialImageLimit(16384 * mib, 0) == 6144 * mib);
+    static_assert(materialImageLimit(1024 * mib, maximumRequest) == 256 * mib);
+    static_assert(materialImageLimit(3072 * mib, maximumRequest) == 1536 * mib);
+    static_assert(materialImageLimit(4096 * mib, maximumRequest) == 2560 * mib);
+    static_assert(materialImageLimit(8192 * mib, maximumRequest) == 5120 * mib);
+    static_assert(materialImageLimit(32768 * mib, 16384 * mib) == 16384 * mib);
+    static_assert(materialImageLimit(32768 * mib, maximumRequest) == 20480 * mib);
+    static_assert(materialImageLimit(8192 * mib, 256 * mib) == 256 * mib);
+    static_assert(materialImageLimit(8192 * mib, 1024 * mib) == 1024 * mib);
     static_assert(materialImageLimit(8192 * mib, 768 * mib) == 768 * mib);
     static_assert(materialImageLimit(8192 * mib, 1536 * mib) == 1536 * mib);
-    static_assert(materialImageLimit(8192 * mib, UINT64_MAX) == 2048 * mib);
+    static_assert(materialImageLimit(8192 * mib, UINT64_MAX) == 5120 * mib);
+    static_assert(materialImageLimit(UINT64_MAX, maximumRequest) == UINT64_MAX - UINT64_MAX / 4 - UINT64_MAX / 8);
+    static_assert(materialImageLimit(UINT64_MAX, 0) == UINT64_MAX / 4 + UINT64_MAX / 8);
+    static_assert(materialImageLimit(0, maximumRequest) == 0);
     static_assert(materialImageLimit(0, 1) == 0);
     using novacore::render::detail::MaterialImageAllocation;
     using novacore::render::detail::MaterialImageBudget;
@@ -461,6 +491,46 @@ void testMaterialAllocationLifetime() {
     static_assert(!dense(512 * mib, 192 * mib, 63).preferLowerBaseMip(1024, 1024, true));
     static_assert(!dense(768 * mib, 400 * mib, 100).preferLowerBaseMip(2048, 2048, true));
     static_assert(!dense(512 * mib, 512 * mib - 1, 100).preferLowerBaseMip(2048, 2048, true));
+    constexpr auto streaming = dense(1024 * mib, 128 * mib, 9);
+    constexpr auto eco = dense(512 * mib, 0, 0);
+    constexpr auto low = dense(256 * mib, 0, 0);
+    static_assert(eco.streamBaseMip(2048, 2048, true, false) == 2);
+    static_assert(eco.streamBaseMip(2048, 2048, true, true) == 1);
+    static_assert(eco.streamBaseMip(1024, 1024, true, true) == 0);
+    static_assert(eco.streamBaseMip(512, 512, true, false) == 0);
+    static_assert(low.streamBaseMip(1024, 1024, true, false) == 2);
+    static_assert(low.streamBaseMip(1024, 1024, true, true) == 1);
+    static_assert(low.streamBaseMip(1026, 1024, true, false) == 1);
+    static_assert(low.streamBaseMip(2048, 2048, false, false) == 0);
+    static_assert(low.streamBaseMip(2047, 2048, true, false) == 0);
+    // Stream into a live scene, retaining existing camera and sky images.
+    constexpr auto tight = dense(768 * mib, 640 * mib, 32);
+    constexpr auto tighter = dense(512 * mib, 448 * mib, 32);
+    constexpr auto last = dense(256 * mib, 224 * mib, 32);
+    static_assert(tight.streamBaseMip(2048, 2048, true, false) == 2);
+    static_assert(tighter.streamBaseMip(2048, 2048, true, false) == 3);
+    static_assert(last.streamBaseMip(2048, 2048, true, false) == 4);
+    static_assert(last.streamBaseMip(2048, 2048, true, true) == 3);
+    static_assert(last.streamBaseMip(2048, 2048, false, false) == 0);
+    static_assert(last.streamBaseMip(2046, 2048, true, false) == 1);
+    static_assert(last.streamBaseMip(128, 128, true, false) == 0);
+    static_assert(last.streamBaseMip(8192, 8192, true, false) == 4);
+    static_assert(dense(256 * mib, 256 * mib, 99).streamBaseMip(2048, 2048, true, false) == 0);
+    static_assert(dense(2048 * mib, 2016 * mib, 99).streamBaseMip(2048, 2048, true, false) == 1);
+    static_assert(streaming.streamBaseMip(2048, 2048, true, true) == 0);
+    static_assert(streaming.streamBaseMip(2048, 2048, true, false) == 1);
+    static_assert(streaming.streamLowerBaseMip(2048, 2048, true, false));
+    static_assert(!streaming.streamLowerBaseMip(2048, 2048, true, true));
+    static_assert(!streaming.streamLowerBaseMip(1024, 1024, true, false));
+    constexpr auto occupied = dense(1024 * mib, 448 * mib, 32);
+    static_assert(!dense(1024*mib, 448*mib - 1, 32).streamLowerBaseMip(1024, 1024, true, false));
+    static_assert(!dense(1024*mib, 448*mib, 31).streamLowerBaseMip(1024, 1024, true, false));
+    static_assert(occupied.streamLowerBaseMip(1024, 1024, true, false));
+    static_assert(!occupied.streamLowerBaseMip(1024, 1024, true, true));
+    static_assert(!occupied.streamLowerBaseMip(2048, 2048, false, false));
+    static_assert(!occupied.streamLowerBaseMip(2047, 2048, true, false));
+    static_assert(!occupied.streamLowerBaseMip(512, 512, true, false));
+    static_assert(!dense(2048*mib, 1650*mib, 256).streamLowerBaseMip(2048, 2048, true, false));
     static_assert(!reduce(512 * mib, 256 * mib, 2048));
     static_assert(reduce(512 * mib, 256 * mib - 1, 2048));
     static_assert(!reduce(768 * mib, 64 * mib, 1024));

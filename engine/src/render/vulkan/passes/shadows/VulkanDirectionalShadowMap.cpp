@@ -43,16 +43,22 @@ static_assert(sizeof(ShadowBoxPush) == 96);
 } // namespace
 
 struct VulkanDirectionalShadowMap::Impl final {
-    struct Slot final {
+    struct DepthTarget final {
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory imageMemory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+    };
+    struct Slot final {
+        std::array<DepthTarget, 2> depth{};
+        bool nearBound = false;
         VkBuffer uniforms = VK_NULL_HANDLE;
         VkDeviceMemory uniformMemory = VK_NULL_HANDLE;
         void* mapped = nullptr;
         VkDescriptorSet descriptor = VK_NULL_HANDLE;
     };
+    bool computeReceiver = false;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
@@ -69,7 +75,9 @@ struct VulkanDirectionalShadowMap::Impl final {
     VkDeviceSize uniformStride = 0;
     std::uint32_t resolution = 0;
     std::uint32_t failedResolution = 0;
-    detail::DirectionalShadowCamera light{};
+    std::array<detail::DirectionalShadowCamera, 2> lights{};
+    bool nearActive = false;
+    bool failedNear = false;
     bool loggedInvalid = false;
     bool loggedAllocation = false;
     bool attemptedCore = false;
@@ -102,7 +110,18 @@ struct VulkanDirectionalShadowMap::Impl final {
         info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         info.allocationSize = requirements.size;
         info.memoryTypeIndex = *type;
-        return vkAllocateMemory(device, &info, nullptr, &memory) == VK_SUCCESS;
+        VkDeviceMemory allocation{};
+        if (vkAllocateMemory(device, &info, nullptr, &allocation) != VK_SUCCESS) return false;
+        memory = allocation;
+        return true;
+    }
+
+    void destroyDepth(DepthTarget& target) {
+        if (target.framebuffer) vkDestroyFramebuffer(device, target.framebuffer, nullptr);
+        if (target.view) vkDestroyImageView(device, target.view, nullptr);
+        if (target.image) vkDestroyImage(device, target.image, nullptr);
+        if (target.imageMemory) vkFreeMemory(device, target.imageMemory, nullptr);
+        target = {};
     }
 
     void destroyMaps() {
@@ -114,18 +133,7 @@ struct VulkanDirectionalShadowMap::Impl final {
             if (slot.mapped != nullptr) {
                 vkUnmapMemory(device, slot.uniformMemory);
             }
-            if (slot.framebuffer != VK_NULL_HANDLE) {
-                vkDestroyFramebuffer(device, slot.framebuffer, nullptr);
-            }
-            if (slot.view != VK_NULL_HANDLE) {
-                vkDestroyImageView(device, slot.view, nullptr);
-            }
-            if (slot.image != VK_NULL_HANDLE) {
-                vkDestroyImage(device, slot.image, nullptr);
-            }
-            if (slot.imageMemory != VK_NULL_HANDLE) {
-                vkFreeMemory(device, slot.imageMemory, nullptr);
-            }
+            for (auto& target : slot.depth) destroyDepth(target);
             if (slot.uniforms != VK_NULL_HANDLE) {
                 vkDestroyBuffer(device, slot.uniforms, nullptr);
             }
@@ -135,6 +143,7 @@ struct VulkanDirectionalShadowMap::Impl final {
             slot = {};
         }
         resolution = 0;
+        nearActive = failedNear = false;
     }
 
     bool createPass() {
@@ -169,6 +178,7 @@ struct VulkanDirectionalShadowMap::Impl final {
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[0].dstSubpass = 0;
         dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        if (computeReceiver) dependencies[0].srcStageMask |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
         dependencies[0].dstStageMask =
             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
@@ -177,7 +187,7 @@ struct VulkanDirectionalShadowMap::Impl final {
         dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[1].srcStageMask = dependencies[0].dstStageMask;
         dependencies[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dependencies[1].dstStageMask = dependencies[0].srcStageMask;
         dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         VkRenderPassCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -191,10 +201,13 @@ struct VulkanDirectionalShadowMap::Impl final {
     }
 
     bool createLayouts() {
-        std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         bindings[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        bindings[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        if (computeReceiver)
+            for (auto& binding : bindings) binding.stageFlags |= VK_SHADER_STAGE_COMPUTE_BIT;
         VkDescriptorSetLayoutCreateInfo layout{};
         layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         layout.bindingCount = static_cast<std::uint32_t>(bindings.size());
@@ -263,9 +276,6 @@ struct VulkanDirectionalShadowMap::Impl final {
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.lineWidth = 1.0F;
         raster.depthBiasEnable = VK_TRUE;
-        raster.depthBiasConstantFactor = 1.25F;
-        // Per-texel receiver plane correction handles most of the slope.
-        raster.depthBiasSlopeFactor = 0.65F;
         VkPipelineMultisampleStateCreateInfo samples{};
         samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -276,10 +286,10 @@ struct VulkanDirectionalShadowMap::Impl final {
         depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        const VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        const VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo dynamic{};
         dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dynamic.dynamicStateCount = 2;
+        dynamic.dynamicStateCount = std::size(states);
         dynamic.pDynamicStates = states;
         VkGraphicsPipelineCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -300,10 +310,92 @@ struct VulkanDirectionalShadowMap::Impl final {
         return result == VK_SUCCESS;
     }
 
+    bool createDepth(DepthTarget& target, std::uint32_t size) {
+        VkImageCreateInfo image{};
+        image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        image.imageType = VK_IMAGE_TYPE_2D;
+        image.format = format;
+        image.extent = {size, size, 1};
+        image.mipLevels = 1;
+        image.arrayLayers = 1;
+        image.samples = VK_SAMPLE_COUNT_1_BIT;
+        image.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VkImage depth{};
+        if (vkCreateImage(device, &image, nullptr, &depth) != VK_SUCCESS) return false;
+        target.image = depth;
+        VkMemoryRequirements imageRequirements{};
+        vkGetImageMemoryRequirements(device, target.image, &imageRequirements);
+        if (!allocate(imageRequirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, target.imageMemory) ||
+            vkBindImageMemory(device, target.image, target.imageMemory, 0) != VK_SUCCESS) {
+            return false;
+        }
+        VkImageViewCreateInfo view{};
+        view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view.image = target.image;
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.format = format;
+        view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        VkImageView depthView{};
+        if (vkCreateImageView(device, &view, nullptr, &depthView) != VK_SUCCESS) return false;
+        target.view = depthView;
+        VkFramebufferCreateInfo framebuffer{};
+        framebuffer.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        framebuffer.renderPass = pass;
+        framebuffer.attachmentCount = 1;
+        framebuffer.pAttachments = &target.view;
+        framebuffer.width = size;
+        framebuffer.height = size;
+        framebuffer.layers = 1;
+        VkFramebuffer depthFramebuffer{};
+        if (vkCreateFramebuffer(device, &framebuffer, nullptr, &depthFramebuffer) != VK_SUCCESS) return false;
+        target.framebuffer = depthFramebuffer;
+        target.bytes = imageRequirements.size;
+        return true;
+    }
+
+    // Reserve the complete set before enabling either frame slot. A failure
+    // must not alternate single and dual shadows from one frame to the next.
+    bool reserveNear() {
+        for (auto& slot : slots) {
+            if (slot.depth[1].image || createDepth(slot.depth[1], resolution)) continue;
+            // A rapid off/on switch can leave a previous submission using its
+            // near target. Only unbound allocations are safe to roll back.
+            for (auto& other : slots)
+                if (!other.nearBound) destroyDepth(other.depth[1]);
+            core::logWarning("render", "Near sun shadow map unavailable; retaining full-distance shadows");
+            return false;
+        }
+        return true;
+    }
+
+    // Descriptors and images are retired on this slot's fence, so changing
+    // cascade count never waits for the queue or rebuilds the distant map.
+    void selectNear(Slot& slot, bool requested) {
+        if (!requested) failedNear = false;
+        if (requested && !nearActive && !failedNear) failedNear = !reserveNear();
+        nearActive = requested && !failedNear;
+        if (slot.nearBound != nearActive) {
+            const VkDescriptorImageInfo imageInfo{sampler, slot.depth[nearActive ? 1 : 0].view,
+                                                   VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = slot.descriptor;
+            write.dstBinding = 2;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &imageInfo;
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            slot.nearBound = nearActive;
+        }
+        if (!nearActive && slot.depth[1].image) destroyDepth(slot.depth[1]);
+    }
+
     bool createMaps(std::uint32_t size) {
         const auto count = static_cast<std::uint32_t>(slots.size());
         const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, count},
-                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count}};
+                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2U}};
         VkDescriptorPoolCreateInfo poolInfo{};
         poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         poolInfo.maxSets = count;
@@ -313,46 +405,7 @@ struct VulkanDirectionalShadowMap::Impl final {
             return false;
         }
         for (auto& slot : slots) {
-            VkImageCreateInfo image{};
-            image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-            image.imageType = VK_IMAGE_TYPE_2D;
-            image.format = format;
-            image.extent = {size, size, 1};
-            image.mipLevels = 1;
-            image.arrayLayers = 1;
-            image.samples = VK_SAMPLE_COUNT_1_BIT;
-            image.tiling = VK_IMAGE_TILING_OPTIMAL;
-            image.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-            image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            if (vkCreateImage(device, &image, nullptr, &slot.image) != VK_SUCCESS) {
-                return false;
-            }
-            VkMemoryRequirements imageRequirements{};
-            vkGetImageMemoryRequirements(device, slot.image, &imageRequirements);
-            if (!allocate(imageRequirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, slot.imageMemory) ||
-                vkBindImageMemory(device, slot.image, slot.imageMemory, 0) != VK_SUCCESS) {
-                return false;
-            }
-            VkImageViewCreateInfo view{};
-            view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            view.image = slot.image;
-            view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            view.format = format;
-            view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-            if (vkCreateImageView(device, &view, nullptr, &slot.view) != VK_SUCCESS) {
-                return false;
-            }
-            VkFramebufferCreateInfo framebuffer{};
-            framebuffer.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-            framebuffer.renderPass = pass;
-            framebuffer.attachmentCount = 1;
-            framebuffer.pAttachments = &slot.view;
-            framebuffer.width = size;
-            framebuffer.height = size;
-            framebuffer.layers = 1;
-            if (vkCreateFramebuffer(device, &framebuffer, nullptr, &slot.framebuffer) != VK_SUCCESS) {
-                return false;
-            }
+            if (!createDepth(slot.depth[0], size)) return false;
             VkBufferCreateInfo buffer{};
             buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
             buffer.size = uniformStride * 2;
@@ -379,8 +432,9 @@ struct VulkanDirectionalShadowMap::Impl final {
                 return false;
             }
             const VkDescriptorBufferInfo bufferInfo{slot.uniforms, 0, sizeof(detail::DirectionalShadowUniforms)};
-            const VkDescriptorImageInfo imageInfo{sampler, slot.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-            std::array<VkWriteDescriptorSet, 2> writes{};
+            const VkDescriptorImageInfo imageInfo{sampler, slot.depth[0].view,
+                                                   VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            std::array<VkWriteDescriptorSet, 3> writes{};
             writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[0].dstSet = slot.descriptor;
             writes[0].dstBinding = 0;
@@ -393,6 +447,8 @@ struct VulkanDirectionalShadowMap::Impl final {
             writes[1].descriptorCount = 1;
             writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             writes[1].pImageInfo = &imageInfo;
+            writes[2] = writes[1]; // Single-map receivers always have two valid descriptors.
+            writes[2].dstBinding = 2;
             vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
         resolution = size;
@@ -403,7 +459,8 @@ struct VulkanDirectionalShadowMap::Impl final {
 VulkanDirectionalShadowMap::VulkanDirectionalShadowMap() : impl_(std::make_unique<Impl>()) {}
 VulkanDirectionalShadowMap::~VulkanDirectionalShadowMap() = default;
 
-bool VulkanDirectionalShadowMap::create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots) {
+bool VulkanDirectionalShadowMap::create(VkPhysicalDevice physical, VkDevice device, std::uint32_t slots, bool computeReceiver) {
+    impl_->computeReceiver = computeReceiver;
     impl_->physical = physical;
     impl_->device = device;
     impl_->slots.resize(slots);
@@ -450,12 +507,14 @@ void VulkanDirectionalShadowMap::shutdown() {
 
 bool VulkanDirectionalShadowMap::prepare(std::uint32_t slot, const RenderFrameInfo& frame, VkExtent2D extent) {
     const auto& settings = frame.directionalShadows;
-    if (!settings.enabled || !frame.camera3D.enabled || impl_->device == VK_NULL_HANDLE ||
-        slot >= impl_->slots.size()) {
+    if (impl_->device == VK_NULL_HANDLE || slot >= impl_->slots.size()) return false;
+    if (!settings.enabled) {
+        impl_->selectNear(impl_->slots[slot], false);
         return false;
     }
+    if (!frame.camera3D.enabled) return false;
     const auto light = detail::directionalShadowCamera(frame.camera3D.position, frame.lighting.sunDirection,
-                                                       settings.distance, settings.resolution);
+                                                       settings.distance, settings.resolution, settings.stableFiltering);
     if (!detail::validDirectionalShadowSettings(settings.resolution, settings.distance, settings.depthBias,
                                                 settings.normalBias) ||
         !light || !detail::validShadowReceiverCamera(frame.camera3D)) {
@@ -505,10 +564,19 @@ bool VulkanDirectionalShadowMap::prepare(std::uint32_t slot, const RenderFrameIn
         }
         impl_->failedResolution = 0;
     }
-    impl_->light = *light;
+    impl_->lights[0] = *light;
+    const auto nearLight = settings.cascades == 2
+        ? detail::nearShadowCamera(*light, frame.camera3D.position, settings.resolution)
+        : std::nullopt;
+    impl_->selectNear(impl_->slots[slot], nearLight.has_value());
     auto constants = detail::directionalShadowUniforms(*light, frame.camera3D, extent.width, extent.height,
                                                        settings.depthBias, settings.normalBias, true,
                                                        frame.sky.sunAngularRadiusDegrees);
+    if (impl_->nearActive) {
+        impl_->lights[1] = *nearLight;
+        detail::setNearShadow(constants, *light, *nearLight);
+    }
+    if (impl_->computeReceiver) constants.cameraDown[3] = detail::shadowWindCycle(frame.sky);
     auto* mapped = static_cast<std::byte*>(impl_->slots[slot].mapped);
     std::memcpy(mapped, &constants, sizeof(constants));
     constants.parameters[3] = 0;
@@ -517,17 +585,26 @@ bool VulkanDirectionalShadowMap::prepare(std::uint32_t slot, const RenderFrameIn
 }
 
 VkDescriptorSetLayout VulkanDirectionalShadowMap::receiverLayout() const { return impl_->receiverLayout; }
-const detail::DirectionalShadowCamera& VulkanDirectionalShadowMap::lightCamera() const { return impl_->light; }
+const detail::DirectionalShadowCamera& VulkanDirectionalShadowMap::lightCamera(std::uint32_t cascade) const {
+    return impl_->lights[cascade];
+}
 std::uint32_t VulkanDirectionalShadowMap::resolution() const { return impl_->resolution; }
+std::uint32_t VulkanDirectionalShadowMap::cascadeCount() const { return impl_->nearActive ? 2U : 1U; }
+std::uint64_t VulkanDirectionalShadowMap::depthBytes() const {
+    std::uint64_t bytes = 0;
+    for (const auto& slot : impl_->slots)
+        for (const auto& target : slot.depth) bytes += target.bytes;
+    return bytes;
+}
 
-void VulkanDirectionalShadowMap::begin(VkCommandBuffer command, std::uint32_t slot) {
+void VulkanDirectionalShadowMap::begin(VkCommandBuffer command, std::uint32_t slot, std::uint32_t cascade) {
     impl_->casterBindings.reset();
     const VkClearValue clear{.depthStencil = {1.0F, 0}};
     const VkExtent2D extent{impl_->resolution, impl_->resolution};
     VkRenderPassBeginInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     info.renderPass = impl_->pass;
-    info.framebuffer = impl_->slots[slot].framebuffer;
+    info.framebuffer = impl_->slots[slot].depth[cascade].framebuffer;
     info.renderArea = {{0, 0}, extent};
     info.clearValueCount = 1;
     info.pClearValues = &clear;
@@ -536,6 +613,10 @@ void VulkanDirectionalShadowMap::begin(VkCommandBuffer command, std::uint32_t sl
     const VkRect2D scissor{{0, 0}, extent};
     vkCmdSetViewport(command, 0, 1, &viewport);
     vkCmdSetScissor(command, 0, 1, &scissor);
+    // Both cascades and every caster pipeline share this state. Receiver
+    // plane correction already predicts the slope across the filter taps.
+    if (impl_->lights[cascade].stableFiltering) vkCmdSetDepthBias(command, 0.75F, 0.0F, 0.30F);
+    else vkCmdSetDepthBias(command, 1.25F, 0.0F, 0.65F);
 }
 
 void VulkanDirectionalShadowMap::bindMesh(VkCommandBuffer command, const detail::Mat4& lightFromLocal, VkBuffer vertices,
@@ -561,8 +642,9 @@ void VulkanDirectionalShadowMap::bindMeshInstances(VkCommandBuffer command, VkBu
     vkCmdBindIndexBuffer(command, indices, 0, type);
 }
 
-void VulkanDirectionalShadowMap::drawBox(VkCommandBuffer command, const RenderBox3D& box) {
-    const ShadowBoxPush push{impl_->light.viewProjection.value,
+void VulkanDirectionalShadowMap::drawBox(VkCommandBuffer command, const RenderBox3D& box,
+                                         const detail::Mat4& lightFromWorld) {
+    const ShadowBoxPush push{lightFromWorld.value,
                              {box.center.x, box.center.y, box.center.z, 0},
                              {box.halfExtents.x, box.halfExtents.y, box.halfExtents.z, 0}};
     impl_->bindCasterPipeline(command, impl_->boxPipeline);
@@ -573,6 +655,13 @@ void VulkanDirectionalShadowMap::drawBox(VkCommandBuffer command, const RenderBo
 void VulkanDirectionalShadowMap::end(VkCommandBuffer command) {
     vkCmdEndRenderPass(command);
     impl_->casterBindings.reset();
+}
+
+void VulkanDirectionalShadowMap::bindHistory(VkCommandBuffer command, VkPipelineLayout layout, std::uint32_t slot) const {
+    // Set 1 of the optional compute pipeline reuses this frame slot's receiver.
+    constexpr std::uint32_t offset = 0;
+    vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 1, 1, &impl_->slots[slot].descriptor, 1,
+                            &offset);
 }
 
 void VulkanDirectionalShadowMap::bindReceiver(VkCommandBuffer command, VkPipelineLayout layout, std::uint32_t slot,

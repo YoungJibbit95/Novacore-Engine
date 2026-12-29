@@ -186,7 +186,7 @@ void checkCases() {
     Surface in;
     for (int k=0; k<8; ++k) {
         material_frame.position_radius[k]=vec4(.1f*k,0,1,2);
-        material_frame.point_radiance[k]=vec4(.1f,.3f,.6f,1);
+        material_frame.point_radiance[k]=vec4(.1f,.3f,.6f,0); // spherical control
     }
     for (int n : {0,1,8}) {
         material_frame.parameters.w=float(n);
@@ -297,7 +297,8 @@ void checkSweep() {
         material_frame.parameters.w=float(lights);
         for (int k=0; k<lights; ++k) {
             material_frame.position_radius[k]=vec4(v_world_position+direction()*unit()*8.f,unit()*10.f);
-            material_frame.point_radiance[k]=vec4(color()*10.f,1);
+            constexpr float profiles[]{0.f, -1.f, .18f, float(0xfe7f7f), 1.f};
+            material_frame.point_radiance[k]=vec4(color()*10.f,profiles[(i+k)%5]);
         }
         auto p=compare(in);
         compare(in,false);

@@ -50,7 +50,7 @@ MovementImpact MeshReplacement::movementImpact(const assets::AssetManifest& cata
     return impact;
 }
 
-bool MeshReplacement::prepare(EditorSession& editor,const std::string& target) {
+bool MeshReplacement::prepare(EditorSession& editor,const std::string& target,std::string_view onlySource) {
     *this={};
     if (editing(editor)) {
         editor.status="Finish editing or cancel placement before replacing meshes";
@@ -64,7 +64,8 @@ bool MeshReplacement::prepare(EditorSession& editor,const std::string& target) {
     for (std::size_t i=0;i<candidate.objects.size();++i) {
         auto& object=candidate.objects[i];
         auto* mesh=std::get_if<world::WorldMeshInstance>(&object.data);
-        if (!mesh || !editor.selectionRank(object.id) || mesh->assetId==target) continue;
+        if (!mesh || !editor.selectionRank(object.id) || mesh->assetId==target ||
+            (!onlySource.empty() && mesh->assetId!=onlySource)) continue;
         // The name, persistent ID, TRS, collision setting and per-instance
         // texture override all belong to the instance, not to the catalog row.
         mesh->assetId=target;

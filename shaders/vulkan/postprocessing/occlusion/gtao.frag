@@ -16,7 +16,7 @@ layout(push_constant) uniform Settings {
 const float radius = 0.95;
 
 // Keep the current pipeline as the control until the matched Vulkan run.
-// Both variants use the same depth image, push constants and tap budget.
+// 0 = shipping control, 1 = edge contacts, 2 = same contacts with depth reuse.
 #ifndef NOVACORE_GTAO_EDGE_CONTACTS
 #define NOVACORE_GTAO_EDGE_CONTACTS 0
 #endif
@@ -39,6 +39,9 @@ struct Receiver {
     float reach;
 #if NOVACORE_GTAO_EDGE_CONTACTS
     float depthStepScale;
+#endif
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+    vec3 ringRadii;
 #endif
 };
 
@@ -106,13 +109,49 @@ float resolveContacts(Receiver surface, vec4 upperLeft, vec4 lowerRight, float o
 }
 #endif
 
+// Keep the outer reach and move the middle tap closer to small creases.
+// Share the initializer while leaving the control's local array intact.
+#define NOVACORE_GTAO_TAPS float[3](0.055, 0.28, 0.85)
+
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+// Opposite directions have identical absolute offsets, even at ties.
+struct SlicePlan {
+    int first;
+    int cached;
+    float openDepth;
+};
+
+SlicePlan planSlice(Receiver surface, vec2 dir, float center) {
+    SlicePlan plan;
+    float major = max(abs(dir.x), abs(dir.y));
+    plan.first = major * surface.ringRadii.y < 1.5 ? 1 : 0;
+    // At unit major offset the minor offset is zero on X and one on
+    // either diagonal. When first == 1 it addresses the very same texel.
+    // The (-X,+Y) diagonal is absent from both gathers.
+    plan.cached = dir.x > 0.0 && major * surface.ringRadii.x < 1.5 ? plan.first : -1;
+    // The horizontal slice stays on one row even on pitched ground.
+    // Diagonal rounding can change the slope, so require both zeros.
+    bool level = surface.normal.x == 0.0 && (dir.y == 0.0 || surface.normal.y == 0.0);
+    plan.openDepth = level ? center : 1.0;
+    return plan;
+}
+#endif
+
 // Horizon search. Return the horizon cosine and the short-range contact.
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+vec2 horizon(Receiver surface, vec2 dir, float openCos, SlicePlan plan, float neighbor) {
+#else
 vec2 horizon(Receiver surface, vec2 dir, float openCos) {
+#endif
     float peak = 0.0;
     float supported = 0.0;
     float contact = 0.0;
-    // Keep the outer reach and move the middle tap closer to small creases.
-    const float taps[3] = float[3](0.055, 0.28, 0.85);
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+    int first = plan.first;
+    float detached = 0.0;
+    vec2 rounding = 0.5 * sign(dir);
+#else
+    const float taps[3] = NOVACORE_GTAO_TAPS;
 #if NOVACORE_GTAO_EDGE_CONTACTS
     int first = 0;
     float detached = 0.0;
@@ -123,14 +162,27 @@ vec2 horizon(Receiver surface, vec2 dir, float openCos) {
 #else
     const int first = 0;
 #endif
+#endif
     for (int j = first; j < 3; ++j) {
         // Integer conversion truncates toward zero. Resolve half-pixel
         // ties outward on both sides, including the shortest diagonal tap.
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+        ivec2 offset = ivec2(dir * surface.ringRadii[j] + rounding);
+#else
         ivec2 offset = ivec2(dir * max(1.0, surface.reach * taps[j]) + 0.5 * sign(dir));
+#endif
         ivec2 q = surface.pixel + offset;
         if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, surface.extent))) break;
 #if NOVACORE_GTAO_EDGE_CONTACTS
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+        float raw = neighbor;
+        if (j != plan.cached) raw = texelFetch(worldDepth, q, 0).r;
+        // Equal depths imply zero height when the normal has no
+        // component along any axis touched by this slice.
+        if (raw == plan.openDepth) continue;
+#else
         float raw = texelFetch(worldDepth, q, 0).r;
+#endif
         float z = viewDepth(raw);
 #else
         float z = viewDepth(texelFetch(worldDepth, q, 0).r);
@@ -193,13 +245,23 @@ float integrateSlice(vec2 projected, vec2 horizonCos) {
         + projected.y * (halfSin2h.x - halfSin2h.y + 2.0 * n + h.y - h.x));
 }
 
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+float sliceOcclusion(Receiver surface, vec2 dir, vec2 neighbors, float center) {
+#else
 float sliceOcclusion(Receiver surface, vec2 dir) {
+#endif
     vec3 axis = vec3(dir, 0.0);
     vec3 tangent = normalize(axis - surface.eye * dot(surface.eye, axis));
     vec2 projected = vec2(max(dot(surface.normal, surface.eye), 0.0001), dot(surface.normal, tangent));
     float sine = projected.y / length(projected);
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+    SlicePlan plan = planSlice(surface, dir, center);
+    vec2 a = horizon(surface, dir, -sine, plan, neighbors.x);
+    vec2 b = horizon(surface, -dir, sine, plan, neighbors.y);
+#else
     vec2 a = horizon(surface, dir, -sine);
     vec2 b = horizon(surface, -dir, sine);
+#endif
 #if NOVACORE_GTAO_EDGE_CONTACTS
     // The integral is exactly zero for two open half slices. Avoid two
     // acos and an atan on open ground, retaining the contact term below.
@@ -234,9 +296,27 @@ void main() {
     surface.depthStepScale = rawDepthStep * surface.z * (1.0 / settings.nearPlane - 1.0 / settings.farPlane)
                            * -dot(surface.normal, surface.ray);
 #endif
+#if NOVACORE_GTAO_EDGE_CONTACTS == 2
+    // Scale and clamp three times per receiver, not once per horizon tap.
+    const float taps[3] = NOVACORE_GTAO_TAPS;
+    surface.ringRadii.x = max(1.0, surface.reach * taps[0]);
+    surface.ringRadii.y = max(1.0, surface.reach * taps[1]);
+    surface.ringRadii.z = max(1.0, surface.reach * taps[2]);
+    // Keep the original accumulation order with one shared search body.
+    // The two gather footprints overlap at the center. In (+,-) order
+    // they contain the X neighbors and the (+X,+Y)/(-X,-Y) pair only.
+    float ao = 0.0;
+    for (int slice = 0; slice < 3; ++slice) {
+        vec2 dir = slice == 0 ? vec2(1.0, 0.0) : vec2(slice == 1 ? 0.5 : -0.5, 0.8660254);
+        vec2 neighbors = slice == 0 ? vec2(lowerRight.z, upperLeft.x)
+                       : vec2(lowerRight.y, upperLeft.w);
+        ao += sliceOcclusion(surface, dir, neighbors, upperLeft.y);
+    }
+#else
     float ao = sliceOcclusion(surface, vec2(1.0, 0.0))
              + sliceOcclusion(surface, vec2(0.5, 0.8660254))
              + sliceOcclusion(surface, vec2(-0.5, 0.8660254));
+#endif
     float fade = (1.0 - smoothstep(24.0, 44.0, surface.z)) * smoothstep(3.0, 8.0, surface.reach);
 #if NOVACORE_GTAO_EDGE_CONTACTS
     float occlusion = resolveContacts(surface, upperLeft, lowerRight, ao / 3.0);
@@ -248,3 +328,4 @@ void main() {
     if (settings.encoded > 0.5) visibility = pow(visibility, 1.0 / 2.2);
     factor = vec4(vec3(visibility), 1.0);
 }
+#undef NOVACORE_GTAO_TAPS

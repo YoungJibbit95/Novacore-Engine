@@ -2,6 +2,19 @@
 #include "document/EditorSession.hpp"
 #include "project/PlaytestLaunch.hpp"
 #include "tests/ProjectMapContracts.hpp"
+#include "tests/PlaytestContracts.hpp"
+#include "tests/ArrangeContracts.hpp"
+#include "tests/KitLibraryContracts.hpp"
+#include "tests/KitPlacementContracts.hpp"
+#include "tests/PaletteLibraryContracts.hpp"
+#include "tests/AssemblyContracts.hpp"
+#include "tests/WorldCostContracts.hpp"
+#include "tests/CostSelectionContracts.hpp"
+#include "tests/BodyOperationsContracts.hpp"
+#include "tests/BodyKitContracts.hpp"
+#include "tests/WalkProbeContracts.hpp"
+#include "tests/WalkLibraryContracts.hpp"
+#include "tests/CollisionContracts.hpp"
 #include "ui/EditorPanels.hpp"
 #include "viewport/EditorCamera.hpp"
 #include "viewport/EditorViewport.hpp"
@@ -272,6 +285,19 @@ int selfTest() {
         std::filesystem::path p;
         ~Cleanup(){ std::error_code ignored; std::filesystem::remove_all(p,ignored); }
     } cleanup{temp};
+    if (const auto failure=playtestContracts(temp)) return failure;
+    if (const auto failure=arrangeContracts()) return failure;
+    if (const auto failure=kitLibraryContracts(temp)) return failure;
+    if (const auto failure=kitPlacementContracts(temp)) return failure;
+    if (const auto failure=paletteLibraryContracts(temp)) return failure;
+    if (const auto failure=assemblyContracts(temp)) return failure;
+    if (const auto failure=worldCostContracts()) return failure;
+    if (const auto failure=costSelectionContracts()) return failure;
+    if (const auto failure=bodyOperationsContracts()) return failure;
+    if (const auto failure=bodyKitContracts(temp)) return failure;
+    if (const auto failure=walkLibraryContracts(temp)) return failure;
+    if (const auto failure=walkProbeContracts()) return failure;
+    if (const auto failure=collisionContracts()) return failure;
     if (!projectMapContracts(temp)) return 541;
     if (const int failure=selectionContracts(temp)) return failure;
     if (const int failure=partitionContracts(temp)) return failure;

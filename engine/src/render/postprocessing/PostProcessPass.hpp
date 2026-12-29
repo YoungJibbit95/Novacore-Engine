@@ -20,7 +20,7 @@ public:
                  bool readable, std::uint32_t slots, const RenderFrameInfo&);
     // Enter with world pass active. Leave one pass active for sharp HUD and UI.
     void record(VkCommandBuffer, std::uint32_t slot, VkImage scene, VkRenderPass hudPass,
-                VkRenderPassBeginInfo&, const RenderFrameInfo&);
+                VkRenderPassBeginInfo&, const RenderFrameInfo&, bool nativeResolved, bool rawVisibility = false);
     void destroy(VkDevice);
     [[nodiscard]] bool backdropBlurActive() const { return lastBlur_; }
     [[nodiscard]] bool fxaaActive() const { return lastFxaa_; }

@@ -31,12 +31,14 @@ public:
     void suspend(platform::Window& window,EditorSession& editor,const render::RenderCamera3D& camera);
     [[nodiscard]] bool navigating() const { return captured_; }
     [[nodiscard]] bool helpVisible() const { return help_; }
+    [[nodiscard]] bool groupCopyRequested() const { return groupCopyRequested_; }
     void setHelpVisible(bool visible) { help_=visible; }
 private:
     void release(platform::Window& window,const render::RenderCamera3D& camera);
     const EditorKeymap& bindings_;
     InputRouting routing_;
     CameraMemory views_;
+    bool groupCopyRequested_=false;
     bool rememberFlight_=false;
     bool captured_=false,help_=false;
 };

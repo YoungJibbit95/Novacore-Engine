@@ -106,6 +106,7 @@ void testInverseTransposeInstanceNormals() {
 void testMeshTransformEquivalence() {
     using namespace novacore::render::detail;
     using namespace mesh_draw;
+    MeshYawCache<2> headings;
     RenderMesh3D mesh{};
     mesh.position = {-0.0F, 3.125F, -71.5F};
     for (auto size : {Vec3{1, 1, 1}, Vec3{-2, 3, 0.125F}, Vec3{1.25F, -7, -0.003F},
@@ -123,6 +124,8 @@ void testMeshTransformEquivalence() {
                     using Bits = std::array<std::uint32_t, 16>;
                     expect(std::bit_cast<Bits>(actual.value) == std::bit_cast<Bits>(reference.value),
                            "model transform matches full matrix multiplication bit for bit");
+                    expect(std::bit_cast<Bits>(modelMatrixForMesh(mesh, &headings).value) ==
+                           std::bit_cast<Bits>(reference.value), "cached model retains full TRS bits");
                 }
             }
         }
@@ -134,6 +137,62 @@ void testMeshTransformEquivalence() {
     mesh.scale.x = 1;
     mesh.rollDegrees = std::numeric_limits<float>::quiet_NaN();
     expect(!meshInverseScale(mesh) && !meshNormalTransform(mesh), "both passes reject nonfinite rotations");
+}
+
+void testRepeatedHeadings() {
+    using namespace novacore::render::detail;
+    using namespace mesh_draw;
+    // Prove the number of computations independently of clock timings. A
+    // second recording must start cold even on the same thread.
+    for (int recording = 0; recording < 2; ++recording) {
+        MeshYawCache<2> probe;
+        int evaluations = 0;
+        const auto read = [&](float angle) {
+            return probe.resolve(angle, [&] {
+                ++evaluations;
+                return std::array{angle, -angle};
+            });
+        };
+        for (int repeat = 0; repeat < 5; ++repeat) {
+            for (int i = 1; i < 360; ++i) {
+                const float angle = static_cast<float>(i);
+                expect(read(angle) == std::array{angle, -angle}, "unique heading cache entry");
+            }
+        }
+        expect(evaluations == 359, "five passes over 359 headings evaluate each rotation once");
+        for (const auto angle : {0.0F, -0.0F, -19.0F, 360.0F, 37.25F, std::nextafter(37.0F, 38.0F),
+                                 std::numeric_limits<float>::max(), std::numeric_limits<float>::infinity(),
+                                 std::numeric_limits<float>::quiet_NaN()}) {
+            const auto before = evaluations;
+            (void)read(angle);
+            (void)read(angle);
+            expect(evaluations == before + 2, "non-key angles never alias an integer heading");
+        }
+    }
+
+    MeshYawCache<2> headings;
+    MeshYawCache<4> rotations;
+    using MatrixBits = std::array<std::uint32_t, 16>;
+    using QuaternionBits = std::array<std::uint32_t, 4>;
+    for (int i = 1; i < 360; ++i) {
+        RenderMesh3D mesh{};
+        mesh.yawDegrees = static_cast<float>(i);
+        for (int variant = 0; variant < 5; ++variant) {
+            mesh.scale = variant == 0 ? Vec3{1.14F, 1.14F, 1.14F} : Vec3{-0.7167F, 1.3662F, 0.9009F};
+            mesh.position = variant == 0 ? Vec3{-71.83F, 0, -17.55F} : Vec3{-140.0606F, 0, -57.20477F};
+            mesh.pitchDegrees = variant == 1 ? 17.0F : 0.0F;
+            mesh.rollDegrees = variant == 2 ? -0.0F : 0.0F;
+            if (variant == 3) mesh.yawDegrees += 0.25F;
+            if (variant == 4) mesh.yawDegrees = static_cast<float>(i);
+            const auto expected = meshNormalTransform(mesh).value();
+            const auto actual = drawNormalTransform(mesh, meshInverseScale(mesh).value(), rotations);
+            expect(std::bit_cast<QuaternionBits>(actual.rotation) == std::bit_cast<QuaternionBits>(expected.rotation) &&
+                   actual.inverseScale == expected.inverseScale, "cached quaternion excludes tilt and instance scale");
+            expect(std::bit_cast<MatrixBits>(modelMatrixForMesh(mesh, &headings).value) ==
+                   std::bit_cast<MatrixBits>(modelMatrixForMesh(mesh).value),
+                   "model cache does not retain scale, tilt or translation");
+        }
+    }
 }
 
 void testRotationLightingAndBakedVertices() {
@@ -286,6 +345,30 @@ void testPlanarReflection() {
     const auto mirror = planar::reflectView(detail::cameraViewProjection(camera, 1921, 1081), h);
     const auto reflected = detail::cameraFrustum(mirror);
     RenderMesh3D solid;
+    {
+        RenderGrassMotion motion{};
+        motion.wind = {.175F, .082F};
+        detail::CameraBounds tuft{{-114.F, .18F, -42.F}, {.14F, .17F, .13F}, true};
+        // Find the first rejected position and push another 3 cm outside.
+        for (int i=0; i<2000 && reflected.classify(tuft)!=detail::FrustumRelation::Outside; ++i)
+            tuft.center.x += .01F;
+        tuft.center.x += .03F;
+        auto rain = receiver;
+        rain.lake = false;
+        planar::Candidates batch;
+        auto consider = [&](bool grass, const RenderGrassMotion& input) {
+            batch.consider(solid, planar::grassCaptureBounds(tuft, camera.position, grass, input),
+                           reflected, camera.position, rain);
+        };
+        consider(false,motion);
+        consider(true,{});
+        expect(batch.count == 0, "still tuft and adjacent paving stay outside the reflection");
+        consider(true,motion);
+        expect(batch.count == 1, "wind reaches a tuft just beyond the reflection frustum");
+        tuft.center.z += 50.F;
+        expect(planar::grassCaptureBounds(tuft,camera.position,true,motion).extent.x == tuft.extent.x,
+               "no extra reflection candidates beyond the wind cutoff");
+    }
     visible.consider(solid, {{-114, -3, -29}, {1, 1, 1}, true}, reflected, camera.position, receiver);
     visible.consider(lake, pond, reflected, camera.position, receiver);
     expect(visible.count == 0, "no submerged geometry or recursion");
@@ -296,6 +379,25 @@ void testPlanarReflection() {
     visible.prioritize();
     expect(visible.count == planar::maxDraws && visible.items.front().order == 6173 &&
            visible.items.back().order == 6174 - planar::maxDraws, "bounded stable selection retains largest projections");
+
+    // The thin glass fixture normally loses to the larger scenery. Only
+    // a selected, exposed source on this mesh should promote it.
+    RenderMesh3D pole;
+    const detail::CameraBounds lamp{{-114, 1.525F, -29}, {.453F, 1.525F, .21F}, true};
+    novacore::render::RenderWorldLighting lights;
+    lights.pointLightCount = 1;
+    lights.pointLights[0] = {{-114, 2.57F, -29}, 9.F, {1, .53F, .19F}, 16.F, true, .18F};
+    for (int mode = 0; mode < 3; ++mode) {
+        planar::Candidates batch;
+        for (unsigned j = 0; j < planar::maxDraws; ++j)
+            batch.consider(solid, {{-114, 2, -29}, {2, 1, 2}, true}, reflected, camera.position, receiver);
+        lights.pointLights[0].position.x = mode == 1 ? -112.F : -114.F;
+        lights.pointLights[0].emitterHalfHeight = mode == 0 ? 0.F : .18F;
+        batch.consider(pole, lamp, reflected, camera.position, receiver, 7128, &lights);
+        batch.prioritize();
+        expect(batch.count == planar::maxDraws && (batch.items[0].mesh == &pole) == (mode == 2),
+               "only the visible fixture is prioritised in a full mirror queue");
+    }
 
     for (int i = 0; i < 120; ++i) {
         camera.position.x += .03F;
@@ -367,6 +469,7 @@ void testMeshDrawConstants() {
     constexpr float nan = std::numeric_limits<float>::quiet_NaN();
     constexpr float inf = std::numeric_limits<float>::infinity();
     RenderMesh3D mesh{};
+    mesh_draw::MeshYawCache<4> rotations;
     for (float angle : {0.0F, -0.0F, 13.0F, inf, nan}) {
         for (float scale : {-2.0F, 0.0F, 1.0F, std::numeric_limits<float>::denorm_min(), inf, nan}) {
             mesh.scale = {scale, 0.5F, 3.0F};
@@ -375,11 +478,12 @@ void testMeshDrawConstants() {
                 mesh.pitchDegrees = axis == 1 ? angle : 0.0F;
                 mesh.rollDegrees = axis == 2 ? angle : 0.0F;
                 const auto ref = meshNormalTransform(mesh);
-                const auto got = mesh_draw::drawNormalTransform(mesh);
-                expect(ref.has_value() == got.has_value(), "normal fast path retains transform admission");
-                if (ref && got) {
-                    expect(std::memcmp(ref->rotation.data(), got->rotation.data(), sizeof(ref->rotation)) == 0 &&
-                           ref->inverseScale == got->inverseScale, "normal fast path preserves quaternion bits and scale");
+                const auto inverseScale = meshInverseScale(mesh);
+                expect(ref.has_value() == inverseScale.has_value(), "normal fast path retains transform admission");
+                if (ref && inverseScale) {
+                    const auto got = mesh_draw::drawNormalTransform(mesh, *inverseScale, rotations);
+                    expect(std::memcmp(ref->rotation.data(), got.rotation.data(), sizeof(ref->rotation)) == 0 &&
+                           ref->inverseScale == got.inverseScale, "normal fast path preserves quaternion bits and scale");
                 }
             }
         }
@@ -492,6 +596,7 @@ void testBoundedPushPacking() {
 int main() {
     testInverseTransposeInstanceNormals();
     testMeshTransformEquivalence();
+    testRepeatedHeadings();
     testRotationLightingAndBakedVertices();
     testBoundedPushPacking();
     testMeshLayerLighting();

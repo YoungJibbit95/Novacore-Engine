@@ -20,10 +20,19 @@ layout(set = 1, binding = 0, std140) uniform MaterialFrame {
     vec4 sky_zenith;
     vec4 sky_horizon;
     vec4 sky_ground;
+    vec4 terrain_paths[8];
+    vec4 terrain_bank;
+    vec4 terrain_info;
+    vec4 grass_wind;
+    vec4 grass_bounds;
+    vec4 grass_clip[3];
+    vec4 grass_feet[8];
+    vec4 grass_trail[8];
 } material_frame;
 
 #define NOVACORE_DAYLIGHT_FRAME 1
 bool dynamicDaylight() { return material_frame.inspection.z != 0u; }
+bool enhancedMaterialLighting() { return (material_frame.inspection.w & 32u) != 0u; }
 
 vec3 materialWorldPosition(vec4 camera_clip) {
     camera_clip.xy -= 2.0 * vec2(material_frame.right.w, material_frame.down.w) * camera_clip.w;

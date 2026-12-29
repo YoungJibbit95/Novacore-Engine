@@ -1,6 +1,13 @@
 #include "ui/studio/StudioUi.hpp"
 #include "ui/studio/StudioAgent.hpp"
+#include "ui/studio/StudioArrange.hpp"
+#include "ui/studio/StudioAssembly.hpp"
+#include "ui/studio/StudioCostController.hpp"
+#include "ui/studio/StudioBodyLinks.hpp"
+#include "ui/studio/StudioRoutes.hpp"
+#include "ui/studio/StudioInspection.hpp"
 #include "ui/studio/StudioAssetBrowser.hpp"
+#include "ui/studio/StudioPlaytest.hpp"
 #include "ui/studio/StudioChrome.hpp"
 #include "assets/AssetBrowser.hpp"
 #include "assets/AssetPreview.hpp"
@@ -33,6 +40,13 @@ struct StudioUi::Impl {
     std::unique_ptr<StudioEventQueue> events;
     std::shared_ptr<const render::UiTexture> font;
     StudioPanelState panels;
+    StudioArrange arrange;
+    StudioAssembly assembly;
+    cost::StudioCostController costs;
+    StudioBodyLinks links;
+    route::StudioRoutes routes;
+    StudioInspection inspection;
+    StudioPlaytest playtest;
     WorkspaceState workspace;
     CharacterWorkspaceState characterState,handState;
     DiagnosticsWorkspaceState diagnostics;
@@ -88,6 +102,22 @@ bool StudioUi::initialize(platform::Window& window,const std::filesystem::path& 
     if (!p.events->installed()) { error="Studio input observer initialization failed"; return false; }
     return true;
 }
+void StudioUi::requestGroupCopy() {
+    impl_->panels.arrangeRequested=true;
+}
+
+void StudioUi::submittedWorld(const StudioFrame& frame,const render::RenderCamera3D& camera,
+                              unsigned width,unsigned height,bool previewDrawn) {
+    auto& a=impl_->arrange;
+    a.shownCamera=camera;
+    a.shownRegion=frame.viewportPixels;
+    a.shownWidth=width;
+    a.shownHeight=height;
+    a.shown=previewDrawn?frame.arrangement:nullptr;
+    impl_->costs.submitted=previewDrawn?frame.costPreview:0;
+    impl_->inspection.submitted=previewDrawn?frame.surfacePreview:0;
+}
+
 void StudioUi::discardInput() {
     auto& p=*impl_;
     if (!p.context) return;
@@ -99,6 +129,10 @@ void StudioUi::discardInput() {
     (void)p.events->drain(false);
     io.ClearEventsQueue(); io.ClearInputKeys(); io.ClearInputMouse();
     p.accepting=false;
+    p.arrange.shown.reset();
+    p.arrange.shownRegion={};
+    p.costs.submitted=0;
+    p.inspection.submitted=0;
     p.discardedPoseInput=true;
     p.poseMouseReady=false;
 }
@@ -112,11 +146,11 @@ void StudioFrame::readKeyboardCapture(bool popup,bool navigating,bool dragging) 
     keyboardNavigation=panelInput&&io.NavVisible;
 }
 
-void navigateStudioAssetPreview(AssetPreview& preview,Rect region) {
+void navigateStudioAssetPreview(AssetPreview& preview,Rect region,bool kitPreview) {
     const auto& io=ImGui::GetIO();
     const auto origin=ImGui::GetMainViewport()->Pos;
     const auto inside=[&](ImVec2 p) { return region.contains(p.x-origin.x,p.y-origin.y); };
-    if (!preview.active() || !inside(io.MousePos) || io.WantCaptureMouse || io.WantTextInput ||
+    if ((!preview.active()&&!kitPreview) || !inside(io.MousePos) || io.WantCaptureMouse || io.WantTextInput ||
         ImGui::IsAnyItemActive() || ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) ||
         ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)) return;
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && inside(io.MouseClickedPos[ImGuiMouseButton_Right])) {
@@ -149,8 +183,9 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     p.panels.help=help;
     p.panels.probes.clear();
     const auto previousWorkspace=p.workspace.active;
-    const bool comparing=resources&&resources->replacement();
-    const bool mapEditing=accept&&!placingDrag&&!(preview&&preview->active())&&!comparing;
+    const bool comparing=resources&&(resources->replacement()||resources->textureTrial());
+    const bool canArrange=accept&&!placingDrag&&!(preview&&preview->active())&&!comparing;
+    const bool mapEditing=canArrange&&!p.arrange.plan&&!p.assembly.plan;
     const bool catalogAction=p.returnToWorld;
     p.returnToWorld=false;
     if (catalogAction) {
@@ -161,11 +196,14 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     // next frame through the regular workspace transition without changing
     // the active map object, multi-selection, camera or undo cursor.
     const bool reveal=std::exchange(p.assets.previewInContent,false);
-    if (reveal && previousWorkspace==Workspace::World && browser && preview && resources &&
+    const bool showKits=std::exchange(p.assets.kits.openRequested,false);
+    if ((reveal||showKits) && previousWorkspace==Workspace::World && browser && preview && resources &&
         !comparing && !e.pendingMesh && !e.wall.active && !e.drag && e.request==FileRequest::None) {
         p.workspace.active=Workspace::Content;
         p.workspace.initialSelection=true;
-        p.assets.revealSelected=true;
+        p.assets.kits.active=showKits;
+        p.assets.palettes.active=false;
+        p.assets.revealSelected=!showKits;
         p.assets.details=true;
     }
     const bool agentRequested=drawStudioHeader(e,keys,p.workspace.active,browser,preview,p.panels,accept&&!placingDrag,mapEditing);
@@ -185,22 +223,40 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     frame.workspaceChanged=previousWorkspace!=frame.workspace||wasFirstPerson!=frame.firstPerson;
     if (frame.workspaceChanged) {
         if (comparing&&!catalogAction) {
+            e.status=resources->textureTrial()?"Surface preview cancelled":"Replacement cancelled";
+            resources->cancelTexture();
             resources->cancelReplacement();
             if (browser) resources->refresh(*browser,e);
-            e.status="Replacement cancelled";
         }
+        p.panels.inspectSurface=false;
+        if (p.arrange.plan) {
+            p.arrange.plan.reset();
+            e.status="Arrangement cancelled on workspace switch";
+        }
+        p.assembly.close();
+        p.costs.close();
+        p.links.open=false;
+        p.routes.open=false;
+        p.panels.arrangeRequested=false;
         p.panels.lastPressedObject.clear();
         character.endJointDrag(true);
         p.poseMouseReady=false;
         if (!catalogAction) e.pendingMesh.reset();
         e.wall.leave(); e.numericRow.reset(); p.panels.help=false;
         if (preview) preview->close();
-        if (frame.workspace==Workspace::Content) p.assets.inspected.clear();
+        if (frame.workspace==Workspace::Content) {
+            p.assets.inspected.clear();
+            p.assets.kits.refresh=true;
+            p.assets.palettes.refresh=true;
+        }
+        if (!catalogAction&&resources) resources->clearKit();
         if (frame.workspace!=Workspace::Character&&frame.workspace!=Workspace::Animation) character.suspend();
         else (void)character.resume();
     }
     const bool toolbarEnabled=accept&&!placingDrag&&!frame.workspaceChanged&&!p.panels.help;
-    drawStudioToolbar(e,frame.workspace,preview,character,p.panels,toolbarEnabled,mapEditing);
+    drawStudioToolbar(e,frame.workspace,preview,character,p.panels,toolbarEnabled,mapEditing,
+                      browser&&resources?&p.assembly.open:nullptr,
+                      browser&&resources?&p.costs.panel.open:nullptr,&p.links.open,&p.routes.open);
     if (frame.workspace==Workspace::World) {
         drawStudioRenderBar(p.panels,renderer.backendFrameStats(),toolbarEnabled);
         p.panels.shading.advance(dt);
@@ -213,15 +269,82 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         drawStudioPanels(e,keys,p.panels,mapEditing&&!frame.workspaceChanged,navigating,browser,resources,&p.assets);
         if (browser&&preview&&resources)
             drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
-                accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged&&!comparing,frame.dragAsset);
-        if (browser&&resources&&!placingDrag&&!(preview&&preview->active()))
+                accept&&!p.panels.help&&!placingDrag&&!frame.workspaceChanged&&!comparing&&!p.arrange.plan&&!p.assembly.plan,frame.dragAsset);
+        if (browser&&resources&&!placingDrag&&!(preview&&preview->active())&&!p.costs.comparing)
             operationClosed=drawMeshOperation(e,*browser,*resources,p.panels,region,
                 accept&&!p.panels.help&&!frame.workspaceChanged);
+        auto& palette=p.assets.palettes;
+        if (const auto next=std::exchange(palette.pending,-1);
+            next>=0&&browser&&resources&&p.arrange.painting&&p.arrange.plan&&p.arrange.plan->current(e)) {
+            // Drop the previous preview before switching. An unavailable
+            // replacement must never leave the old entry armed.
+            p.arrange.plan.reset();
+            if (palettes::select(palette,next,*browser,*resources,e)) {
+                p.arrange.verifyKit=palette.entry()->kit;
+                p.arrange.rebuild(e,resources,true);
+            } else {
+                e.status=palette.entry()?palette.rows[next].error:"Palette entry unavailable";
+                operationClosed=true;
+            }
+        }
+        operationClosed|=p.arrange.draw(e,p.panels,resources,browser?browser->catalogRevision():0,
+            canArrange&&!p.assembly.plan&&!p.panels.help&&!frame.workspaceChanged,frame,
+            catalogAction&&(p.assets.kits.active||palette.active),palette.active?&palette:nullptr);
+        if (browser&&resources&&!p.arrange.plan)
+            operationClosed|=p.assembly.draw(e,p.panels,*browser,*resources,p.arrange,frame,
+                canArrange&&!p.panels.help&&!frame.workspaceChanged);
+        frame.arrangement=p.assembly.plan?p.assembly.plan:p.arrange.plan;
+        if (frame.arrangement||e.projectMapSource||e.pendingMesh||e.wall.active||placingDrag||
+            frame.dragAsset||(preview&&preview->active())||comparing) p.routes.open=false;
+        if (p.routes.open) {
+            operationClosed|=p.routes.draw(e,p.panels,browser,resources,options.projectRoot,frame,
+                toolbarEnabled&&mapEditing&&!operationClosed&&!e.numericRow&&e.request==FileRequest::None);
+        }
+        if (p.links.open) {
+            if (frame.arrangement||e.projectMapSource||e.pendingMesh||e.wall.active||placingDrag||
+                frame.dragAsset||(preview&&preview->active())) p.links.open=false;
+            else operationClosed|=p.links.draw(e,p.panels,toolbarEnabled&&mapEditing&&!operationClosed&&
+                !e.numericRow&&e.request==FileRequest::None);
+        }
+        if (p.panels.inspectSurface) {
+            if (!browser||!resources||e.projectMapSource||e.pendingMesh||frame.arrangement||e.wall.active||
+                placingDrag||frame.dragAsset||(preview&&preview->active())||resources->replacement()) {
+                if (resources) resources->cancelTexture();
+                p.panels.inspectSurface=false;
+            } else {
+                const auto& shown=p.arrange;
+                cost::View view{shown.shownCamera,shown.shownWidth,shown.shownHeight,shown.shownRegion};
+                if (view.width!=native.pixelWidth||view.height!=native.pixelHeight) view={};
+                operationClosed|=p.inspection.draw(e,p.panels,*browser,*resources,view,renderer.backendFrameStats(),frame,
+                    toolbarEnabled&&!operationClosed&&!e.numericRow&&e.request==FileRequest::None,p.costs.panel.open);
+            }
+        }
+        if (p.costs.panel.open&&browser&&resources&&!resources->textureTrial()) {
+            const auto& shown=p.arrange;
+            const cost::View view{shown.shownCamera,shown.shownWidth,shown.shownHeight,shown.shownRegion};
+            const bool valid=view.width==native.pixelWidth&&view.height==native.pixelHeight&&
+                view.region.w>0&&view.region.h>0;
+            if (frame.arrangement||placingDrag||frame.dragAsset||e.pendingMesh||e.wall.active||
+                (preview&&preview->active())) {
+                if (!p.costs.comparing) p.costs.close();
+            } else if (valid) {
+                operationClosed|=p.costs.draw(e,*browser,*resources,view,p.panels,frame,
+                    toolbarEnabled&&!operationClosed&&!e.numericRow&&e.request==FileRequest::None);
+            }
+        }
+        p.playtest.draw(e,p.panels,toolbarEnabled&&mapEditing,
+#ifdef NOVACORE_EDITOR_PLAYTEST_PROFILE
+            browser!=nullptr
+#else
+            false
+#endif
+        );
     } else if (frame.workspace==Workspace::Content) {
         p.panels.help=false;
         if (browser&&preview&&resources) {
             p.returnToWorld=drawStudioAssets(*browser,*preview,*resources,e,p.assets,p.panels,
                 accept&&!placingDrag&&!frame.workspaceChanged,frame.dragAsset,true);
+            frame.kitPreview=(p.assets.kits.active||p.assets.palettes.active)&&resources->kit();
         } else {
             if (ImGui::Begin("Content Browser",nullptr,ImGuiWindowFlags_NoCollapse))
                 ImGui::TextWrapped("Open a project with an asset catalog to browse its content.");
@@ -240,17 +363,26 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
                 const auto* label=preview&&preview->surfaceSample()?"Surface Preview / 1 m cube":
                     preview&&preview->active()&&preview->assetId()==assets.reference.id?"A  /  Reference":
                     preview&&preview->active()&&preview->assetId()==assets.candidate.id?"B  /  Candidate":"Asset Preview";
-                ImGui::TextUnformatted(label);
-                ImGui::TextWrapped("Drag a mesh to open World. Esc cancels.");
-                if (preview&&preview->active()) {
-                    auto id=preview->assetId();
-                    ImGui::TextWrapped("%.*s",static_cast<int>(id.size()),id.data());
-                    ImGui::TextDisabled("RMB orbit  /  Wheel zoom");
-                } else ImGui::TextWrapped("Select a cooked mesh or surface texture for a 3D preview.");
+                if (assets.kits.active||assets.palettes.active) {
+                    ImGui::TextUnformatted(assets.palettes.active?"Palette Preview":"Kit Preview");
+                    if (frame.kitPreview) {
+                        ImGui::TextWrapped("%s",resources->kit()->id.c_str());
+                        ImGui::TextDisabled("RMB orbit  /  Wheel zoom");
+                    } else ImGui::TextWrapped(assets.palettes.active?"Select a palette entry to preview it here.":
+                        "Choose a project kit to preview it here.");
+                } else {
+                    ImGui::TextUnformatted(label);
+                    ImGui::TextWrapped("Drag a mesh to open World. Esc cancels.");
+                    if (preview&&preview->active()) {
+                        auto id=preview->assetId();
+                        ImGui::TextWrapped("%.*s",static_cast<int>(id.size()),id.data());
+                        ImGui::TextDisabled("RMB orbit  /  Wheel zoom");
+                    } else ImGui::TextWrapped("Select a cooked mesh or surface texture for a 3D preview.");
+                }
             }
             ImGui::End();
         }
-        if (preview && accept && !frame.workspaceChanged) navigateStudioAssetPreview(*preview,region);
+        if (preview && accept && !frame.workspaceChanged) navigateStudioAssetPreview(*preview,region,frame.kitPreview);
     } else {
         p.panels.help=false;
         if (frame.workspace==Workspace::Diagnostics) drawDiagnosticsWorkspace(renderer,e,options,browser,p.panels,p.diagnostics);
@@ -273,7 +405,6 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
         ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     frame.pointerBlocked=frame.workspace!=Workspace::World||frame.workspaceChanged||frame.help||popup||io.WantCaptureMouse||ImGui::IsAnyItemHovered();
     frame.readKeyboardCapture(popup,navigating,e.drag.has_value());
-    if (operationClosed) frame.pointerBlocked=frame.keyboardBlocked=true;
     const float sx=native.width?static_cast<float>(native.pixelWidth)/native.width:0;
     const float sy=native.height?static_cast<float>(native.pixelHeight)/native.height:0;
     if (frame.dragAsset || placingDrag) {
@@ -318,6 +449,19 @@ bool StudioUi::build(EditorSession& e,const EditorKeymap& keys,const NativeInput
     const float right=std::clamp((region.x+region.w)*sx,x,static_cast<float>(native.pixelWidth));
     const float bottom=std::clamp((region.y+region.h)*sy,y,static_cast<float>(native.pixelHeight));
     frame.viewportPixels={x,y,right-x,bottom-y};
+    if (p.routes.open&&frame.workspace==Workspace::World) {
+        operationClosed|=p.routes.overlay(e,resources,p.arrange,frame,p.panels,
+            toolbarEnabled&&mapEditing&&!operationClosed&&!popup&&!e.numericRow&&e.request==FileRequest::None&&
+            native.pixelWidth==p.arrange.shownWidth&&native.pixelHeight==p.arrange.shownHeight&&sx>0&&sy>0);
+    } else p.routes.pause();
+    if (frame.arrangement&&canArrange&&!operationClosed&&!frame.help&&!frame.workspaceChanged) {
+        if (p.assembly.plan&&resources) p.assembly.track(e,*resources,p.arrange,native,frame);
+        else operationClosed=p.arrange.track(e,resources,native,frame);
+        frame.arrangement=p.assembly.plan?p.assembly.plan:p.arrange.plan;
+    }
+    if (resources&&!frame.arrangement&&!frame.kitPreview) resources->clearKit();
+    if (operationClosed||frame.arrangement||(resources&&resources->textureTrial()))
+        frame.pointerBlocked=frame.keyboardBlocked=true;
     const bool poseSpace=frame.workspace==Workspace::Character||frame.workspace==Workspace::Animation;
     const auto& viewport=frame.viewportPixels;
     const bool cameraInput=poseSpace&&character.drawable()&&accept&&

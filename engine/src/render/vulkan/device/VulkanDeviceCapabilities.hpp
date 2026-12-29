@@ -4,6 +4,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -29,6 +30,15 @@ struct PhysicalDeviceSelection final {
     std::uint32_t presentFamily = 0;
     std::string name;
     std::string type;
+    bool rayQueries = false;
+};
+
+// Vulkan 1.2 provides SPIR-V 1.4, descriptor indexing and buffer device address
+// in core. Inline queries do not require a separate ray tracing pipeline.
+inline constexpr std::array rayQueryExtensions{
+    VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+    VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+    VK_KHR_RAY_QUERY_EXTENSION_NAME,
 };
 
 [[nodiscard]] bool hasInstanceExtension(std::string_view name);
@@ -36,10 +46,10 @@ struct PhysicalDeviceSelection final {
 [[nodiscard]] std::string rayTracingFeatureSummary(VkPhysicalDevice device);
 [[nodiscard]] SwapchainSupport querySwapchainSupport(VkPhysicalDevice device, VkSurfaceKHR surface);
 
-// Returns the existing highest-scoring eligible device; does not create or own
+// Prefer ray-query support within the same GPU class when requested. Does not own
 // an instance, surface, logical device or queue. Failure leaves backend state untouched.
 [[nodiscard]] std::optional<PhysicalDeviceSelection> selectPhysicalDevice(
-    VkInstance instance, VkSurfaceKHR surface);
+    VkInstance instance, VkSurfaceKHR surface, bool requestRayQueries = false);
 
 } // namespace novacore::render::detail
 

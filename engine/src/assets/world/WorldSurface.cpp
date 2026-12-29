@@ -57,10 +57,35 @@ math::Vec3 projectionNormal(const std::vector<math::Vec3>& positions) {
     return {0,1,0};
 }
 
-} // namespace
+// A bounded stratified estimate in linear light. Reuse the already decoded
+// base image. Normal and ORM layers must never contribute to the bounce.
+math::Vec3 surfaceReflectance(const detail::DecodedImage& image) {
+    static const auto linear = [] {
+        std::array<float, 256> table{};
+        for (unsigned i = 0; i < table.size(); ++i) {
+            const float v = static_cast<float>(i) / 255.F;
+            table[i] = v <= .04045F ? v / 12.92F : std::pow((v + .055F) / 1.055F, 2.4F);
+        }
+        return table;
+    }();
+    const unsigned nx = std::min(32U, image.width), ny = std::min(32U, image.height);
+    math::Vec3 sum{};
+    float weight = 0.F;
+    for (unsigned j = 0; j < ny; ++j) {
+        const unsigned y = ((2 * j + 1) * image.height) / (2 * ny);
+        for (unsigned i = 0; i < nx; ++i) {
+            const unsigned x = ((2 * i + 1) * image.width) / (2 * nx);
+            const auto* p = image.pixels.data() + 4ULL * (x + y * image.width);
+            const float a = static_cast<float>(p[3]) / 255.F;
+            sum = sum + math::Vec3{linear[p[0]],linear[p[1]],linear[p[2]]} * a;
+            weight += a;
+        }
+    }
+    return weight > 0.F ? sum * (1.F / weight) : math::Vec3{};
+}
 
-std::optional<std::string> loadWorldSurfaceTexture(
-    const AssetRecord& record, const std::filesystem::path& projectRoot, GltfImageData& out) {
+std::optional<std::string> readSurface(
+    const AssetRecord& record, const std::filesystem::path& projectRoot, GltfImageData& out, math::Vec3* reflectance) {
     if (record.kind != AssetKind::Texture) return "Select a catalog texture";
     const auto& file = record.cookedPath;
     auto extension = file.extension().string();
@@ -85,8 +110,16 @@ std::optional<std::string> loadWorldSurfaceTexture(
     const char* mime = jpeg ? "image/jpeg" : "image/png";
     const auto decoded = detail::decodeGltfImage(*bytes, mime);
     if (!decoded.ok()) return decoded.error;
+    if (reflectance) *reflectance = surfaceReflectance(decoded);
     out = {record.id, mime, file.generic_string(), -1, std::move(bytes)};
     return {};
+}
+
+} // namespace
+
+std::optional<std::string> loadWorldSurfaceTexture(
+    const AssetRecord& record, const std::filesystem::path& projectRoot, GltfImageData& out) {
+    return readSurface(record, projectRoot, out, nullptr);
 }
 
 std::size_t WorldSurfaceMaterial::encodedSize() const {
@@ -99,7 +132,7 @@ std::size_t WorldSurfaceMaterial::encodedSize() const {
 std::optional<std::string> loadWorldSurfaceMaterial(
     const AssetRecord& record, const std::filesystem::path& projectRoot, WorldSurfaceMaterial& out) {
     WorldSurfaceMaterial surface;
-    if (auto error = loadWorldSurfaceTexture(record, projectRoot, surface.baseColor)) return error;
+    if (auto error = readSurface(record, projectRoot, surface.baseColor, &surface.diffuseReflectance)) return error;
     if (std::ranges::find(record.tags, "surface-pbr") != record.tags.end()) {
         auto& layers = surface.layers.emplace();
         const auto loadLayer = [&](const char* suffix, GltfImageData& image) -> std::optional<std::string> {

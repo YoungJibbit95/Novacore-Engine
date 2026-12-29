@@ -1,4 +1,5 @@
 #include "assets/AssetBrowser.hpp"
+#include <fstream>
 #include "assets/MapAssetUsage.hpp"
 #include "novacore/assets/GltfDocument.hpp"
 #include "novacore/assets/GltfMetadata.hpp"
@@ -113,7 +114,18 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
     const auto path=regularUnderRoot(root,manifest.is_absolute()?manifest:root/manifest,manifestLimit,error);
     if (!path) return error;
     assets::AssetManifest candidate;
-    const auto loaded=assets::loadAssetManifestFromJson(*path,candidate);
+    // Preserve the bytes we actually parsed for Play Map. Reading this path
+    // again after import can bind the preview to a different file revision.
+    const auto size=std::filesystem::file_size(*path,ec);
+    if (ec||size>manifestLimit) return "Cannot read asset catalog";
+    std::ifstream input(*path,std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size),0);
+    if (!input.read(bytes.data(),static_cast<std::streamsize>(bytes.size()))||
+        input.peek()!=std::char_traits<char>::eof()||input.bad()) return "Cannot read asset catalog";
+    core::ConfigDocument config;
+    const auto parsed=core::parseJsonConfig(bytes,config);
+    if (!parsed.ok()) return parsed.errors.front().message+" at offset "+std::to_string(parsed.errors.front().offset);
+    const auto loaded=assets::parseAssetManifest(config,candidate);
     if (!loaded.ok()) return loaded.errors.front();
     if (candidate.recordCount()>recordLimit) return "Editor asset catalog exceeds 20000 records";
     std::vector<std::string> searchable,tags,folders,categories;
@@ -142,7 +154,7 @@ std::optional<std::string> AssetBrowser::load(const std::filesystem::path& manif
     sidecar.replace_extension(".thumbnails");
     const auto thumbPath=regularUnderRoot(root,sidecar,5U*1024U*1024U,error);
     thumbnails_=thumbPath?CatalogThumbnails::load(*thumbPath):CatalogThumbnails{};
-    manifest_=std::move(candidate); root_=std::move(root);
+    manifest_=std::move(candidate); root_=std::move(root); manifestBytes_=std::move(bytes);
     folders_=std::move(folders);
     objectCounts_=std::move(objects);
     categories_=std::move(categories);

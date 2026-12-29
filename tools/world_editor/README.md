@@ -11,14 +11,63 @@ the content catalog and editing tools. Use the project build for the game's
 map adapter and asset catalog. The older standalone sample and its graphical
 acceptance instructions below cover the primitive editor.
 
-## Windows graphical build (separate worktree)
+## Inspect geometry in the World viewport
+
+1. Choose **View costs** in the World toolbar. Click a numbered label in
+   the dock or an object in the ranked list. **By model** combines instances
+   of the same catalog model. **Focus** frames the active part and **Group**
+   selects the assembly, linked collision parts or authored meadow group.
+2. Use **Visible** to select matching instances in the current dock or **All**
+   to include offscreen instances. In a mixed group, only meshes with the active
+   model ID participate in a swap. Check the affected count before applying.
+3. Filter the catalog alternatives and click one for a preview. **Before** and
+   **After** show the original and proposed geometry at the same camera pose.
+   **Apply** requires a submitted replacement frame and creates a single undo
+   step. **Cancel** or Esc leaves the map untouched. A change to implicit
+   movement bounds requires explicit collision authoring first.
+
+The CPU estimate counts the triangles of static mesh instances whose projected
+bounds intersect the dock. It uses imported index detail levels when available.
+The picker lists full-detail counts. Occluded meshes may contribute. Boxes,
+generated detail levels, secondary passes and GPU timings are outside this
+estimate. Use Diagnostics and a recorded playtest to check frame cost.
+
+Projects can suggest alternatives with an optional `configs/studio/mesh-variants.json`
+file. Use a flat JSON object mapping source catalog IDs to preferred target IDs.
+The editor also looks for related models by catalog category and object tag.
+
+## Assembly rows in Studio
+
+1. Open a copy of a World JSON map. Select boxes and catalog models, including
+   their blocking parts. **World → Assemblies → From selection** uses the last
+   part as the anchor. Choose an independent box or model with **Make anchor**
+   to change the origin. Enter a family and a variant, then **Save variant**.
+2. Select a saved variant and choose **Edit variant**. Edit local offsets,
+   model or texture IDs, tiling and box sizes. Save under a fresh variant name.
+   The project keeps each revision in `configs/studio/kits/Assembly-Family--Variant.kit.json`.
+3. Use **Draw segment**, click the first and last points in World and check the
+   preview. The start is included. Spacing measures anchor to anchor in the
+   horizontal plane. An incomplete interval leaves space at the end. Use
+   **Use fields** for exact coordinates or set equal endpoints for one unit.
+   Positive uniform scale affects all geometry and collision. Yaw is in world
+   degrees. Use **R** for a quarter turn. Boxes require multiples of 90°.
+4. Bottom alignment places the lowest part at the requested height. Flat
+   support checks each anchor within about half a metre of the interpolated
+   segment height. Disable it for explicit heights. The reported gap uses
+   projected bounds. Check obstacles and walking clearance in Play Map.
+5. **Apply** commits the displayed row in one undo step. **Esc** cancels.
+   For an existing unit, select any member, choose another variant of that
+   family and use **Update selected**. Confirm the preview with **Apply**.
+   The other units remain unchanged. Preserve the `asm.` IDs and the anchor
+   name suffix when editing World JSON externally. They identify the unit and
+   its placement settings across saves. The game loads ordinary World objects.
+   Placing a kit through the generic kit browser creates independent geometry.
+
+## Windows graphical build
 
 From the engine checkout, with Visual Studio 2022 C++ tools, Vulkan SDK including
 glslc, and SDL3 available (or FetchContent access):
 
-    git fetch origin editor/phase-b-input-controls
-    git worktree add --detach ../Novacore-Editor-Candidate origin/editor/phase-b-input-controls
-    cd ../Novacore-Editor-Candidate
     cmake --preset windows-msvc-debug -DNOVACORE_BUILD_WORLD_EDITOR=ON
     cmake --build --preset windows-msvc-debug --target novacore_world_editor
     .\build\windows-msvc-debug\Debug\novacore_world_editor.exe --save-as .\room.world.json
@@ -300,6 +349,28 @@ UV scale, or 4 for four repeats along each UV axis. Press Enter to apply.
 Choose **Original surface** to restore the object's default appearance.
 Texture edits support Undo and Redo. Save the map to keep the selection
 and tiling for the next Studio session and for Play Map.
+
+### Compare a placed surface in World
+
+1. Drag a cooked mesh into World or select an existing model or visible box.
+   Open **Inspector → Material & LOD** and choose **Frame selection**.
+2. Pick a catalog texture and press Enter after editing **UV tiling**.
+   Switch between **Before** and **Preview** at the same camera. A mesh keeps
+   its imported material maps and uses the new base color. A box can also
+   use the catalog normal and packed material maps. **Light & view** opens
+   the existing viewport controls. Lighting changes stay in Studio.
+3. **Apply** becomes available after a preview submission. It changes only
+   the active object in one undo step. **Cancel**, Escape outside a field,
+   or closing the comparison drops the preview. Use **Save as...** for a
+   map copy. **Play Map** checks the saved file through the project launcher.
+
+**Screen bounds** marks the projected extent in the last submitted World
+view. The CPU estimate shares the **View costs** projection and counts the
+available index streams. The LOD target uses the full framebuffer span before
+cropping to the dock. The label shows the estimated geometry level after
+falling back to finer streams. Bounds can include hidden objects. History and GPU
+occlusion can change the final draw. **Renderer diagnostics** separates
+whole-frame counters from per-object data and labels missing data as unknown.
 
 ## Map & World render preview
 

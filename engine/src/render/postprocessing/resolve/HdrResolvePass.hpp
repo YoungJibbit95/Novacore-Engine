@@ -1,7 +1,7 @@
 #pragma once
 
 #if NOVACORE_HAS_VULKAN && NOVACORE_HAS_SDL3
-#include "../../vulkan/pipelines/VulkanPipelineBuilders.hpp"
+#include "AdaptiveHdrPass.hpp"
 
 namespace novacore::render::detail {
 
@@ -15,8 +15,10 @@ public:
     static constexpr VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
     [[nodiscard]] bool create(VulkanDeviceContext&, PipelineBuildTarget display,
                               VkFormat swapchainFormat, VkExtent2D world);
-    void record(VkCommandBuffer, VkRenderPassBeginInfo& begin, bool inspection) const;
-    void setBloom(float strength, float threshold);
+    void record(VkCommandBuffer, VkRenderPassBeginInfo& begin, bool inspection);
+    void prepare(VulkanDeviceContext&, PipelineBuildTarget, VkExtent2D, const RenderFrameInfo&, float, float);
+    void submitted() { adaptive_.submitted(); }
+    [[nodiscard]] const AdaptiveHdrPass& adaptive() const { return adaptive_; }
     void destroy(VkDevice);
 
     [[nodiscard]] VkImage image() const { return image_; }
@@ -24,7 +26,9 @@ public:
     [[nodiscard]] VkSampler sampler() const { return sampler_; }
 
 private:
+    AdaptiveHdrPass adaptive_;
     std::uint32_t bloomFlags_ = 0;
+    std::uint32_t detail_ = 0;
     bool createImage(VulkanDeviceContext&, VkExtent2D);
     bool createBinding(VkDevice);
     VkImage image_ = VK_NULL_HANDLE;

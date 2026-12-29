@@ -118,6 +118,8 @@ struct GpuMeshAsset final {
     bool hasIndexLods = false;
     bool hasRibbonLods = false;
     bool hasGrassMotion = false;
+    std::uint32_t materialWait = 0;
+    std::size_t materialCandidate = 0; // Revalidated against the current frame's candidate list.
     std::size_t vertexCount = 0;
     std::size_t indexCount = 0;
     MeshResourceUsage usage = MeshResourceUsage::Static;

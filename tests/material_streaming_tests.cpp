@@ -3,6 +3,7 @@
 #include "../engine/src/render/vulkan/materials/MaterialStreaming.hpp"
 #include "../engine/src/render/vulkan/materials/MeshMaterialPreparation.hpp"
 #include "fixtures/mesh_material_reference.hpp"
+#include "fixtures/material_upload_window.hpp"
 
 #include <algorithm>
 #include <array>
@@ -154,6 +155,9 @@ struct TestMesh final {
     bool materialTextures = false;
     bool fail = false;
     unsigned imagesLeft = 1;
+    std::uint32_t materialWait = 0;
+    std::size_t materialCandidate = 0;
+    bool materialStream = false;
 
     bool operator==(const TestMesh&) const = default;
 };
@@ -196,7 +200,8 @@ MaterialTrace comparePreparation(std::span<const RenderMesh3D> meshes, MeshTable
             return result;
         };
         if (linear) novacore::render::test::prepareMeshMaterialsLinear(meshes, assets, key, upload);
-        else prepareMeshMaterials(meshes, assets, key, upload);
+        else prepareMeshMaterials(meshes, assets, key, [&](TestMesh& asset, bool) { return upload(asset); },
+                                  false, [](const auto&, const auto&) { return true; });
         return trace;
     };
     const auto before = run(expected, true);
@@ -246,6 +251,157 @@ void testRepeatedMeshMaterials() {
     check(comparePreparation(meshes, table).attempts.empty(), "stale generation touched a replacement");
     meshes.back().mesh = next;
     check(comparePreparation(meshes, table).attempts == std::vector{next}, "recycled index never prepared");
+}
+
+void testPrioritizedMaterials() {
+    MeshTable assets;
+    const MeshResourceHandle behind{1,1}, near{257,1}, camera{2,1}, dual{3,1};
+    for (auto handle : {behind, near, camera, dual}) registerMesh(assets, handle);
+    std::array<RenderMesh3D, 18> meshes;
+    meshes[0].mesh = behind;
+    meshes[1].mesh = near;
+    meshes[2].mesh = dual;
+    meshes[2].position.z = 1;
+    meshes[3].mesh = near;
+    meshes[3].position.z = 1;
+    meshes[4].mesh = camera;
+    meshes[4].layer = RenderMeshLayer::ViewModel;
+    meshes[5].mesh = dual;
+    meshes[5].layer = RenderMeshLayer::ViewModel;
+    std::vector<MeshResourceHandle> attempts;
+    auto prepare = [&](int allowance) {
+        prepareMeshMaterials(meshes, assets, meshKey, [&](TestMesh& asset, bool viewModel) {
+            check(viewModel == (asset.handle == camera || asset.handle == dual), "wrong material priority");
+            attempts.push_back(asset.handle);
+            return allowance-- > 0 ? MeshMaterialUpload::Complete : MeshMaterialUpload::Deferred;
+        }, true, [](const RenderMesh3D& mesh, const TestMesh&) { return mesh.position.z > 0; });
+    };
+    prepare(1);
+    check(attempts == std::vector{camera, dual}, "camera models first and single shared quota");
+    attempts.clear();
+    prepare(3);
+    check(attempts == std::vector{dual, near, behind}, "visible repeated mesh before offscreen background");
+    attempts.clear();
+    prepare(0);
+    check(attempts.empty(), "no repeat after warmup");
+}
+
+void testVisibleDemand() {
+    // All handles collide in the pending filter. The third is repeated more
+    // than either other mesh but initially has just one visible instance.
+    MeshTable assets;
+    const MeshResourceHandle first{1,1}, crowd{257,1}, hidden{513,1};
+    for (auto handle : {first, crowd, hidden}) registerMesh(assets, handle);
+    std::array<RenderMesh3D, 24> meshes{};
+    for (std::size_t i = 0; i < meshes.size(); ++i) {
+        meshes[i].mesh = i == 0 ? first : i < 6 ? crowd : hidden;
+        meshes[i].position.z = i <= 6 ? 1.F : -1.F;
+    }
+    MaterialStreamBudget quota{1};
+    std::vector<MeshResourceHandle> finished;
+    const auto frame = [&] {
+        quota.beginFrame();
+        prepareMeshMaterials(meshes, assets, meshKey, [&](TestMesh& asset, bool) {
+            if (!quota.startImage()) return MeshMaterialUpload::Deferred;
+            finished.push_back(asset.handle);
+            return MeshMaterialUpload::Complete;
+        }, true, [](const auto& mesh, const auto&) { return mesh.position.z > 0.F; });
+    };
+    frame();
+    check(finished == std::vector{crowd} && assets.at(meshKey(hidden)).materialWait == 1,
+          "priority counted hidden copies or aged once per instance");
+    // Reverse the camera and reorder submissions. Last frame's candidate
+    // hint must not alias a different asset now occupying that slot.
+    for (auto& mesh : meshes) mesh.position.z *= -1.F;
+    std::reverse(meshes.begin(), meshes.end());
+    frame();
+    frame();
+    frame();
+    check(finished == std::vector{crowd, hidden, first}, "turn did not reprioritize or failed to drain");
+}
+
+void testMaterialFairness() {
+    MeshTable assets;
+    const MeshResourceHandle background{1,1};
+    registerMesh(assets, background).imagesLeft = 2;
+    std::array<RenderMesh3D, 2> meshes{};
+    meshes[0].layer = RenderMeshLayer::ViewModel;
+    meshes[1].mesh = background;
+    auto& waiting = assets.at(meshKey(background));
+    for (unsigned frame = 1; frame <= 32 && !waiting.attemptedMaterialUpload; ++frame) {
+        // A newly registered camera mesh on every frame must not prevent
+        // an old two-image stream from making progress at quota one.
+        assets.erase(meshKey(meshes[0].mesh));
+        meshes[0].mesh = {257, frame};
+        registerMesh(assets, meshes[0].mesh);
+        MaterialStreamBudget budget{1};
+        prepareMeshMaterials(meshes, assets, meshKey, [&](TestMesh& asset, bool viewModel) {
+            check(viewModel == (asset.handle != background), "wrong layer under pressure");
+            while (asset.imagesLeft && budget.startImage()) --asset.imagesLeft;
+            return asset.imagesLeft ? MeshMaterialUpload::Deferred : MeshMaterialUpload::Complete;
+        }, true, [](const auto&, const auto&) { return false; });
+        check(budget.used == 1, "fairness exceeded upload allowance");
+        if (frame == 1) check(waiting.imagesLeft == 2, "initial camera lost priority");
+    }
+    check(waiting.attemptedMaterialUpload && !waiting.imagesLeft, "background stream starved");
+}
+
+void testMaterialCursorPriority() {
+    MeshTable assets;
+    const MeshResourceHandle first{1,1}, resumed{257,1};
+    registerMesh(assets, first);
+    registerMesh(assets, resumed).materialStream = true;
+    std::array<RenderMesh3D, 2> meshes{};
+    meshes[0].mesh = first;
+    meshes[1].mesh = resumed;
+    std::vector<MeshResourceHandle> attempts;
+    const auto frame = [&](bool turned) {
+        prepareMeshMaterials(meshes, assets, meshKey, [&](TestMesh& asset, bool) {
+            attempts.push_back(asset.handle);
+            return MeshMaterialUpload::Deferred;
+        }, true, [&](const auto& mesh, const auto&) { return !turned || mesh.mesh != resumed; });
+    };
+    frame(false);
+    frame(true);
+    check(attempts == std::vector{resumed, first}, "visible cursor lost priority or blocked a camera turn");
+}
+
+void testMaterialVisibilitySampling() {
+    MeshTable assets;
+    const MeshResourceHandle hidden{1,1}, crowd{257,1};
+    registerMesh(assets, hidden);
+    registerMesh(assets, crowd);
+    std::vector<RenderMesh3D> meshes(8192);
+    meshes.front().mesh = hidden;
+    for (std::size_t i = 1; i < meshes.size(); ++i) meshes[i].mesh = crowd;
+    // A single visible instance far beyond the initial samples must be
+    // discovered by the rotation even when no uploads can finish.
+    meshes.back().position.z = 1.F;
+    unsigned calls = 0, selected = 0;
+    for (unsigned frame = 0; frame < 8; ++frame) {
+        prepareMeshMaterials(meshes, assets, meshKey, [&](TestMesh& asset, bool) {
+            if (asset.handle == crowd) ++selected;
+            return MeshMaterialUpload::Deferred;
+        }, true, [&](const auto& mesh, const auto&) { ++calls; return mesh.position.z > 0.F; });
+    }
+    check(selected && calls < 2 * meshes.size(), "sparse visible sample missed or unbounded visibility checks");
+}
+
+void testMaterialDemandOverflow() {
+    MeshTable assets;
+    std::vector<RenderMesh3D> meshes(1200);
+    for (unsigned i = 0; i < 300; ++i) {
+        meshes[i].mesh = {i * 256, 1};
+        registerMesh(assets, meshes[i].mesh);
+    }
+    for (std::size_t i = 300; i < meshes.size(); ++i) meshes[i].mesh = meshes[299].mesh;
+    unsigned attempts = 0, visible = 0;
+    prepareMeshMaterials(meshes, assets, meshKey, [&](TestMesh& asset, bool) {
+        if (!attempts) check(asset.handle == meshes.back().mesh, "overflow lost high-demand mesh");
+        ++attempts;
+        return MeshMaterialUpload::Complete;
+    }, true, [&](const auto&, const auto&) { ++visible; return true; });
+    check(attempts == 300 && visible < meshes.size(), "overflow duplicated work or missed candidates");
 }
 
 void testMaterialUploadOrder(std::size_t repetitions) {
@@ -339,8 +495,15 @@ int main() {
     testBlocks(2);
     testFallbacks();
     testStreaming();
+    novacore::render::detail::test::exerciseMaterialWindow(check);
     testCancellation();
     testRepeatedMeshMaterials();
+    testPrioritizedMaterials();
+    testVisibleDemand();
+    testMaterialFairness();
+    testMaterialCursorPriority();
+    testMaterialVisibilitySampling();
+    testMaterialDemandOverflow();
     testMaterialUploadOrder(1);
     testMaterialUploadOrder(8);
     testDeferredMeshRetirement();
